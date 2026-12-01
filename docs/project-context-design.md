@@ -2,12 +2,11 @@
 
 > Status: **implemented** (see "Implementation notes").
 > Based on pi `@earendil-works/pi-coding-agent` 1.0.4
-> (`system-prompt.js`, `extensions.md`, the Anthropic provider) and the `cpa` provider in
-> `config/models.json`.
+> (`system-prompt.js`, `extensions.md`, the Anthropic provider) and the `cpa` provider.
 
 ## Goal
 
-Give each run its project's rules, commands, workflows and docs, written by the user in one
+Give each session its project's rules, commands, workflows and docs, written by the user in one
 manifest (`project.yaml`, commands in a justfile next to it) and loaded by a pi extension,
 while keeping the prompt cache effective:
 
@@ -18,8 +17,6 @@ while keeping the prompt cache effective:
 
 Out of scope for now:
 
-- How the project folder gets mounted was left open here; it is now set up in OpenShell as a
-  read-only Docker volume mount (`openshell/README.md`, "Project folder").
 - **Memory.** No memory store and no tool for the agent to save anything. All project context
   is written by the user; the agent only reads it. Memory may be designed later (see "Future").
 
@@ -53,7 +50,7 @@ Two problems: pi's own `project_context` (AGENTS.md from the cwd and its parents
 skills, so nothing from skills onwards is shared between projects; and the whole system prompt
 is a single cached block, so there is no project-independent cache point inside it.
 
-The wrapper already runs pi with `-na` (no context files, no project config), so
+With a project, the extension drops pi's context files (as `-nc` would), so
 `project_context` is empty. Extension sections (`systemPromptOptions.sections`, one tag per key)
 come after `<cwd>`, which is exactly where block B belongs.
 
@@ -61,8 +58,8 @@ come after `<cwd>`, which is exactly where block B belongs.
 
 ```
 ┌ Block A: shared by every project, for one scenario ───────────────────┐
-│ tools: fixed for the whole run; submit_result is generic (done)        │
-│ system: preamble, APPEND_SYSTEM, skills, <cwd> (/sandbox everywhere),  │
+│ tools: fixed for the whole session                                     │
+│ system: preamble, APPEND_SYSTEM, skills, <cwd>,                        │
 │         <tool_refs> (tool-ref), <rules> (scenario-profile: extension   │
 │         tools' and codemode's guidelines), <global_rules>              │
 │         (scenario-profile: rules/global.md)                            │
@@ -119,8 +116,8 @@ scenario-specific sections.
   docs/architecture.md
 ```
 
-The workspace (code) is the cwd, `/sandbox`. Paths in `project.yaml` are relative to the folder
-that contains it. The mount path appears in block B, so it must be the same on every run.
+The workspace (code) is the cwd. Paths in `project.yaml` are relative to the folder that
+contains it. The project folder's path appears in block B, so keep it the same every time.
 
 ### `project.yaml`
 
@@ -221,15 +218,15 @@ Payment and invoicing backend (Node 22, Postgres).
 </project_rules>
 
 <agents_md>
-path: /sandbox/AGENTS.md
+path: /work/AGENTS.md
 …file content…
 </agents_md>
 
 <project_commands>
-Run these commands with `just`, typing each one exactly as listed (with its options): every recipe runs in /sandbox. Use a recipe instead of typing its commands yourself. To see a recipe's arguments or what it runs, replace the recipe and its arguments with `--usage <recipe>` or `--show <recipe>`.
+Run these commands with `just`, typing each one exactly as listed (with its options): every recipe runs in /work. Use a recipe instead of typing its commands yourself. To see a recipe's arguments or what it runs, replace the recipe and its arguments with `--usage <recipe>` or `--show <recipe>`.
 From /project/justfile:
-- `just --justfile /project/justfile --working-directory /sandbox ci`: Install dependencies from the lockfile.
-- `just --justfile /project/justfile --working-directory /sandbox test [<args>]...`: Run the tests, or only those matching a pattern.
+- `just --justfile /project/justfile --working-directory /work ci`: Install dependencies from the lockfile.
+- `just --justfile /project/justfile --working-directory /work test [<args>]...`: Run the tests, or only those matching a pattern.
 </project_commands>
 
 <project_cli_tools>
@@ -257,8 +254,6 @@ Rules for byte-identical output:
   newline. File content is otherwise included as written.
 - No generated values in the text: no timestamps, sizes, hashes or counts.
 - Empty or missing sections are left out.
-- `report.json` records a hash of the rendered block B, so a changed prefix between runs of the
-  same project is visible.
 
 ### Validation
 
@@ -272,24 +267,13 @@ TypeBox schema, strict:
 - `cli_tools` keys are one word (an executable).
 - Justfiles must parse (`just --dump`); `just` must be installed when there is one.
 - Every `workflows`/`docs` path must exist inside the project folder; no file listed twice.
-- Warning (not error) when block B is over about 8k tokens: it is paid on every turn.
 
 ### Wiring
 
-- Order: `pi-agent run --project <dir>`, then `PI_AGENT_PROJECT` (when that folder has a
-  `project.yaml`), then the `project` entry in settings.json (see "Project source").
-- Image: `docker/pi-agent.sh` defaults `PI_AGENT_PROJECT=/project`. Locally there is no default.
-- The wrapper validates the manifest before starting pi and passes the folder to the extension
-  with a pi flag.
-  - Explicit `--project` with a missing or invalid manifest: exit 2 (bad input).
-  - `PI_AGENT_PROJECT` without `project.yaml`: falls through to the settings entry; with no
-    entry either, run without project sections, with a warning in `report.json`.
-  - Settings entry: must open and have a valid manifest (exit 2 otherwise). A `local` one is
-    passed to pi as `--project`; for a remote one pi gets no flag and reads the same entry.
-  - The resolution is `src/wrapper/project-input.ts`.
-  - Invalid manifest at the default path: exit 2.
-- `src/shared/project.ts`: schema, loading and rendering, used by both the wrapper and the
-  extension. YAML via the `yaml` package, bundled into both builds.
+- Order: `--project <dir>`, then the `project` entry in settings.json (see "Project source").
+- A missing or invalid manifest is an error entry, and pi shuts down.
+- `src/shared/project.ts`: schema, loading and rendering, used by the project extension. YAML
+  via the `yaml` package.
 
 ### Project source
 
@@ -297,44 +281,40 @@ The `project` entry in pi's `settings.json` selects the project without a flag. 
 first and decides the allowed keys (errors name only that type's keys):
 
 - `local`: `dir`, the folder with `project.yaml`. A relative `dir` is resolved against the
-  working directory pi runs in (the extension's session cwd; the wrapper's `--workdir`), not
+  working directory pi runs in (the extension's session cwd), not
   against settings.json: pi merges global and project settings, so the file an entry came from
   is unknown. A missing or invalid manifest is an error, like `--project`.
 - `github` / `gitlab`: a repository pinned to a tag: `repo` URL, `tag`, and optionally
   `path` (the folder with `project.yaml`, so a repository can hold several projects sharing
   its tags; every read is under it and all project paths stay relative to it).
 
-`--project` wins over the entry; in the wrapper `PI_AGENT_PROJECT` does too (when it has a
-`project.yaml`). Every project file is read through one
+`--project` wins over the entry. Every project file is read through one
 `ProjectSource` (`src/shared/project-source.ts`): a local folder, or the logged-in `gh` /
 `glab` CLI (`gh api repos/<o>/<r>/contents/<path>?ref=<commit>`,
 `glab api projects/<id>/repository/files/<path>?ref=<commit>`).
 
 - The tag is resolved to a commit once per session; all reads use the commit, so a moved tag
-  can't mix versions within a session. The wrapper and the extension each resolve it.
+  can't mix versions within a session.
 - Path checks read each listed file (in parallel); the content is cached for `project_read`.
 - The agent reads workflows and docs with `project_read` (active only with a remote project).
   Block B lists repo-relative paths and says to use the tool; no tag or commit in the text.
-- `report.json` `projectContext.remote`: provider, repo, path (when set), tag, commit; `dir` is null.
 
-## Mechanisms (`src/project/` extension, `dist/project.js`)
+## Mechanisms (`src/project/` extension)
 
 | What | How |
 |---|---|
 | Block B | `before_agent_start`: load the manifest and `<cwd>/AGENTS.md` once per session, render, and set them as `systemPromptOptions.sections`. Edit sections only; returning a full `systemPrompt` would replace the prompt. The same sections on every prompt, so pi sends no delta |
 | Split A / B | `before_provider_request`: split the system text before the first project section into two text blocks, each with a cache marker; remove the tools and OAuth markers to stay within 4 |
 | Inspection | `/project` command: block B's sections with token estimates. The project and block B are also announced on `PROJECT_CHANNEL` for `/context` (`src/context-view/`), which shows the whole setup and the full system prompt split at block B |
-| Report | The wrapper renders block B with the same code and inputs; `report.json` `projectContext` has the sections, size and `sha256` |
 
 ## Stability rules
 
-- Block A and B content must be **byte-identical** across runs: fixed ordering, no timestamps,
-  run IDs, counters or machine-specific paths. Paths are the same in every sandbox
-  (`/sandbox`, `/project`).
+- Block A and B content must be **byte-identical** across sessions: fixed ordering, no
+  timestamps, run IDs or counters. Keep the workspace and project folders at the same paths.
 - Never rewrite block B mid-session. Anything that changes goes into a new message at the end.
-- Keep the model and thinking level fixed during a run (each model has its own cache; changing
+- Keep the model and thinking level fixed during a session (each model has its own cache; changing
   thinking settings invalidates cached messages). Use subagents for cheaper work.
-- Tool additions during a run are fine (pi adds them inline); removing or redefining tools is
+- Tool additions during a session are fine (pi adds them inline); removing or redefining tools is
   not.
 - Compaction is the only planned point where the message prefix is rebuilt. Pruning old tool
   output, if added, happens in batches, never a little every turn.
@@ -343,13 +323,10 @@ first and decides the allowed keys (errors name only that type's keys):
 
 | Commit | Change |
 |---|---|
-| `bf7b9f4` | `submit_result` takes `{ summary, detail: object }` in every scenario; the scenario's detail schema is sent once as a message after the task and checked in `execute()` |
-| `99f994f` | `config/settings.json`: the four 1M `cpa` models compact at ~200k tokens (`reserveTokens: 800000`) |
-| `4a2d623` | `report.json` `metrics.cacheMisses`: requests that read under 95% of what the previous request cached |
+| `4a2d623` | `cacheMisses` in the session metrics: requests that read under 95% of what the previous request cached |
 | `657d66d` | `src/shared/project.ts`: manifest schema and loading, `AGENTS.md`, deterministic rendering |
 | `fa56d80` | Project extension: block B sections, `/project` |
 | `46ed6f2` | A/B split of the system prompt with cache markers |
-| `29c5a75` | Wrapper `--project` / `PI_AGENT_PROJECT`, `report.json` `projectContext`, image default `/project` |
 
 ## Decisions
 
@@ -373,26 +350,19 @@ at all, and with what review, is part of that later design.
 
 ## Implementation notes
 
-- **No reordering needed.** The wrapper already runs pi with `-na`/`-nc`, so pi's
+- **No reordering needed.** With a project, pi's context files are dropped, so pi's
   `project_context` is empty, and pi places extension sections after `<cwd>`. `<cwd>` therefore
-  ends block A (it is `/sandbox` in every sandbox), except that under `--scenario` the
+  ends block A, except that under `--scenario` the
   scenario-profile extension adds a `<rules>` section (extension tools' `promptGuidelines`,
   which pi drops with a custom prompt), and in every session a `<global_rules>` section. It
   loads before this extension, so both come before block B and stay in block A. tool-ref loads last but puts its `<tool_refs>` section
   first among the extension sections, so it is in block A too.
-- **Two extensions.** The runner (`dist/extension.js`) and the project extension
-  (`dist/project.js`) are separate; the wrapper always loads both, because `AGENTS.md` is used
-  even without a manifest.
-- **`--project` vs `PI_AGENT_PROJECT` vs settings.** The flag must point to a valid manifest
-  (exit 2 otherwise). The env var is a default: no `project.yaml` there means it doesn't count
-  (the settings entry applies, else no project context and a warning); an invalid one is exit
-  2. It beats the settings entry only when it has a manifest, so the image's default
-  `/project` can't hide an entry when nothing is mounted.
 - **Split robustness.** The split looks for the exact rendered block B (preceded by pi's
   section separator) in the system text. If it isn't found (compaction summaries, a resumed
   session whose `AGENTS.md` changed so pi sent a delta, other APIs) or caching is off, the
   request is left as pi built it.
-- **Bundling.** `yaml`'s Node entry is CommonJS, so both bundles get a `createRequire` banner.
+- **Bundling.** `yaml`'s Node entry is CommonJS, so the bundles in `dist/` get a `createRequire`
+  banner.
 
 ## Verification
 
@@ -400,21 +370,13 @@ Done:
 
 - Unit tests: manifest validation and error messages, rendering (golden output, byte-identical
   across loads), section order, the extension's sections and `/project`, the A/B split and marker
-  placement for API-key and OAuth payloads, wrapper arguments and `projectContext`.
+  placement for API-key and OAuth payloads.
 - Real pi 1.0.4: the request payload had two marked system blocks (A ending at `</cwd>`, B the
   project sections), no tool marker, and the marker on the last message.
-- Real end-to-end run (demo scenario, Haiku): status `ok`; the `sha256` in `report.json` matched
-  block B in pi's session file; the agent followed a project rule.
-- Docker image in OpenShell (Sonnet 5.5, `--project /sandbox/examples/project` uploaded with the
-  workspace): status `ok`; the agent read a doc from the block B index on its own; no cache
-  misses. Without a project folder, the image default `/project` gives the warning and no
-  project context.
-- Read-only `/project` in OpenShell from a labeled Docker volume (`openshell/sync-project.sh`,
-  `--driver-config-json` mount, `/project` in the image policy): writes fail, a run without
-  `--project` uses it and the agent reads its docs, an unlabeled volume is refused.
 
 Not done yet:
 
-- Cache regression run: two projects × one scenario back to back, on an API-key upstream (the
-  current OAuth proxy rearranges the prompt). On the second run's first request, `cacheRead`
-  must be at least block A's size; `cacheMisses` must be empty outside compactions.
+- Cache regression check: two projects × one scenario back to back, on an API-key upstream (the
+  current OAuth proxy rearranges the prompt). On the second session's first request, `cacheRead`
+  must be at least block A's size; `cacheMisses` in its `pi-agent.metrics` entry must be empty
+  outside compactions.

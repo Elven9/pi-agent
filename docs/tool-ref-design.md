@@ -28,7 +28,7 @@ The extension provides:
 
 Out of scope for now:
 
-- **Forks** (`/fork`, `/clone`, runner `--resume`). Handles copied into a fork keep working
+- **Forks** (`/fork`, `/clone`, `--fork`). Handles copied into a fork keep working
   in the fork; identity across sessions is not handled (see "Forks").
 - **Session server, global references, reports.** This is the in-session base they build on.
 - **User shell commands** (`!cmd`, `bashExecution` messages). They are not tool calls.
@@ -79,7 +79,7 @@ length-cut turns. All results, including those, become `toolResult` messages and
   and in the spike.
 - Nested calls (codemode) produce no messages, so they are skipped without a check.
 - `tool_execution_end` (and anything reading it) never sees the trailer; consumers read the
-  `toolResult` `message_end` instead (see "`report.json` tool log").
+  `toolResult` `message_end` instead.
 - `structuredContent` is not part of the message, so the `tool_result` rule "return
   `structuredContent` or lose it" does not apply.
 - Idempotent: a message whose content already has a trailer (guard 2) is returned
@@ -114,7 +114,7 @@ Guards:
 
 | Option | Problem |
 |---|---|
-| Merge into the tool's `details` | `details` belongs to each tool (renderers, the runner's `submit_result`, the todo example read their own shape). Adding keys risks breaking them. |
+| Merge into the tool's `details` | `details` belongs to each tool (renderers, the todo example read their own shape). Adding keys risks breaking them. |
 | `pi.appendEntry()` custom entry mapping handle → toolCallId | A second record that can drift from the first. Ordering against the result entry under parallel calls is unclear. More to rebuild. |
 | **Trailer in content** | What the model saw and what the resolver reads are the same bytes. Survives reload and resume. No extra state. |
 
@@ -123,14 +123,14 @@ Guards:
 | Call | Handle | Readable by `get` / `grep` | Why |
 |---|---|---|---|
 | Top-level tool calls, success **and error** | yes | yes | Failed attempts are evidence in experiments |
-| Tools in `toolRef.exclude` (default `submit_result`) | yes | no: "excluded" error in `get`, silently skipped by `grep` | Plumbing tools. Numbered anyway (R6), so numbering has no gaps that depend on settings, and a later settings change doesn't leave unnumbered calls |
+| Tools in `toolRef.exclude` (default none) | yes | no: "excluded" error in `get`, silently skipped by `grep` | Plumbing tools. Numbered anyway (R6), so numbering has no gaps that depend on settings, and a later settings change doesn't leave unnumbered calls |
 | `tool_ref_get`, `tool_ref_grep` | yes | no: as above | Always excluded. Looking things up is not evidence; avoids handles pointing at handles |
 | Blocked by a `tool_call` handler, unknown tool, invalid arguments, length-cut turn | yes | yes | pi's own error results; numbered via `message_end` like any other result |
 | Nested calls (e.g. from codemode) | no | no | By design: the script's result gets the handle and is the evidence (see "Codemode"). They produce no messages, so `message_end` never sees them |
 | A codemode script, also one that calls `tool_ref_get`/`tool_ref_grep` | yes | yes; `grep` skips scripts that only looked up (unless given in `refs`) | It is what the model reasoned on; its lookups are shown as provenance (see "Codemode") |
 | Calls queued behind an abort (sequential execution) | no | — | pi writes **no** result message for them at all, not even later; nothing to number |
 
-Reading an excluded handle returns an error naming the tool, e.g. "#7 is a submit_result call,
+Reading an excluded handle returns an error naming the tool, e.g. "#7 is a secret call,
 which tool-ref does not show (toolRef.exclude)", so the model doesn't retry or search for it.
 
 ### Settings
@@ -143,7 +143,7 @@ values.
 ```json
 {
   "toolRef": {
-    "exclude": ["submit_result"],
+    "exclude": ["secret"],
     "summaryModel": "anthropic/claude-haiku-4-5"
   }
 }
@@ -155,12 +155,12 @@ project is not trusted; a settings write (`setDefaultThinkingLevel`) keeps `tool
 file.
 
 - `exclude`: tool names whose results `get` and `grep` refuse to show. They still get a
-  trailer (R6). Default `["submit_result"]` when the key is missing. `tool_ref_get` and
+  trailer (R6). Default `[]` when the key is missing. `tool_ref_get` and
   `tool_ref_grep` are always excluded and need not be listed.
 - Read at `session_start`, so a change applies after `/reload`. Because numbering ignores
   `exclude`, changing it only changes what is readable, for old and new calls alike.
 - A project `exclude` replaces the global one, so a project that adds a tool must repeat the
-  global entries (and `submit_result` if it wants it excluded).
+  global entries.
 - `summaryModel`: `provider/modelId` (split at the first `/`) for the `/ref` panel's quick
   summary. No default: without it the feature is off. An unknown model or one without
   credentials gives a warning when `/ref` opens, and the panel works without summaries.
@@ -219,8 +219,7 @@ Two order requirements, both on handler order, which follows extension load orde
 | scenario-profile before project | `<rules>` must be added before the project sections, so it stays in cache block A. (tool-ref's `<tool_refs>` needs no order: it is put first among the custom sections, see "Prompt guidance") | **Implemented.** Under `--scenario`, scenario-profile listens on `PROJECT_CHANNEL`; if the project extension announces itself (it does in its `session_start`) before scenario-profile's own `session_start` ran, the project loaded first. Error entry (`pi-agent.error`) and shutdown, like an unknown scenario. Test: `src/scenario-profile/load-order.test.ts` |
 | tool-ref last among `message_end` handlers that replace `toolResult` messages | A later handler can drop the trailer | **Implemented.** Rewriters announce on `TOOL_RESULT_REWRITER_CHANNEL` from `session_start`; an announcement after tool-ref's own `session_start` → error entry and shutdown. Covers **pi-agent extensions only**; extensions outside this package are not checked. Test: `src/tool-ref/load-order.test.ts` |
 
-The runner (`src/wrapper/pi-command.ts`) and the package manifest already list scenario-profile
-before project.
+The package manifest lists scenario-profile before project.
 
 ## Resolving a handle
 
@@ -530,15 +529,8 @@ guideline).
 
 - Guideline placement: done, see "Prompt guidance" (`<tool_refs>`).
 - Trailer hiding on `codemode` results in the interactive UI: checked manually, hidden.
-- Under `--scenario` with `codemode.mode: "only"` (the runner setup, tested in
-  `src/tool-ref/runner.test.ts`): every scenario lists `codemode`; the model gets `codemode`
-  and `submit_result` (`exposure: "model-only"`: declared, not callable from scripts); scripts
-  reach the scenario's built-in tools and the tool-ref tools.
 - A `tool_call` guard limiting scripts to the scenario's tools: postponed. Scripts reach
-  active `direct` tools and every `codemode`/`deferred` tool; the runner registers none of the
-  latter (`--no-mcp`).
-- The runner's `report.json` tool log lists nested calls (`tool_execution_*` with
-  `parentToolCallId`) as calls without a `ref`; decide later.
+  active `direct` tools and every `codemode`/`deferred` tool.
 
 ## Resolver module (for other extensions)
 
@@ -581,7 +573,7 @@ next appended entry makes file and live leaf agree again. Accepted.
 
 What happens anyway, for the record:
 
-- `/fork` and `/clone` copy the active path; runner `--resume` copies the whole file. Copied
+- `/fork` and `/clone` copy the active path; `--fork` copies the whole file. Copied
   results keep their trailers, so old handles resolve in the new session too.
 - The new session continues numbering after its own max. `/fork` and `/clone` copy only the
   active path, so the child's max can be lower than the parent file's: the child can reuse
@@ -591,13 +583,9 @@ What happens anyway, for the record:
 
 ## Where it loads
 
-Both personal pi (the CLI agent) and the runner load tool-ref, **last** in both:
+tool-ref loads **last**:
 
-- Package manifest (`package.json` `pi.extensions`): add the tool-ref entry after all others.
-- Runner (`src/wrapper/pi-command.ts`): add `-e <dist/tool-ref.js>` after the other `-e`
-  flags; `build.mjs` gets a `tool-ref` entry point. The runner passes `--tools` as a hard
-  allowlist (`scenario.tools` + `submit_result`), so `tool_ref_get` and `tool_ref_grep` must
-  be added there too, or they are never active.
+- Package manifest (`package.json` `pi.extensions`): the tool-ref entry comes after all others.
 - Under `--scenario`, `scenarioActiveTools` keeps extension tools, so both tools are active
   in every scenario.
 
@@ -663,25 +651,6 @@ view (nested calls, output).
   branch index at `session_start` (interactive mode only); a saved result's trailer fills it too.
 - **HTML export.** The call line is always drawn collapsed and before the result, and only the
   result part expands, so the script lives in the expanded result, not the call line.
-
-## `report.json` tool log
-
-The runner's tool log (`src/wrapper/tool-log.ts`) reads `tool_execution_end`, which is
-emitted before `message_end` and so never has the trailer. The `toolResult` `message_end`
-event carries the final content (subscribers, and so pi's JSON stream, see `message_end`
-replacements; checked in the spike). The tool log keeps timing and `output` from
-`tool_execution_end` and takes `ref` from the `toolResult` `message_end`, matched by
-`toolCallId`.
-
-- New field on `ToolCallLog` (`src/shared/report.ts`): `ref: number | null`, the handle
-  parsed from the result; `null` if the call has none (nested call, unfinished call, trailer
-  missing).
-- `output` stays as it is: it comes from `tool_execution_end`, which never has the trailer.
-- Parsing uses the same `parseHandle` as the resolver; it moves to `src/shared/` so the
-  wrapper bundle and the extension share it. The tool log parses each result on its own; it
-  does not detect duplicates (guard 3), which stay a resolver concern.
-- The field is additive, so `REPORT_VERSION` stays 1. README's `toolCalls` field list gets
-  `ref`.
 
 ## Modes
 
@@ -752,11 +721,8 @@ All done with the implementation.
   after it: error entry (`pi-agent.error`) and shutdown, like the existing check. Today no
   pi-agent extension has such a handler, so the check guards future ones. Extensions outside
   this package are not checked. Test like `src/scenario-profile/load-order.test.ts`.
-- **Load everywhere, last** (see "Where it loads"): manifest entry, runner `-e`, `build.mjs`
-  entry, `--tools` allowlist.
+- **Load last** (see "Where it loads"): the manifest's last entry.
 - **Hide the trailer in the UI** (see "Display").
-- **`report.json` `ref` field** (see "`report.json` tool log"), `parseHandle` in
-  `src/shared/`, README update.
 
 ## Tests (plan)
 
@@ -795,13 +761,8 @@ All done with the implementation.
 - Load order: done for scenario-profile/project (`load-order.test.ts`); tool-ref last among
   pi-agent `message_end` rewriters of `toolResult`: announcement after tool-ref's start →
   error and shutdown.
-- Runner args: tool-ref is the last `-e`; `--tools` includes `tool_ref_get` and
-  `tool_ref_grep` (`pi-command.test.ts`).
 - Display: the wrapped `renderResult` and the fallback get content without the trailer; the
   session entry still has it.
-- Tool log: `ref` taken from the `toolResult` `message_end` by `toolCallId` (also for
-  blocked and length-cut calls); `output` has no trailer; `ref: null` without a trailer and
-  for unfinished calls.
 - `/ref`: argument parsing (`#`, commas, none, usage error, more than 10), whole input and
   output without cap, excluded calls shown and marked, per-ref errors inline.
 - `/ref` without arguments: browse list (branch order, excluded kept, unnumbered, ambiguous
@@ -813,7 +774,7 @@ All done with the implementation.
 
 | Where | Decision |
 |---|---|
-| Files | `src/tool-ref/tool-ref.ts` (`parseHandle`, tool names, used by the wrapper too), `src/tool-ref/resolver.ts` (`indexBranch`, `indexSessionFile`, `loadSettings`, `resolveHandle`), `format.ts` (get/grep/`/ref` text), `viewer.ts` (`/ref` panel), `summary.ts` (`/ref` quick summary), `counter.ts`, `render.ts`, `index.ts` (extension) |
+| Files | `src/tool-ref/tool-ref.ts` (`parseHandle`, tool names), `src/tool-ref/resolver.ts` (`indexBranch`, `indexSessionFile`, `loadSettings`, `resolveHandle`), `format.ts` (get/grep/`/ref` text), `viewer.ts` (`/ref` panel), `summary.ts` (`/ref` quick summary), `counter.ts`, `render.ts`, `index.ts` (extension) |
 | Tool `details` | References, not full objects: `get` gives per ref `handle`, `toolCallId`, `toolName`, `isError`, `entryId` and the shown output range (or the error); `grep` the matching line numbers per call and what was left out. Full objects would copy every looked-up output into the session file again; other extensions use the resolver instead |
 | `indexBranch` result | Also `refs` (branch order) and `fileHandles` (all handles in the file), so `get` can tell "not on the active branch" from "unknown"; `ambiguous` is a map handle → number of claims |
 | `get` output | Header line, then `output (N lines):` or `output lines A-B of N:` and lines as `<n>  <text>`. `part: input`/`both` shows the input as in grep (`in:N` lines) without numbers. When `maxChars` cuts, the cut is at a line, and a tail request (`lines` starting negative) keeps the end |
@@ -822,4 +783,4 @@ All done with the implementation.
 | `tool` param of grep | An array of names; a single string is accepted (`prepareArguments`) |
 | Fallback renderer | Added only for tools that are not built-in (`read`, `bash`, `powershell`, `edit`, `write`, `grep`, `find`, `ls`). In interactive mode built-in tools always have renderers in `next()`; in the HTML export a fallback would replace the template's own drawing of them, so they show the trailer there. `next()` undefined is left to pi (trailer shown) |
 | HTML export (checked) | Built-in tools (`bash`, `read`, `write`, `edit`, `ls`) are drawn by the template from the raw content and show the trailer; custom tools are pre-rendered through the renderers and don't. Renderers need pi's global theme: the CLI sets it up in every mode, SDK embedders must call `initTheme()` (pi swallows the error and falls back otherwise) |
-| Tests | `src/tool-ref/runner.test.ts`: the runner's extensions in `piArgs` order (pi's codemode first) under `--scenario demo`, `--project` and `codemode.mode: "only"` (active and declared tools, the codemode description, section order and `<rules>` sent to the model, scripts calling bash and `tool_ref_get` but not `submit_result`, `submit_result` numbered and excluded). `src/tool-ref/session.test.ts` runs pi's SDK with the faux provider (the spike cases end to end, reload, resume, settings, guidance in `<tool_refs>`, the wrapper's tool log fed from the event stream, HTML export, offline index of the session file vs. live, `/tree` navigation) |
+| Tests | `src/tool-ref/session.test.ts` runs pi's SDK with the faux provider (the spike cases end to end, reload, resume, settings, guidance in `<tool_refs>`, HTML export, offline index of the session file vs. live, `/tree` navigation) |

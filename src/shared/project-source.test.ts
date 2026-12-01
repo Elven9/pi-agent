@@ -145,7 +145,7 @@ test("GitLab: URL-encoded project and file paths, tag commit, base64 content", a
   const project_ = await loadProjectFrom(source);
   assert.equal(project_!.dir, undefined);
   assert.equal(await source.read("wf/release.md"), "1. Tag\n");
-  const sections = renderProjectSections({ cwd: "/sandbox", project: project_ });
+  const sections = renderProjectSections({ cwd: "/work", project: project_ });
   assert.equal(
     sections.project_workflows,
     "Before doing one of these tasks, read its file with the project_read tool and follow the steps in order. " +
@@ -195,7 +195,7 @@ test("project folder: every read (project.yaml, checks, project_read) is under i
   const project = await loadProjectFrom(source);
   assert.equal(await source.read("docs/a.md"), "A");
   assert.equal(calls.filter((c) => c.includes("docs/a.md")).length, 1);
-  assert.match(renderProjectSections({ cwd: "/sandbox", project }).project_docs, /\n- docs\/a\.md: Always\.$/);
+  assert.match(renderProjectSections({ cwd: "/work", project }).project_docs, /\n- docs\/a\.md: Always\.$/);
 
   const gl = table({
     "glab projects/g%2Fmono/repository/tags/v1": JSON.stringify({ commit: { id: COMMIT } }),

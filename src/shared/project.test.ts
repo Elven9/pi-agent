@@ -42,13 +42,13 @@ docs:
 `;
 
 const JUST: JustCommands = {
-  workdir: "/sandbox",
+  workdir: "/work",
   sources: [
-    { label: "/sandbox/justfile", justfile: "/sandbox/justfile", command: "just", recipes: [{ name: "lint", usage: "", doc: "Lint." }] },
+    { label: "/work/justfile", justfile: "/work/justfile", command: "just", recipes: [{ name: "lint", usage: "", doc: "Lint." }] },
     {
       label: "/project/justfile",
       justfile: "/project/justfile",
-      command: "just --justfile /project/justfile --working-directory /sandbox",
+      command: "just --justfile /project/justfile --working-directory /work",
       recipes: [
         { name: "test", usage: "[args]...", doc: "Run all unit tests." },
         { name: "ci", usage: "" },
@@ -68,9 +68,9 @@ const projectFiles = {
 test("renders block B in the documented order, keeping the manifest's order", async () => {
   const project = await loadProject(await folder(projectFiles));
   const sections = renderProjectSections({
-    cwd: "/sandbox",
+    cwd: "/work",
     project: { ...project!, dir: "/project" },
-    agentsMd: [{ path: "/sandbox/AGENTS.md", content: "\n# Agents\r\nUse pnpm.   \n\n\n" }],
+    agentsMd: [{ path: "/work/AGENTS.md", content: "\n# Agents\r\nUse pnpm.   \n\n\n" }],
     just: JUST,
   });
   assert.equal(
@@ -87,19 +87,19 @@ Payment and invoicing backend (Node 22, Postgres).
 </project_rules>
 
 <agents_md>
-path: /sandbox/AGENTS.md
+path: /work/AGENTS.md
 # Agents
 Use pnpm.
 </agents_md>
 
 <project_commands>
-Run these commands with \`just\`, typing each one exactly as listed (with its options): every recipe runs in /sandbox. Use a recipe instead of typing its commands yourself. To see a recipe's arguments or what it runs, replace the recipe and its arguments with \`--usage <recipe>\` or \`--show <recipe>\`.
-From /sandbox/justfile:
+Run these commands with \`just\`, typing each one exactly as listed (with its options): every recipe runs in /work. Use a recipe instead of typing its commands yourself. To see a recipe's arguments or what it runs, replace the recipe and its arguments with \`--usage <recipe>\` or \`--show <recipe>\`.
+From /work/justfile:
 - \`just lint\`: Lint.
 From /project/justfile:
-- \`just --justfile /project/justfile --working-directory /sandbox test [args]...\`: Run all unit tests.
-- \`just --justfile /project/justfile --working-directory /sandbox ci\`
-- \`just --justfile /project/justfile --working-directory /sandbox db::migrate <name>\`: Create a migration.
+- \`just --justfile /project/justfile --working-directory /work test [args]...\`: Run all unit tests.
+- \`just --justfile /project/justfile --working-directory /work ci\`
+- \`just --justfile /project/justfile --working-directory /work db::migrate <name>\`: Create a migration.
 </project_commands>
 
 <project_cli_tools>

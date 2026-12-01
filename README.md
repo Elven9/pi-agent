@@ -1,38 +1,35 @@
 # pi-agent
 
-My pi resources and the sandbox agent runner, in one repo.
+My pi resources: extensions, skills, prompts and scenarios, as one pi package.
 
 | Path | What |
 |---|---|
-| `skills/` | Shared (`skills/<skill>/`, grouped `skills/<group>/<skill>/`) and scenario (`skills/<scenario>/<skill>/`) skills for runs; also a pi package resource |
-| `prompts/` | Personal pi prompt templates, loaded as a pi package (`package.json` → `pi`) |
-| `src/shared/` | Task, scenarios, result envelope, `report.json` contract, wrapper↔extension protocol |
-| `src/extension/` | pi extension (runner only): `submit_result`, one resubmit nudge |
-| `src/scenario-profile/` | pi extension: `--scenario <name>` applies the scenario's system prompt, tools and skills (runner and personal pi) |
-| `src/metrics/` | pi extension: session metrics as `pi-agent.metrics` entries in the session file (runner and personal pi) |
-| `src/skill-loads/` | pi extension: one `pi-agent.skill-load` entry in the session file per skill load (a read of its SKILL.md, also from codemode, or `/skill:name`); `/skills-loaded` lists them (runner and personal pi) |
-| `src/session-upload/` | pi extension (personal pi only): uploads the raw session file to a session server |
-| `src/quick-quit/` | pi extension (personal pi only): `/q!` quits at once, skipping every extension's shutdown work (session upload, metrics, ...) |
-| `src/tags/` | pi extension: session tags (`--tags`, `/tags`) as `pi-agent.tags` entries in the session file (runner and personal pi) |
+| `skills/` | Shared (`skills/<skill>/`, grouped `skills/<group>/<skill>/`) and scenario (`skills/<scenario>/<skill>/`) skills, a pi package resource |
+| `prompts/` | Prompt templates, loaded as a pi package (`package.json` → `pi`) |
+| `src/shared/` | Code several extensions use: scenarios, protocol (flags, channels, entry types), project context, worktrees |
+| `src/scenario-profile/` | pi extension: `--scenario <name>` applies the scenario's system prompt, tools and skills |
+| `src/metrics/` | pi extension: session metrics as `pi-agent.metrics` entries in the session file |
+| `src/skill-loads/` | pi extension: one `pi-agent.skill-load` entry in the session file per skill load (a read of its SKILL.md, also from codemode, or `/skill:name`); `/skills-loaded` lists them |
+| `src/session-upload/` | pi extension: uploads the raw session file to a session server |
+| `src/quick-quit/` | pi extension: `/q!` quits at once, skipping every extension's shutdown work (session upload, metrics, ...) |
+| `src/tags/` | pi extension: session tags (`--tags`, `/tags`) as `pi-agent.tags` entries in the session file |
 | `go/pkg/session-parser/` | Go package (module `github.com/Elven9/pi-agent/go`): parses session files for the session server; `cd go && go test ./...` |
-| `src/session-version/` | pi extension: the pi-agent release that wrote the session, as `pi-agent.session-version` entries (runner and personal pi) |
+| `src/session-version/` | pi extension: the pi-agent release that wrote the session, as `pi-agent.session-version` entries |
 | `src/project/` | pi extension: project context (`project.yaml` + `AGENTS.md`) in the system prompt, cache split |
-| `src/worktree/` | pi extension (personal pi only): git worktrees (`worktree_*` tools, `/worktree`); an entered worktree confines the session's tools to it |
-| `src/agent-docs/` | pi extension (personal pi only): `pi --pi-agent-docs [topic]` prints usage docs for agents (`docs/*.md`) and exits; the flag is listed in `pi --help` |
-| `src/activation-hint/` | pi extension (personal pi only): a startup widget with the active scenario, project and skills; UI only (never in the session or the model's context), cleared on the first prompt |
-| `src/herdr-session-name/` | pi extension (personal pi only): the pi session name as the herdr pane label and agent name |
-| `src/subagent/` | pi extension (personal pi only): subagents, background pi agents (one process each, RPC mode) that run a task (with a scenario, or as a general pi agent) and report into the leader's context (`subagent_*` tools, `/agent`) |
-| `src/tool-ref/` | pi extension: a handle (`[tool-ref #N]`) on every tool result, `tool_ref_get` / `tool_ref_grep` to look calls up (runner and personal pi) |
-| `src/wrapper/` | `pi-agent run`: starts the stock pi CLI in JSON mode, writes `report.json` |
-| `examples/` | Example task file and project folder (`project/`: `project.yaml`, a workflow, a doc) |
-| `testdata/` | Recorded pi run + `fake-pi.mjs` for wrapper tests; `fake-pi-rpc.mjs` and `subagent-*` for subagent tests |
-| `Dockerfile`, `docker/`, `openshell/`, `config/` | Sandbox image and OpenShell setup |
-| `docs/cli-vs-sdk-decision.md` | Why the CLI and not the SDK (from agents-core) |
+| `src/worktree/` | pi extension: git worktrees (`worktree_*` tools, `/worktree`); an entered worktree confines the session's tools to it |
+| `src/agent-docs/` | pi extension: `pi --pi-agent-docs [topic]` prints usage docs for agents (`docs/*.md`) and exits; the flag is listed in `pi --help` |
+| `src/activation-hint/` | pi extension: a startup widget with the active scenario, project and skills; UI only (never in the session or the model's context), cleared on the first prompt |
+| `src/context-view/` | pi extension: `/context` shows what the model gets (scenario, project, tools, system prompt blocks) |
+| `src/herdr-session-name/` | pi extension: the pi session name as the herdr pane label and agent name |
+| `src/subagent/` | pi extension: subagents, background pi agents (one process each, RPC mode) that run a task (with a scenario, or as a general pi agent) and report into the leader's context (`subagent_*` tools, `/agent`) |
+| `src/tool-ref/` | pi extension: a handle (`[tool-ref #N]`) on every tool result, `tool_ref_get` / `tool_ref_grep` to look calls up |
+| `examples/project/` | Example project folder for this repo (`project.yaml`, a justfile, workflows) |
+| `testdata/` | `fake-pi-rpc.mjs` and `subagent-*` for subagent tests |
 | `docs/project-context-design.md` | Project context and prompt-cache placement |
 | `docs/tool-ref-design.md` | Tool-call handles (`tool-ref`) |
 | `docs/subagent-design.md`, `docs/subagent-herd-design.md` | Subagents (v1: one-shot tasks) and the planned resident herds |
 
-## Personal pi
+## Install and use
 
 ```sh
 pi install ~/Project/pi-agent   # local path: loaded in place, edits apply on /reload
@@ -43,7 +40,7 @@ The manifest exposes `skills/`, `prompts/*.md` and these extensions: project con
 upload (`src/session-upload/`), quick quit (`src/quick-quit/`), herdr session name (`src/herdr-session-name/`), session tags (`src/tags/`), session version (`src/session-version/`) and tool-ref (`src/tool-ref/`, listed last), loaded from source,
 and the scenario profile and subagents, loaded from `dist/scenario-profile.js` and
 `dist/subagent.js` because scenarios import their prompts as `.md`, which pi's loader can't import. Run `npm run build`
-after cloning and after changing a scenario. Not the runner extension.
+after cloning and after changing a scenario.
 
 ```sh
 pi --scenario work-request-triage   # that scenario's system prompt, tools and skills
@@ -56,8 +53,7 @@ extensions (MCP, personal) stay. Every scenario lists `codemode`; with `"codemod
 scenario's `<rules>` has the scenario's own rules (`src/shared/scenarios/rules/<name>.md`, as
 written, if it has any), then the extension tools' guidelines and codemode's (other built-in tools'
 rules and those of tools only scripts call stay out). Skills of other scenarios (`skills/<other>/`) are left out of
-the prompt; shared, grouped and skills from outside this package stay. There is no
-`submit_result` and no instruction to call it: both come from the runner extension. In every
+the prompt; shared, grouped and skills from outside this package stay. In every
 session, with or without `--scenario`, the extension adds the global rules
 (`src/scenario-profile/rules/global.md`, as is) as a `<global_rules>` section after `<rules>`;
 without `--scenario` that is all it does.
@@ -67,7 +63,7 @@ A scenario can also ask for MCP servers (`mcpServers`, presets in `src/shared/mc
 installed (PATH, `GOBIN`, `GOPATH/bin` or `~/go/bin`), the extension registers `gopls mcp`
 with codemode exposure (scripts call `mcp__gopls__go_*`; `go_vulncheck` is hidden). Without
 gopls it shows a warning and the session goes on without it; outside a Go module nothing
-happens. In personal pi this needs pi's built-in MCP support (on by default; `--no-mcp` turns
+happens. This needs pi's built-in MCP support (on by default; `--no-mcp` turns
 it off).
 
 ```sh
@@ -104,7 +100,6 @@ appends its latest totals, so the file ends with them. A session with no file ye
 the timeout is 15 s, no retry. A crashed session is not uploaded; its file stays on disk.
 A subagent's session (it has a `pi-agent.parent` entry) is sent with `x-pi-parent-session-id`
 (the leader's session ID, same `machineId`) and `x-pi-parent-agent-id` (e.g. `a3`) headers.
-Sandbox runs never load it (`-ne`): the orchestrator uploads the session and report.
 
 ### herdr session name
 
@@ -122,7 +117,7 @@ session (`/quit`, `/new`, `/resume`, `/fork`, `/reload`) clears all three, inclu
 hand; the next session sets its own. A failed herdr call is retried on the next prompt (3 times
 at most). herdr calls go through its CLI (1 s timeout each, 2 s at most when leaving) and never
 block pi; a name with nothing usable for a slug (e.g. `日本語`) skips the agent name. Separate
-from herdr's own `~/.pi/agent/extensions/herdr-agent-state.ts`. Sandbox runs never load it.
+from herdr's own `~/.pi/agent/extensions/herdr-agent-state.ts`.
 
 ### Session tags
 
@@ -177,7 +172,7 @@ pi --tags bug,ui            # at startup (also with -c / --session): replaces th
   change: `{ "cwd": "/a/repo", "tags": ["bug"], "at": "<ISO time>" }`. The cwd's default tag and
   the `tags.presets` tags are left out (completion offers them anyway). Only the 10 most recently
   used tags of each folder count; the file is compacted to those once it passes 64 KB. Appends
-  are safe with parallel sessions. Sandbox runs pass `--skip-tag-history` and record nothing.
+  are safe with parallel sessions.
 - `--tags` only applies at startup; `/new`, `/resume`, `/fork` and `/reload` keep the
   tags of the session they open. `--tags` cannot be repeated (pi keeps the last one): use one
   comma-separated list. An invalid `--tags` stops pi with an error.
@@ -246,7 +241,7 @@ The guidance for the model is tool-ref's own `<tool_refs>` prompt section, the s
 scenario, project and codemode mode, and placed before the project's sections (cache block A).
 
 `toolRef.exclude` in `settings.json` (global or project; a project list replaces the global one)
-names tools whose results the two tools won't show; default `["submit_result"]`. Excluded
+names tools whose results the two tools won't show; default `[]`. Excluded
 calls are still numbered. Read at session start (`/reload` applies a change).
 
 `toolRef.summaryModel` (`provider/modelId`, e.g. `"anthropic/claude-haiku-4-5"`; no default)
@@ -277,94 +272,17 @@ Never put
 `~/.pi/agent` itself under git: it mixes secrets (`auth.json`, `models.json` keys), state
 (`sessions/`, `trust.json`, `models-store.json`) and downloaded binaries (`bin/`).
 
-## Runner
-
-```sh
-npm install
-npm run check                      # typecheck + tests + build
-npm start -- run --task task.json [--workdir <dir>] [--out <dir>] [--resume <session.jsonl>] [--project <dir>]
-npm run dev -- run --task …        # same, from the .ts sources (no build)
-```
-
-`npm start`/`npm run dev` use the pinned pi from `node_modules/.bin`; elsewhere `pi` must be on
-`PATH` (or set `PI_AGENT_PI_BIN`). Models, credentials and settings come from the pi agent dir
-(`~/.pi/agent`, or `PI_CODING_AGENT_DIR`). The image copies `config/models.json` and
-`config/settings.json` there; locally, merge `config/settings.json` into your own
-`settings.json` to get the same behavior.
-
-`config/settings.json` makes the 1M-context models compact at about 200k tokens
-(`reserveTokens: 800000`) instead of near the window limit. Every turn re-reads the whole context
-from the prompt cache, so a smaller context is cheaper per turn, and long contexts also hurt
-quality.
-
-| Arg | Default | Purpose |
-|---|---|---|
-| `--task` | required | Task file (see below) |
-| `--workdir` | current folder | pi's cwd: where tools run and the agent's work products go |
-| `--out` | `<workdir>/.agent-out` | Report and session files (add to `.gitignore`) |
-| `--resume` | none | Previous session file to continue from (`pi --fork`) |
-| `--project` | `PI_AGENT_PROJECT` (image: `/project`) | Folder with `project.yaml` (see "Project context") |
-
-| Exit | Meaning |
-|---|---|
-| `0` | `report.json` written (even if `status` is `error` or `no_result`) |
-| `1` | Wrapper itself crashed; no reliable report |
-| `2` | Invalid input (bad args, unknown scenario, unreadable task or resume file, invalid or missing `project.yaml`) |
-
-Progress goes to stderr, including the exact `pi` command line (re-run it to debug). stdout
-gets only the report path. SIGINT/SIGTERM stop pi (whole process group) and still write a report.
-
-### How a run works
-
-```
-pi-agent run ──spawn──▶ pi --mode json -ne -e builtin:codemode -e dist/extension.js -e dist/scenario-profile.js -e dist/project.js -e dist/metrics.js -e dist/skill-loads.js -e dist/tags.js -e dist/session-version.js -e dist/tool-ref.js
-     ▲                    │    --scenario <name> [--project <dir>] [--tags <a,b>] --skip-tag-history … -- <prompt>
-     │                    │  scenario-profile: owns --scenario; system prompt, tools, skills
-     │                    │  extension: submit_result + instruction, nudge once
-     │                    │  project:   project sections in the system prompt, cache split
-     │                    │  metrics:   pi-agent.metrics entry at every settle
-     │                    │  tags:      pi-agent.tags entry with the task's tags
-     │                    │  session-version: pi-agent.session-version entry (pi-agent release)
-     │                    │  tool-ref:  [tool-ref #N] on every tool result, tool_ref_get/grep (last)
-     └──── JSONL events ──┘  (stdout, read continuously; split on LF only)
-```
-
-The wrapper loads nothing implicitly: no discovered extensions, skills, prompt templates,
-context files, MCP or project config (`-na`: the workdir is not trusted). The scenario decides
-the system prompt and tools, the `skills/` layout its skills (shared + the scenario's, one
-`--skill` each); the project extension adds the project context. `-ne` also turns off pi's
-built-in extensions, so `builtin:codemode` is loaded explicitly when the scenario has the
-`codemode` tool, and `builtin:mcp` (instead of `--no-mcp`) when it has `mcpServers`, to connect
-the servers the scenario profile registers (the image's agent dir has no `mcp.json`, and the
-project's stays out with `-na`); its mode comes from the agent dir's `settings.json`. `submit_result` stays a
-tool the model calls itself (`exposure: "model-only"`), not one scripts can call. The scenario profile
-extension sets the system prompt and applies the tools and skills in-process, as in personal
-pi; `--tools` and `--skill` stay as the hard limits. It announces the scenario on the
-`pi-agent.scenario` `pi.events` channel, and the runner extension registers `submit_result`
-then (pi rejects a flag registered by two extensions).
-
-Everything in the report comes from pi's event stream, timed by the wrapper as records arrive:
-the result (`details` of the last successful `submit_result`), the final model error, tokens and
-cost (assistant messages + compactions), turns, model latency/TTFT, tool calls and durations,
-retries and compactions, and `cacheMisses`: requests that read under 95% of what the previous
-request had cached (not checked for the first request or right after a compaction). The context
-peak comes from the metrics extension's `pi-agent.metrics` entry, because pi does not stream
-context usage. The session file under `<out>/sessions/` is the full record.
-
 ### Session metrics (`pi-agent.metrics` entries)
 
-The metrics extension (`src/metrics/`) runs the same `MetricsCollector` inside pi, in sandbox
-runs and in personal pi, and writes its totals into the session file as `custom` entries (not
+The metrics extension (`src/metrics/`) runs a `MetricsCollector` inside pi and writes its totals into the session file as `custom` entries (not
 model context): at every settle (once per prompt), on session shutdown (`/quit`, `/new`,
 `/resume`, `/fork`, `/reload`) if anything changed, and when another extension asks for it
-(`pi.events` channel `pi-agent.metrics.flush`, e.g. before an upload). Data: the report's
-`metrics` without `wallMs`, `phases` and `retries` (wrapper-only), plus `version: 1` and
-`samples`, the raw TTFT, latency and tool durations since the previous entry.
+(`pi.events` channel `pi-agent.metrics.flush`, e.g. before an upload). Data: tokens,
+cost, turns, model calls (TTFT and latency percentiles), tool calls and durations, compactions,
+the context peak and cache misses, plus `version: 1` and `samples`, the raw TTFT, latency and tool durations since the previous entry.
 
 The metrics are cumulative for the session branch: on start the extension continues from the
-branch's earlier entries, so the newest entry is the total across resumes (and, for a runner
-`--resume`, includes the earlier run; report.json covers only the current run except for
-`contextPeakPercent`). Percentiles are recomputed from all `samples`; the cache-miss check
+branch's earlier entries, so the newest entry is the total across resumes. Percentiles are recomputed from all `samples`; the cache-miss check
 starts over after a resume.
 
 ### Skill loads (`pi-agent.skill-load` entries)
@@ -376,101 +294,41 @@ user message pi expanded from `/skill:name` (`via: "command"`). Data: `version: 
 `location` (the skill's `SKILL.md`, as pi loaded it) and `toolCallId` for reads. Reads through
 other tools (`bash cat`) are not counted. `/skills-loaded` lists the loads on the current branch.
 
-### Task file
-
-```jsonc
-{
-  "taskId": "t-123",
-  "scenario": "demo",               // registered scenario name
-  "prompt": "…",
-  "model": "cpa/claude-sonnet-5-5", // optional, "provider/id"; default from pi settings
-  "thinkingLevel": "medium",        // optional: off | minimal | low | medium | high | xhigh | max
-  "tags": ["bug", "ui"]             // optional session tags (see "Session tags"), passed as --tags
-}
-```
-
-`tags` are normalized like `--tags` (lowercased, duplicates dropped); an invalid tag is invalid
-input (exit 2). They go into the session file only, not `report.json`. A resumed run without
-`tags` keeps the previous session's tags; with `tags`, they replace them.
-
-### Outputs
-
-```
-<out>/
-  sessions/<timestamp>_<id>.jsonl   pi session (debugging and resuming)
-  report.json                       written last, atomically = "done" marker
-```
-
-`report.json` has `status` (`ok | error | no_result`), `result` (`summary`, `detailKind`,
-scenario-specific `detail`), `metrics`, `projectContext`, `mcpServers`, `toolCalls`, `session` (paths
-relative to `out`), `errors` and `warnings`.
-
-`mcpServers` lists the scenario's MCP servers (`[]` for scenarios without any), each with `name`,
-`status` (`registered`, `skipped`: not needed in this workdir, `unavailable`: program missing,
-also a warning), `reason`, `command` and `root` (the `go.mod`/`go.work` that made it apply).
-The wrapper decides it like the extension does, from the same workdir and environment; whether
-the server then connected shows in the session, and its calls in `toolCalls`/`metrics.tools`
-(`mcp__gopls__…`). A stale `report.json` is removed when a run starts.
-
-`status` is `error` when pi cannot start, exits nonzero, stops before the agent starts, the
-final model response failed and there is no result, or the result fails validation. Otherwise
-it is `ok` with a valid result and `no_result` without one.
-
-`toolCalls` lists every tool call in start order: `id`, `tool`, `turn`, `startedAt`,
-`durationMs`, `isError`, `args`, text `output` (images become `[image]`) and `ref`, the
-tool-ref handle (`#N`) of the result, or `null` without one (unfinished call). Strings in `args`
-are cut at 1000 chars and `output` at 2000, with `truncated: true`. `output` never contains the
-`[tool-ref #N]` trailer.
-
 ### Scenarios
 
-A scenario is a profile (system prompt, tools, skills) plus a TypeBox `detail` object schema, in
-`src/shared/scenarios/`. `submit_result` has the same parameters in every scenario (`summary` +
-any `detail` object), because tool definitions start the cached prompt prefix. The extension
-sends the detail schema once as a message after the task prompt (`pi-agent.result-format`) and
-validates `detail` in the tool, so an invalid call fails and the model can retry; the wrapper
-checks the result again. It also adds one line to every scenario's system prompt, as pi's
-append prompt (the `<addendum>` right after the scenario prompt): "When you are done, call the
-submit_result tool exactly once with your final result." (`SUBMIT_INSTRUCTION`), so scenario
-prompts don't mention `submit_result`. Without a valid call the agent is
-nudged once, then the status is `no_result`. `submit_result` ends the run (`terminate: true`),
-which saves a model request.
+A scenario is a profile (system prompt, tools, skills, optional rules and MCP servers) plus a
+TypeBox `detail` object schema, in `src/shared/scenarios/`. `pi --scenario <name>` applies the
+profile (see above). A subagent started with a scenario gets the detail schema with its task;
+the `detail` it sends with `send_to_leader` is checked against it
+(`src/shared/scenarios/detail.ts`) and tagged with the scenario's `detailKind`.
 
-To add one, write the system prompt in `src/shared/scenarios/prompts/<name>.md` (without the
-submit instruction), create
+To add one, write the system prompt in `src/shared/scenarios/prompts/<name>.md`, create
 `src/shared/scenarios/<name>.ts` with `defineScenario({...})` (`import systemPrompt from
-"./prompts/<name>.md"`) and register it in `src/shared/scenarios/index.ts`. esbuild inlines the
-Markdown into the bundles (`loader: { ".md": "text" }`), so `dist/` needs no `.md` files; tests and
-`npm run dev` load `.md` imports through `scripts/md-loader.mjs`. Version `detailKind` (`<name>/v1`) and bump it when `detail`
-changes.
+"./prompts/<name>.md"`), register it in `src/shared/scenarios/index.ts` and run `npm run build`.
+esbuild inlines the Markdown into the bundles (`loader: { ".md": "text" }`), so `dist/` needs no
+`.md` files; tests load `.md` imports through `scripts/md-loader.mjs`. Version `detailKind`
+(`<name>/v1`) and bump it when `detail` changes.
 
 Skills are picked by folder, not listed in the scenario:
 
 ```
-skills/<skill>/SKILL.md              shared: loaded for every scenario
+skills/<skill>/SKILL.md              shared: kept for every scenario
 skills/<group>/<skill>/SKILL.md      shared too; <group> is listed in SKILL_GROUPS (e.g. synology)
-skills/<scenario>/<skill>/SKILL.md   loaded only for that scenario
+skills/<scenario>/<skill>/SKILL.md   kept only for that scenario
 ```
 
-The wrapper resolves them at startup (`src/wrapper/skills.ts`): shared skills first, then the
-scenario's, each sorted by folder name, so the skills part of the cached prompt stays stable.
-A top-level folder that is neither a skill, a group nor a registered scenario, a group or
-scenario subfolder without `SKILL.md`, or two skills with the same folder name stop the run as invalid input (exit
-2); a test checks the repo's layout. Paths are absolute, under the app root
-(`/usr/local/lib/pi-agent/skills` in the image), so nothing is written to the workdir.
-
-`projectContext` is null without project context, otherwise the project folder and name (null
-with only `AGENTS.md`), the section names, size (`chars`, `approxTokens`) and the `sha256` of the
-rendered block. If the hash differs between two runs of the same project, so did the cached
-prompt prefix.
+Under `--scenario`, the scenario profile extension leaves other scenarios' folders out of the
+prompt. A test checks the repo's layout (`src/scenario-profile/skill-layout.ts`): a top-level
+folder that is neither a skill, a group nor a registered scenario, a group or scenario subfolder
+without `SKILL.md`, or two skills with the same folder name fail it.
 
 ### Project context
 
-The project extension (`dist/project.js`) adds a project's context to the end of the system
+The project extension (`src/project/`) adds a project's context to the end of the system
 prompt, after the scenario's prompt and skills, as "block B". Design and reasons:
 `docs/project-context-design.md`. It has two sources, both read once at session start:
 
-- `project.yaml` in the `--project` folder (in the image: `/project`, mounted read-only). Only
+- `project.yaml` in the `--project` folder. Only
   what the manifest lists is used; nothing is discovered by scanning folders.
 - `AGENTS.md` in the workspace and in each of its parent folders, up to the filesystem root
   (no depth limit, like pi), outermost first so the workspace's own file comes last. No
@@ -502,9 +360,9 @@ errors. Sections in the prompt, in order:
 `<project_workflows>`, `<project_docs>`; workflows and docs are listed as `path: when`, not
 included. `<project_cli_tools>` tells the agent to learn each tool from its own help (`<tool>
 docs`, `<tool> skill` or `<tool> -h`) before using it; the tools must be installed where the
-agent runs (for sandbox runs: in the image). The rendering is deterministic
+agent runs. The rendering is deterministic
 (manifest order, normalized text), so the same files give the same bytes and the cached prefix
-carries over between runs. Keep the folder at the same path on every run: paths are part of the
+carries over between sessions. Keep the folder at the same path every time: paths are part of the
 text.
 
 Project skills: with `skills.include`, the project decides the skills (they are not part of
@@ -512,8 +370,7 @@ block B; they are in pi's `<available_skills>`). Without a scenario only the lis
 active; with a scenario they are added to the scenario's (shared, its own and its included
 external skills). Names are looked up in this package's `skills/` (any skill, also another
 scenario's), then `<agent dir>/skills` and `~/.agents/skills`. A name that is not installed is
-skipped with a warning (sandbox runs: in `report.json` `warnings`; personal pi: in the
-activation hint). Without the key the project does not change the skills; an empty list means no
+skipped with a warning (in the activation hint). Without the key the project does not change the skills; an empty list means no
 skills.
 
 #### Project commands
@@ -541,11 +398,11 @@ The two are never merged: each justfile runs on its own, so its settings, import
 recipe that is in both files is listed twice:
 
 ```
-From /sandbox/justfile:
+From /work/justfile:
 - `just lint`: Lint the workspace.
 From /project/justfile:
-- `just --justfile /project/justfile --working-directory /sandbox check`: Typecheck, run all tests and build dist/.
-- `just --justfile /project/justfile --working-directory /sandbox test-file <file>`: Run one test file.
+- `just --justfile /project/justfile --working-directory /work check`: Typecheck, run all tests and build dist/.
+- `just --justfile /project/justfile --working-directory /work test-file <file>`: Run one test file.
 ```
 
 A remote project's justfile is written to `<temp folder>/pi-agent-just/<source>/justfile`, a
@@ -553,14 +410,13 @@ path that stays the same between runs.
 
 Arguments are shown as `<required>`, `[<optional>]` and `...` for variadic ones; the command
 with `--usage <recipe>` instead of the recipe has the details. The section works with or without `project.yaml`. An invalid
-justfile is an error (the wrapper exits 2). Without `just` installed, the justfiles are skipped
-with a warning and there is no commands section. The image
-includes `just` (`JUST_VERSION` in the Dockerfile).
+justfile is an error. Without `just` installed, the justfiles are skipped with a warning and
+there is no commands section.
 
 #### Project in settings.json (local folder, GitHub, GitLab)
 
-Instead of passing `--project` every time, add a `project` entry to pi's `settings.json` (the
-agent dir's for `pi-agent run`; global or project settings for plain pi). `type` says where the
+Instead of passing `--project` every time, add a `project` entry to pi's `settings.json` (global
+or project settings). `type` says where the
 project is, and each type has its own keys (any other key is an error):
 
 | `type` | Keys |
@@ -582,15 +438,12 @@ project is, and each type has its own keys (any other key is an error):
 ```
 
 **A relative `dir` is resolved against the current working directory**: the directory pi runs
-in (plain pi: where you start it; `pi-agent run`: `--workdir`), not the folder of
-settings.json. So `"dir": "."` means "the workspace itself has the `project.yaml`", and the
+in (where you start it), not the folder of settings.json. So `"dir": "."` means "the workspace itself has the `project.yaml`", and the
 same entry points to a different folder in each workspace. `~` is not expanded; use an
 absolute path for one fixed folder. The folder must have a valid `project.yaml` (a missing or
 invalid one is an error, as with `--project`).
 
-Which project is used: `--project` first, then (`pi-agent run` only) `PI_AGENT_PROJECT` when
-that folder has a `project.yaml`, then the settings entry. An empty `PI_AGENT_PROJECT` folder
-(like the image's default `/project` with nothing mounted) doesn't hide the entry.
+Which project is used: `--project` first, then the settings entry.
 
 ##### Remote project (GitHub / GitLab)
 
@@ -604,43 +457,28 @@ Nothing is cloned; auth is whatever `gh auth login` / `glab auth login` set up.
 
 The agent reads the workflows and docs with the `project_read` tool (path relative to the
 repo root, `offset`/`limit` for long files), registered by the extension and active only with
-a remote project (`pi-agent run` adds it to `--tools`). With a remote project it is registered with
+a remote project. With a remote project it is registered with
 `codemode` exposure and activated, so it is both a direct tool (also with `codemode.mode: "only"`,
 which hides only active `direct` tools) and callable from codemode scripts; otherwise it is
 `hidden`, so it doesn't appear in codemode's tool list. Block B lists repo-relative paths and
 no tag or commit, so bumping the tag changes the cached prefix only where files changed.
-`pi-agent run` validates the same entry before starting pi (exit 2 when invalid, the tag is
-missing or a listed file is not in the repo); `report.json` `projectContext.remote` has the
-provider, repo, `path` (when set), tag and resolved commit.
 
 The extension also splits the system prompt into two cached blocks, A (prompt, skills, cwd) and
 B (project), so A's cache is shared across projects. On an OAuth account the `cpa` proxy
 rearranges the prompt and markers anyway (see the design doc).
 
-Locally, try it with `npm run dev -- run --task task.json --project <dir>`; in an interactive
-pi, `pi -e dist/project.js --project <dir> -nc` and `/project` shows the sections and sizes.
-
-### Resuming in a fresh sandbox
-
-`--resume` runs `pi --fork <file>`: the new session file under `<out>/sessions` copies the
-previous transcript, and the stream (so the metrics) holds only this run. The session holds
-only the transcript, not the files: restoring the workdir is up to the orchestrator. Use the
-same workdir path as the previous run, because the transcript contains absolute paths; the
-wrapper warns if it differs.
+To try it, start pi with `--project <dir>`; `/project` shows the sections and sizes.
 
 ## Updating pi
 
-The extension API, the JSON event shapes and the session format are pi library contracts, so pi
-is pinned in three places: `package.json` (devDependency), `Dockerfile` (`PI_VERSION`) and the
-recorded fixture. To update:
+The extension API and the session format are pi library contracts, so pi is pinned as the
+devDependency in `package.json`. To update:
 
-1. Bump the version in `package.json` and `Dockerfile`, `npm install`, read pi's changelog.
-2. Re-record `testdata/demo-run.*`: run the demo task with `PI_AGENT_PI_BIN` pointing at a script
-   that tees pi's stdout to `testdata/demo-run.events.jsonl`, and copy the session file to
-   `testdata/demo-run.session.jsonl`. Update the expected values in `src/wrapper/run.test.ts`.
-3. `npm run check`, then one real run per scenario.
-
-Docker and OpenShell: see `openshell/README.md`.
+1. Bump the version in `package.json`, `npm install`, read pi's changelog.
+2. `npm run check` and `cd go && go test ./...`. The session parser's fixtures
+   (`go/pkg/session-parser/testdata/`) are recorded sessions: record new ones when the session
+   format changes.
+3. Try each scenario and a subagent in pi.
 
 ## Commits and releases
 
@@ -656,11 +494,10 @@ keeps a release pull request open and updated on every push to `main`: the next 
 make a release on their own.
 
 Pi installs a git package without building it (`npm install --omit=dev`, no build step), so the
-built extensions it loads, `dist/scenario-profile.js` and `dist/agent-docs.js`, are committed
+built extensions it loads, `dist/scenario-profile.js`, `dist/subagent.js` and `dist/agent-docs.js`, are committed
 (the rest of `dist/` is ignored). The workflow's `build` job rebuilds them into the release pull
 request each time release-please updates it (`npm ci`, `npm run check`, commit if changed), so
-a release tag is installable: `pi install git:github.com/Elven9/pi-agent@vX.Y.Z`. The Docker image builds its own
-`dist/`.
+a release tag is installable: `pi install git:github.com/Elven9/pi-agent@vX.Y.Z`.
 
 The workflow needs the repository secret `RELEASE_PLEASE_TOKEN`: a token with contents and pull
 request write access to this repository (pull requests opened with the default `GITHUB_TOKEN`

@@ -66,8 +66,8 @@ type Metadata struct {
 type Tags struct {
 	// Tags in the order given; empty when cleared.
 	Tags []string
-	// Source is what set them: "flag" (--tags or task.json), "command" (/tags) or "default" (the
-	// last segment of the cwd, for a session never tagged).
+	// Source is what set them: "flag" (--tags; task.json in sessions of the removed runner),
+	// "command" (/tags) or "default" (the last segment of the cwd, for a session never tagged).
 	Source string
 	At     time.Time
 }

@@ -10,29 +10,28 @@ skills/<group>/<skill>/SKILL.md        grouped skill: shared, only organized in 
 skills/<scenario>/<skill>/SKILL.md     scenario skill: loaded only for that scenario
 ```
 
-`<group>` is listed in `SKILL_GROUPS` (`src/wrapper/skills.ts`), e.g. `synology/`; prefix its
+`<group>` is listed in `SKILL_GROUPS` (`src/scenario-profile/skill-layout.ts`), e.g. `synology/`; prefix its
 skill names with the group (`synology-deploy`), since pi has no skill namespaces. `<scenario>` is
 a registered scenario name (`src/shared/scenarios/`). Any other top-level folder without a
-`SKILL.md` is an error, and skill folder names must be unique across shared, grouped and
+`SKILL.md` fails the layout test, and skill folder names must be unique across shared, grouped and
 scenario skills. Files directly in `skills/`, `skills/<group>/` or `skills/<scenario>/` (like
 this README) are ignored.
 
-Sandbox runs load the shared skills plus the scenario's, nothing else (`src/wrapper/skills.ts`).
-Personal pi loads all of them through the package manifest (`package.json` → `pi.skills`).
+pi loads all of them through the package manifest (`package.json` → `pi.skills`); under
+`--scenario`, the scenario profile extension keeps the shared skills plus the scenario's.
 
 ## External skills
 
 Skills installed on the machine outside this package (`<agent dir>/skills`, `~/.agents/skills`)
-are excluded by default under a scenario, in sandbox runs and in personal pi with `--scenario`.
+are excluded by default under a scenario (`--scenario`).
 A scenario opts in by skill name:
 
 ```ts
 defineScenario({ name: "code-writer", /* … */ externalSkills: { include: ["agent-browser"] } });
 ```
 
-Included skills are loaded when installed (sandbox runs: `--skill`; personal pi: kept in the
-prompt, or added if pi's settings turned them off); not installed ones are ignored. Without
-`--scenario`, personal pi loads whatever pi's settings say. This package's own skills are not
+Included skills are kept in the prompt when installed, or added if pi's settings turned them
+off; not installed ones are ignored. Without `--scenario`, pi loads whatever its settings say. This package's own skills are not
 affected (`src/shared/external-skills.ts`).
 
 ## Project skills

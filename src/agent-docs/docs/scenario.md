@@ -12,7 +12,6 @@ the skills. Run one with `--scenario <name>`. Without `--scenario`, pi behaves a
   extracted fields and open questions. Read-only. Pass the text as the message.
 - `debugger`: investigate a bug: gather facts, or propose its potential root cause when asked.
   Reads the code, never changes it.
-- `demo`: smoke test. It looks around the cwd and describes the project.
 
 ## Run
 
@@ -34,6 +33,6 @@ pi -p --scenario code-writer --project ./my-project "Fix the failing test in src
 
 ## Results
 
-In plain pi, a scenario only shapes the agent: there is no `submit_result` tool. The
-structured result (`detailKind`, schema-checked `detail`) exists only in sandbox runs
-(`pi-agent run --task task.json`, task `scenario` field), where it is written to `report.json`.
+In a session, a scenario only shapes the agent: there is no result tool. A subagent started with
+a scenario reports with `send_to_leader`; its optional `detail` must match the scenario's
+schema and is tagged with the scenario's `detailKind`.

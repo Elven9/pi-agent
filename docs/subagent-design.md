@@ -47,8 +47,8 @@ Subagents are built entirely on separate pi processes in RPC mode; no in-process
   one the child is a **general** subagent with pi's own prompt and all built-in tools (useful for
   open-ended tasks, or to let pi read its own docs); it is shown as `general`, and its start
   record and results have no `scenario` field.
-- Separate process, not in-process SDK sessions: crash isolation, same path as sandbox runs,
-  each child has its own session file.
+- Separate process, not in-process SDK sessions: crash isolation, each child
+  has its own session file.
 - No nesting: the leader starts every child with the env marker `PI_AGENT_SUBAGENT=1`. When the
   subagent extension sees the marker it registers only the child-side tool (`send_to_leader`)
   and none of the leader tools, commands or UI, so a child has no way to spawn. (Scenarios
@@ -116,7 +116,7 @@ One envelope for both directions:
 - `result.status`: `ok | error` when sent by the child; `killed | failed | aborted` when written
   by the leader on the child's behalf (see "Kill and failure", "Lifecycle"). `aborted` carries
   `reason: "leader_exit"` (or the shutdown reason, e.g. `"reload"`).
-- `result.detail` reuses the scenario's `detailKind` schema (`submit_result`).
+- `result.detail` follows the scenario's detail schema and is tagged with its `detailKind`.
 - No `progress` kind: progress is derived by the leader (see "Progress").
 - Deferred past v1: `question` / `answer` (child asks the leader); herd-only `control: reset`.
 
@@ -196,7 +196,7 @@ Children stay in the **leader's process group** (Node `spawn` without `detached`
   - SIGHUP (terminal closed): children start their own orderly shutdown (pi RPC treats SIGHUP
     like SIGTERM), in parallel with the leader's shutdown sequence.
   - Ctrl+C in the interactive TUI: the terminal is in raw mode, so it is a key press, not
-    SIGINT, and children are not affected. Without the TUI (e.g. a `pi-agent run` leader) a
+    SIGINT, and children are not affected. Without the TUI (e.g. a print-mode leader) a
     SIGINT kills a child at once without a shutdown (see "Spike results"); reconciliation covers it.
 - Leader killed with SIGKILL: only the leader dies; children shut down on stdin EOF (see
   "Orphans").
@@ -410,7 +410,7 @@ Where v1 differs from or adds to the sections above:
   `startedBy: "user"` when the user started it (`/agent restart`); missing means the model.
 - **Who started it:** the model sees its own starts as `subagent_spawn`/`subagent_restart` calls,
   so those stay out of context. A user start also sends a `subagent-user-start` custom message
-  (`[subagent a5] started by user: restart of a2 (demo)` + the task), without a turn. Every result
+  (`[subagent a5] started by user: restart of a2 (code-writer)` + the task), without a turn. Every result
   header the model gets adds `· restart of a2` and `· started by user` when they apply; the row in
   the TUI shows `↻ a2`.
 - **Panel:** its own `AgentViewer` (sized and keyed like `/ref`, reusing its overlay size), not a
@@ -433,7 +433,5 @@ Owner's list; added to as discussion goes.
 
 ### Parked (from the first draft)
 
-- Leader type: interactive session, `pi-agent run` sandbox, or both.
 - Max concurrent children.
 - User talking to a child directly vs only via the leader.
-- Child results in `report.json` (additive fields only).

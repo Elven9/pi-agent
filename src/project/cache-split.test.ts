@@ -4,7 +4,7 @@ import { splitSystemPrompt } from "./cache-split.ts";
 
 const marker = { type: "ephemeral" };
 const B = "<project>\nname: x\n</project>\n\n<project_rules>\n- r\n</project_rules>";
-const PROMPT = `You are a test agent.\n\n<cwd>\n/sandbox\n</cwd>\n\n${B}`;
+const PROMPT = `You are a test agent.\n\n<cwd>\n/work\n</cwd>\n\n${B}`;
 const tools = [{ name: "read" }, { name: "bash", cache_control: marker }];
 const messages = [{ role: "user", content: [{ type: "text", text: "go", cache_control: marker }] }];
 
@@ -23,7 +23,7 @@ test("API key: one system block becomes A + B, the tools marker goes", () => {
   const payload = { model: "m", tools, system: [{ type: "text", text: PROMPT, cache_control: marker }], messages };
   const out = splitSystemPrompt(payload, B) as any;
   assert.deepEqual(out.system, [
-    { type: "text", text: "You are a test agent.\n\n<cwd>\n/sandbox\n</cwd>", cache_control: marker },
+    { type: "text", text: "You are a test agent.\n\n<cwd>\n/work\n</cwd>", cache_control: marker },
     { type: "text", text: B, cache_control: marker },
   ]);
   assert.deepEqual(markers(out), ["system:0", "system:1", "message:0"]);

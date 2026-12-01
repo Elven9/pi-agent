@@ -1,8 +1,8 @@
 # Synology skills
 
 Shared skills for work at Synology, grouped here for organization. This is a **skill group**,
-not a scenario: sandbox runs load these skills for every scenario, like top-level shared skills
-(see `SKILL_GROUPS` in `src/wrapper/skills.ts`).
+not a scenario: every scenario keeps these skills, like top-level shared skills
+(see `SKILL_GROUPS` in `src/scenario-profile/skill-layout.ts`).
 
 ```
 skills/synology/synology-<topic>/SKILL.md     name: synology-<topic>
@@ -14,7 +14,7 @@ skills/synology/synology-<topic>/SKILL.md     name: synology-<topic>
   Synology work so the model doesn't pick it for unrelated tasks.
 - This repo may be public: no secrets, internal hostnames, credentials or customer data.
 
-## Loading only at work (personal pi)
+## Loading only at work
 
 Turn the group off globally with a glob, so skills added later are covered too
 (`~/.pi/agent/settings.json`):

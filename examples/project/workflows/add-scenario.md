@@ -1,7 +1,6 @@
 # Add a scenario
 
-1. Write the system prompt in `src/shared/scenarios/prompts/<name>.md`. Don't tell the model to
-   call `submit_result`: the runner adds that line to every scenario's prompt.
+1. Write the system prompt in `src/shared/scenarios/prompts/<name>.md`.
 2. Create `src/shared/scenarios/<name>.ts` with `defineScenario({ ... })`: `name`, `detailKind`
    (`<name>/v1`), `systemPrompt` (`import systemPrompt from "./prompts/<name>.md"`), `tools`, and
    a TypeBox object `detailSchema`. Register it in `src/shared/scenarios/index.ts` (add it to
@@ -17,5 +16,5 @@
 5. When changing an existing scenario's `detailSchema`, bump the version in `detailKind`
    (`<name>/v2`).
 6. Add or update tests next to the code (`*.test.ts`).
-7. Run `npm run check`; it must pass.
-8. Add a task file for the scenario and do one real run with `npm run dev -- run --task <file>`.
+7. Run `npm run check`; it must pass (it also rebuilds `dist/`).
+8. Do one real session with `pi --scenario <name>` and one subagent run with that scenario.
