@@ -65,7 +65,7 @@ class ResultRow extends Container {
   }
 }
 
-/** The user-start notice: one grey line (`[subagent] a5 started by user · ↻ a2 · demo`); the model gets the full text. */
+/** The user-start notice: one grey line (`[subagent] a5 started by user · ↻ a2 · code-writer`); the model gets the full text. */
 export const userStartRenderer: MessageRenderer = (message, options, theme) => {
   const d = message.details as { agentId?: string; start?: { scenario?: string; restartOf?: number } } | undefined;
   if (!d?.agentId || !d.start) return new Text(theme.fg("dim", String(message.content)), options.outputPad, 0);

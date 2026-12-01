@@ -17,7 +17,7 @@ export interface TestSessionOptions {
   extensions: ExtensionFactory[];
   /** Tool allowlist, as `--tools`. */
   tools: string[];
-  /** Extension flag values, as on the command line (`{ scenario: "demo" }`). */
+  /** Extension flag values, as on the command line (`{ scenario: "code-writer" }`). */
   flags?: Record<string, string | boolean>;
   /** Global settings.json content. */
   settings?: object;

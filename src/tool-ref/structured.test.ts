@@ -34,7 +34,7 @@ function session() {
   s.user("go");
   s.calls(
     { id: "c1", tool: "bash", input: { command: "make" }, output: "cc a.c\nerror: missing header x.h\ncc b.c", handle: 1 },
-    { id: "c2", tool: "submit_result", input: {}, output: "Result recorded.", handle: 2 },
+    { id: "c2", tool: "secret", input: {}, output: "Result recorded.", handle: 2 },
   );
   s.calls({
     id: "c3",
@@ -52,7 +52,7 @@ function session() {
     },
   });
   s.calls({ id: "c4", tool: "read", input: { path: "pic.png" }, content: [{ type: "text", text: "error in pic" }, { type: "image", data: "…" }], handle: 4 });
-  return { s, index: indexBranch(s.entries, s.leafId, ["submit_result"]) };
+  return { s, index: indexBranch(s.entries, s.leafId, ["secret"]) };
 }
 
 test("codemode input summary: first code line, options line skipped", () => {
@@ -105,7 +105,7 @@ test("structured get: whole output, no maxChars, input by part, timing, lookups,
     endedAt: index.byHandle.get(1)!.endedAt,
   });
   assert.deepEqual((results[1] as { lookups?: unknown }).lookups, index.byHandle.get(3)!.lookups);
-  assert.match((results[2] as { error: string }).error, /submit_result .*toolRef\.exclude/);
+  assert.match((results[2] as { error: string }).error, /secret .*toolRef\.exclude/);
   assert.match((results[3] as { error: string }).error, /#99 is unknown/);
 
   const both = getStructured(index, [1], { part: "both" }).results[0] as { input: unknown; output: unknown };

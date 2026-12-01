@@ -7,7 +7,6 @@ import {
   defaultTag,
   parseTags,
   presetTags,
-  SKIP_TAG_HISTORY_FLAG,
   TAGS_ENTRY_VERSION,
   TAGS_FLAG,
   type TagsEntry,
@@ -55,7 +54,7 @@ export default function sessionTags(pi: ExtensionAPI, options: SessionTagsOption
   let tags: string[] | undefined;
   let cwd = "";
   let lastCtx: ExtensionContext | undefined;
-  /** Record tag uses in the history file (not with --skip-tag-history). */
+  /** Record tag uses in the history file (from the first session start on). */
   let recordHistory = false;
   /** The history file, loaded on the first completion; reloaded after a write. */
   let known: Promise<TagHistory> | undefined;
@@ -69,11 +68,6 @@ export default function sessionTags(pi: ExtensionAPI, options: SessionTagsOption
   pi.registerFlag(TAGS_FLAG, {
     type: "string",
     description: "Comma-separated session tags (a-z 0-9 . _ : / -), recorded in the session file; /tags changes them",
-  });
-  pi.registerFlag(SKIP_TAG_HISTORY_FLAG, {
-    type: "boolean",
-    description: "Do not record the session's tags in the tag history (sandbox runs)",
-    default: false,
   });
 
   /** The tags left of the cwd in the footer (src/shared/footer.ts); a status outside the TUI. */
@@ -117,7 +111,7 @@ export default function sessionTags(pi: ExtensionAPI, options: SessionTagsOption
     tags = currentTags(ctx.sessionManager.getEntries());
     cwd = ctx.cwd;
     lastCtx = ctx;
-    recordHistory = pi.getFlag(SKIP_TAG_HISTORY_FLAG) !== true;
+    recordHistory = true;
     known = undefined;
     // Read here, so a settings change applies after /reload.
     const presets = presetTags(pi.getSettings());

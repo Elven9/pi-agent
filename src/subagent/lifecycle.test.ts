@@ -68,7 +68,7 @@ test("a real child: progress from its tool calls, its send_to_leader result, the
     now: () => Date.now(),
     graceMs: 2000,
   });
-  manager.spawn({ id: 1, scenario: "demo", kind: "task", task: "t", startedAt: Date.now(), taskMessageId: "m1" });
+  manager.spawn({ id: 1, scenario: "code-writer", kind: "task", task: "t", startedAt: Date.now(), taskMessageId: "m1" });
   assert.ok(await until(() => results.length > 0, 20_000), `no result; stderr: ${child?.stderrTail()}`);
   assert.equal(results[0]!.envelope.body.status, "ok");
   assert.equal(results[0]!.envelope.body.summary, "real child ok");

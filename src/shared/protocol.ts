@@ -1,8 +1,8 @@
 import type { Metrics } from "./metrics.ts";
 
 /**
- * Names shared by the wrapper and the extension. The wrapper starts pi with these flags and
- * reads these entries back from pi's JSON event stream (`entry_appended`) and session file.
+ * Names shared by the extensions: CLI flags, `pi.events` channels and the custom entry types
+ * they write to the session file.
  */
 
 /**
@@ -14,7 +14,7 @@ export const SCENARIO_FLAG = "scenario";
 
 /**
  * `pi.events` channel: the scenario profile extension emits `ScenarioSelected` at every session
- * start with a valid `--scenario`. The runner extension registers `submit_result` for it.
+ * start with a valid `--scenario` (the subagent child and context view listen).
  */
 export const SCENARIO_CHANNEL = "pi-agent.scenario";
 
@@ -94,26 +94,8 @@ export interface ToolResultRewriterAnnounced {
   name: string;
 }
 
-/** Tool the agent calls with its final result. Its `details` are a `SubmittedResult`. */
-export const SUBMIT_RESULT = "submit_result";
-
-/**
- * Added by the runner extension to every scenario's system prompt (pi's `appendSystemPrompt`,
- * the `<addendum>` right after the scenario prompt), so scenario prompts don't repeat it.
- */
-export const SUBMIT_INSTRUCTION =
-  "When you are done, call the submit_result tool exactly once with your final result.";
-
-/** Sent once (as a custom message) when the agent stops without a valid `submit_result`. */
-export const RESUBMIT_PROMPT =
-  "You have not submitted a valid result yet. Call the submit_result tool now with your final result.";
-
-/** Custom entry/message types written by the extension. */
+/** Custom entry/message types written by the extensions. */
 export const ENTRY = {
-  /** `custom_message` with the scenario's result format, sent once after the task prompt. */
-  resultFormat: "pi-agent.result-format",
-  /** `custom_message` with RESUBMIT_PROMPT. */
-  resubmit: "pi-agent.resubmit",
   /** `custom` entry with `SessionMetricsEntry` data (metrics extension), appended when the agent settles. */
   metrics: "pi-agent.metrics",
   /** `custom` entry with `{ message }` when an extension cannot run (scenario, project, load order). */

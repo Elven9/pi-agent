@@ -2,13 +2,10 @@
   "name": "pi-agent",
   "version": "0.15.0",
   "private": true,
-  "description": "pi resources (skills, prompts) and a sandbox runner: stock pi CLI + one extension + a wrapper that writes report.json",
+  "description": "pi resources: extensions, skills, prompts and scenarios for the pi coding agent",
   "type": "module",
   "engines": {
     "node": ">=26.10.0"
-  },
-  "bin": {
-    "pi-agent": "dist/pi-agent.js"
   },
   "keywords": [
     "pi-package"
@@ -44,9 +41,7 @@
     "build": "node build.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node --import ./scripts/md-loader.mjs --test 'src/**/*.test.ts'",
-    "check": "npm run typecheck && npm test && npm run build",
-    "start": "node dist/pi-agent.js",
-    "dev": "node --import ./scripts/md-loader.mjs src/wrapper/main.ts"
+    "check": "npm run typecheck && npm test && npm run build"
   },
   "dependencies": {
     "yaml": "2.9.1"

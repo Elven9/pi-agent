@@ -49,19 +49,19 @@ async function until(check: () => boolean, ms = 2000) {
 
 test("spawn → start record; the child's result becomes a custom message in context and starts a turn", async () => {
   const { session, faux, sessionManager, children, starts } = await makeSession();
-  faux.setResponses([call("subagent_spawn", { scenario: "demo", task: "count the files" }, "s1"), fauxAssistantMessage(fauxText("waiting"))]);
+  faux.setResponses([call("subagent_spawn", { scenario: "code-writer", task: "count the files" }, "s1"), fauxAssistantMessage(fauxText("waiting"))]);
   await session.prompt("delegate it");
   assert.equal(starts.length, 1);
   assert.equal(starts[0]!.id, 1);
-  assert.equal(starts[0]!.scenario, "demo");
+  assert.equal(starts[0]!.scenario, "code-writer");
   // The child's session ID is chosen and recorded at spawn (the leader has a session file).
   assert.match(starts[0]!.childSessionId ?? "", /^[0-9a-f]{8}-[0-9a-f]{4}-7/);
   const recorded = sessionManager.getEntries().find((e: any) => e.customType === "subagent-start") as any;
   assert.equal(recorded.data.childSessionId, starts[0]!.childSessionId);
   const child = children.get(1)!;
-  assert.match(String(child.requests[0]!.fields!.message), /^Task from your leader \(you are subagent a1, scenario demo\):\n\ncount the files/);
+  assert.match(String(child.requests[0]!.fields!.message), /^Task from your leader \(you are subagent a1, scenario code-writer\):\n\ncount the files/);
   const toolResult = sessionManager.getBranch().find((e: any) => e.type === "message" && e.message.role === "toolResult") as any;
-  assert.match(toolResult.message.content[0].text, /Started subagent a1 \(demo\)/);
+  assert.match(toolResult.message.content[0].text, /Started subagent a1 \(code-writer\)/);
 
   // The result arrives while the leader is idle: stored as a message and a new turn runs.
   faux.setResponses([fauxAssistantMessage(fauxText("thanks, a1 found 3 files"))]);
@@ -74,7 +74,7 @@ test("spawn → start record; the child's result becomes a custom message in con
   assert.ok(at > 0, k.join(","));
   assert.equal(k[at + 1], "message:assistant", "the result started a turn");
   const msg = sessionManager.getBranch()[at] as any;
-  assert.match(msg.content, /^\[subagent a1\] demo · ok · \d+s\n3 files$/);
+  assert.match(msg.content, /^\[subagent a1\] code-writer · ok · \d+s\n3 files$/);
   assert.equal((msg.details as ResultDetails).envelope.body.summary, "3 files");
   assert.equal((msg.details as ResultDetails).childSessionId, starts[0]!.childSessionId);
   // The model saw it: the last request's context has the result text.
@@ -95,7 +95,7 @@ test("spawn without a scenario: a general subagent, no scenario in the start rec
 
 test("subagent_get / subagent_grep read results from the session; unknown IDs are reported", async () => {
   const { session, faux, children } = await makeSession();
-  faux.setResponses([call("subagent_spawn", { scenario: "demo", task: "find the token bug" }, "s1"), fauxAssistantMessage(fauxText("ok"))]);
+  faux.setResponses([call("subagent_spawn", { scenario: "code-writer", task: "find the token bug" }, "s1"), fauxAssistantMessage(fauxText("ok"))]);
   await session.prompt("go");
   faux.setResponses([fauxAssistantMessage(fauxText("noted"))]);
   children.get(1)!.sendResult("error", "could not reproduce the token bug");
@@ -110,17 +110,17 @@ test("subagent_get / subagent_grep read results from the session; unknown IDs ar
   await session.prompt("look it up");
   const results = session.messages.filter((m: any) => m.role === "toolResult").map((m: any) => m.content[0].text);
   const get = results.at(-2)!;
-  assert.match(get, /^──── a1 · demo · error · \S+ \(\d+ lines\) ────/);
+  assert.match(get, /^──── a1 · code-writer · error · \S+ \(\d+ lines\) ────/);
   assert.match(get, /could not reproduce the token bug/);
   assert.match(get, /a9: no such subagent on this branch/);
-  assert.match(results.at(-1)!, /^a1 · demo · error/);
+  assert.match(results.at(-1)!, /^a1 · code-writer · error/);
   session.dispose();
 });
 
 test("kill by the leader: a killed result, recorded without starting a turn", async () => {
   const { session, faux, sessionManager } = await makeSession();
   faux.setResponses([
-    call("subagent_spawn", { scenario: "demo", task: "slow job" }, "s1"),
+    call("subagent_spawn", { scenario: "code-writer", task: "slow job" }, "s1"),
     call("subagent_kill", { id: "a1" }, "k1"),
     fauxAssistantMessage(fauxText("killed it")),
   ]);
@@ -138,7 +138,7 @@ test("kill by the leader: a killed result, recorded without starting a turn", as
 
 test("restart: a fresh child with a new ID, the same task, and restartOf", async () => {
   const { session, faux, children, starts } = await makeSession();
-  faux.setResponses([call("subagent_spawn", { scenario: "demo", task: "flaky job", project: "/p" }, "s1"), fauxAssistantMessage(fauxText("ok"))]);
+  faux.setResponses([call("subagent_spawn", { scenario: "code-writer", task: "flaky job", project: "/p" }, "s1"), fauxAssistantMessage(fauxText("ok"))]);
   await session.prompt("go");
   faux.setResponses([fauxAssistantMessage(fauxText("hm"))]);
   children.get(1)!.exitNow({ code: 1, signal: null });
@@ -158,7 +158,7 @@ test("restart: a fresh child with a new ID, the same task, and restartOf", async
 
 test("/agent restart by the user: a notice in context without a turn; the result says restart and user", async () => {
   const { session, faux, sessionManager, children, starts } = await makeSession();
-  faux.setResponses([call("subagent_spawn", { scenario: "demo", task: "list files" }, "s1"), fauxAssistantMessage(fauxText("ok"))]);
+  faux.setResponses([call("subagent_spawn", { scenario: "code-writer", task: "list files" }, "s1"), fauxAssistantMessage(fauxText("ok"))]);
   await session.prompt("go");
   faux.setResponses([fauxAssistantMessage(fauxText("noted"))]);
   children.get(1)!.exitNow({ code: 1, signal: null });
@@ -171,20 +171,20 @@ test("/agent restart by the user: a notice in context without a turn; the result
   const k = kinds(sessionManager);
   assert.equal(k.at(-1), "custom_message:subagent-user-start", "no turn started");
   const notice = sessionManager.getBranch().at(-1) as any;
-  assert.match(notice.content, /^\[subagent a2\] started by user: restart of a1 \(demo\)\nTask: list files/);
+  assert.match(notice.content, /^\[subagent a2\] started by user: restart of a1 \(code-writer\)\nTask: list files/);
 
   faux.setResponses([fauxAssistantMessage(fauxText("a2 done"))]);
   children.get(2)!.sendResult("ok", "listed");
   await until(() => faux.getPendingResponseCount() === 0);
   await new Promise((r) => setTimeout(r, 50));
   const result = sessionManager.getBranch().filter((e: any) => e.customType === ENTRY.result).at(-1) as any;
-  assert.match(result.content, /^\[subagent a2\] demo · ok · \d+s · restart of a1 · started by user\nlisted/);
+  assert.match(result.content, /^\[subagent a2\] code-writer · ok · \d+s · restart of a1 · started by user\nlisted/);
   session.dispose();
 });
 
 test("subagent_restart by the model: restart of, no notice, not started by user", async () => {
   const { session, faux, sessionManager, children, starts } = await makeSession();
-  faux.setResponses([call("subagent_spawn", { scenario: "demo", task: "t" }, "s1"), fauxAssistantMessage(fauxText("ok"))]);
+  faux.setResponses([call("subagent_spawn", { scenario: "code-writer", task: "t" }, "s1"), fauxAssistantMessage(fauxText("ok"))]);
   await session.prompt("go");
   faux.setResponses([fauxAssistantMessage(fauxText("hm"))]);
   children.get(1)!.exitNow({ code: 1, signal: null });
@@ -199,7 +199,7 @@ test("subagent_restart by the model: restart of, no notice, not started by user"
 
 test("session start: tasks left without a result (leader crash) get aborted results, once, and IDs continue", async () => {
   const first = await makeSession();
-  first.faux.setResponses([call("subagent_spawn", { scenario: "demo", task: "long job" }, "s1"), fauxAssistantMessage(fauxText("ok"))]);
+  first.faux.setResponses([call("subagent_spawn", { scenario: "code-writer", task: "long job" }, "s1"), fauxAssistantMessage(fauxText("ok"))]);
   await first.session.prompt("go");
   const file = first.sessionManager.getSessionFile()!;
   // A crash: no session_shutdown, the child just disappears with the process.
@@ -209,10 +209,10 @@ test("session start: tasks left without a result (leader crash) get aborted resu
   assert.equal(results.length, 1, k.join(","));
   assert.equal(results[0].details.envelope.body.status, "aborted");
   assert.equal(results[0].details.envelope.body.reason, "leader_exit");
-  assert.match(results[0].content, /Task \(demo\):\nlong job/);
+  assert.match(results[0].content, /Task \(code-writer\):\nlong job/);
   assert.equal(k.at(-1), "custom_message:subagent-result", "no turn started");
 
-  resumed.faux.setResponses([call("subagent_spawn", { scenario: "demo", task: "next" }, "s2"), fauxAssistantMessage(fauxText("ok"))]);
+  resumed.faux.setResponses([call("subagent_spawn", { scenario: "code-writer", task: "next" }, "s2"), fauxAssistantMessage(fauxText("ok"))]);
   await resumed.session.prompt("more");
   assert.equal(resumed.starts[0]!.id, 2, "IDs continue after a resume");
 
@@ -228,7 +228,7 @@ test("session start: tasks left without a result (leader crash) get aborted resu
 test("a result that arrives while the leader is busy waits for the run to settle, then starts one turn", async () => {
   const { session, faux, sessionManager, children } = await makeSession();
   faux.setResponses([
-    call("subagent_spawn", { scenario: "demo", task: "quick" }, "s1"),
+    call("subagent_spawn", { scenario: "code-writer", task: "quick" }, "s1"),
     () => {
       children.get(1)!.sendResult("ok", "quick result");
       return fauxAssistantMessage(fauxText("still working"));
@@ -248,8 +248,8 @@ test("a result that arrives while the leader is busy waits for the run to settle
 test("session end: children are stopped, results go to subagent-end entries, the next start turns them into messages", async () => {
   const first = await makeSession();
   first.faux.setResponses([
-    call("subagent_spawn", { scenario: "demo", task: "one" }, "s1"),
-    call("subagent_spawn", { scenario: "demo", task: "two" }, "s2"),
+    call("subagent_spawn", { scenario: "code-writer", task: "one" }, "s1"),
+    call("subagent_spawn", { scenario: "code-writer", task: "two" }, "s2"),
     fauxAssistantMessage(fauxText("ok")),
   ]);
   await first.session.prompt("go");

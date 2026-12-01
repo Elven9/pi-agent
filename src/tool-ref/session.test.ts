@@ -15,7 +15,7 @@ import { makeSession as makeHarnessSession, type TestSessionOptions } from "./te
 
 /** Test tools and a tool_call gate, loaded before tool-ref. */
 function probe(pi: ExtensionAPI) {
-  for (const name of ["submit_result", "throws"]) {
+  for (const name of ["secret", "throws"]) {
     pi.registerTool({
       name,
       label: name,
@@ -34,7 +34,7 @@ function probe(pi: ExtensionAPI) {
   });
 }
 
-const TOOLS = ["read", "bash", "throws", "submit_result", "tool_ref_get", "tool_ref_grep"];
+const TOOLS = ["read", "bash", "throws", "secret", "tool_ref_get", "tool_ref_grep"];
 
 function makeSession(opts: Partial<TestSessionOptions> = {}) {
   return makeHarnessSession({ extensions: [probe, toolRef], tools: TOOLS, ...opts });
@@ -76,7 +76,7 @@ test("every result gets a trailer in call order: tools, errors, blocked, unknown
         call("nosuchtool", {}, "unknown"),
         call("read", { nope: 1 }, "badargs"),
         call("read", { path: "/definitely/missing" }, "readerr"),
-        call("submit_result", {}, "submit"),
+        call("secret", {}, "submit"),
       ],
       { stopReason: "toolUse" },
     ),
@@ -109,9 +109,9 @@ test("every result gets a trailer in call order: tools, errors, blocked, unknown
 });
 
 test("tool_ref_get and tool_ref_grep read back calls; their own results are numbered but not shown", async () => {
-  const { session, faux, sessionManager } = await makeSession();
+  const { session, faux, sessionManager } = await makeSession({ settings: { toolRef: { exclude: ["secret"] } } });
   faux.setResponses([
-    fauxAssistantMessage([call("bash", { command: "printf 'one\\ntwo\\nthree'" }, "b1"), call("submit_result", {}, "s1")], { stopReason: "toolUse" }),
+    fauxAssistantMessage([call("bash", { command: "printf 'one\\ntwo\\nthree'" }, "b1"), call("secret", {}, "s1")], { stopReason: "toolUse" }),
     fauxAssistantMessage(
       [
         call("tool_ref_get", { refs: [1, 2, 9], lines: [2, 3] }, "g1"),
@@ -133,7 +133,7 @@ test("tool_ref_get and tool_ref_grep read back calls; their own results are numb
       "2  two",
       "3  three",
       "",
-      "#2 is a submit_result call, which tool-ref does not show (toolRef.exclude)",
+      "#2 is a secret call, which tool-ref does not show (toolRef.exclude)",
       "",
       "#9 is unknown (no tool result has this number)",
       "[tool-ref #3]",
@@ -154,7 +154,7 @@ test("toolRef.exclude from settings; guidance in its own <tool_refs> section, no
     (context) => {
       // What the model got (the system message pi built for this request).
       sections = (context.messages.find((m) => m.role === "system") as { sections?: Record<string, string> }).sections ?? {};
-      return fauxAssistantMessage([call("throws", {}, "t"), call("submit_result", {}, "s")], { stopReason: "toolUse" });
+      return fauxAssistantMessage([call("throws", {}, "t"), call("secret", {}, "s")], { stopReason: "toolUse" });
     },
     fauxAssistantMessage([call("tool_ref_get", { refs: [1, 2] }, "g")], { stopReason: "toolUse" }),
     fauxAssistantMessage(fauxText("done")),
@@ -164,8 +164,8 @@ test("toolRef.exclude from settings; guidance in its own <tool_refs> section, no
   for (const line of GUIDELINES) assert.ok(!sections.rules!.includes(line), line);
   const out = resultText(sessionManager, "g");
   assert.match(out, /^#1 is a throws call, which tool-ref does not show/);
-  // A project list replaces the default, so submit_result is readable now.
-  assert.match(out, /#2 submit_result ok/);
+  // Not in the list, so secret is readable.
+  assert.match(out, /#2 secret ok/);
   session.dispose();
 });
 
@@ -226,26 +226,6 @@ function allKindsOfResults(): FauxResponseStep[] {
   ];
 }
 
-test("report.json tool log from the event stream: ref for every call, output without trailer", async () => {
-  const { ToolLog } = await import("../wrapper/tool-log.ts");
-  const { session, faux, sessionManager } = await makeSession();
-  const log = new ToolLog();
-  // JSON mode prints toJsonEvent(event), which only changes message_update events.
-  session.subscribe((event) => log.onRecord(JSON.parse(JSON.stringify(event))));
-  faux.setResponses(allKindsOfResults());
-  await session.prompt("go");
-
-  const saved = new Map(savedHandles(sessionManager));
-  const calls = log.entries();
-  assert.deepEqual(calls.map((c) => c.id), ["ok", "blocked", "throws", "unknown", "badargs", "grep", "cut"]);
-  for (const c of calls) {
-    assert.equal(c.ref, saved.get(c.id), `ref of ${c.id}`);
-    assert.ok(c.ref !== null, `${c.id} has a ref`);
-    assert.doesNotMatch(c.output ?? "", /tool-ref #/, `output of ${c.id}`);
-  }
-  session.dispose();
-});
-
 test("HTML export: pre-rendered custom tool results have no trailer; the embedded data keeps it", async () => {
   const { readFile } = await import("node:fs/promises");
   const { join } = await import("node:path");
@@ -282,8 +262,8 @@ test("offline index of the session file equals the live index; /tree navigation 
   await session.prompt("more");
 
   const file = sessionManager.getSessionFile()!;
-  const live = () => indexBranch(sessionManager.getEntries(), sessionManager.getLeafId(), ["submit_result"]);
-  const offline = () => indexSessionFile(readFileSync(file, "utf8"), ["submit_result"]);
+  const live = () => indexBranch(sessionManager.getEntries(), sessionManager.getLeafId(), ["secret"]);
+  const offline = () => indexSessionFile(readFileSync(file, "utf8"), ["secret"]);
   assert.equal(live().refs.length, 8);
   assert.deepEqual(offline(), live());
 

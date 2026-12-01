@@ -11,7 +11,7 @@ export { TOOL_REF_GET, TOOL_REF_GREP };
 /** tool-ref's own tools; always excluded from `get` and `grep`. */
 const OWN_TOOLS: ReadonlySet<string> = new Set([TOOL_REF_GET, TOOL_REF_GREP]);
 
-export const DEFAULT_EXCLUDE: readonly string[] = ["submit_result"];
+export const DEFAULT_EXCLUDE: readonly string[] = [];
 
 export interface ToolRefSettings {
   /** Tools whose results `get` and `grep` refuse to show (tool-ref's own tools come on top). */

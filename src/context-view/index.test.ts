@@ -16,11 +16,11 @@ function fakePi() {
     events: { on: (channel: string, fn: (data: unknown) => void) => void listeners.set(channel, fn) },
     on: (event: string, handler: (event: unknown, ctx: unknown) => void) => void handlers.set(event, handler),
     registerCommand: (name: string, options: any) => void commands.set(name, options),
-    getActiveTools: () => ["read", "bash", "submit_result"],
+    getActiveTools: () => ["read", "bash", "my_ext_tool"],
     getAllTools: () => [
       { name: "read", sourceInfo: { path: "builtin:read" } },
       { name: "bash", sourceInfo: { path: "builtin:bash" } },
-      { name: "submit_result", sourceInfo: { path: "/ext/extension.js" } },
+      { name: "my_ext_tool", sourceInfo: { path: "/ext/extension.js" } },
     ],
   } as unknown as ExtensionAPI;
   contextView(pi);
@@ -63,7 +63,7 @@ test("plain pi: shows the default setup, base prompt before the first prompt", a
   pi.setBasePrompt(PROMPT);
   const before = await pi.context();
   assert.match(before, /scenario: \(none, pi's default prompt\)\nproject:  \(none\)\n/);
-  assert.match(before, /tools \(3\): built-in \[read, bash\] · extensions \[submit_result\]/);
+  assert.match(before, /tools \(3\): built-in \[read, bash\] · extensions \[my_ext_tool\]/);
   assert.match(before, /Not built yet: this is pi's base prompt/);
   assert.match(before, /──── system prompt \(base\) ─+\nYou are an expert coding assistant\.\n\n<cwd>\n\/w\n<\/cwd>\n──── end/);
 

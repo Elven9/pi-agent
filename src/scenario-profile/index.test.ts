@@ -103,7 +103,7 @@ function fakePi(flags: Record<string, string | undefined>, externalRoots: string
   };
 }
 
-const ALL = ["shared", "synology-nas", "demo-only", "triage-only", "personal"];
+const ALL = ["shared", "synology-nas", "writer-only", "triage-only", "personal"];
 
 function promptOptions() {
   return {
@@ -114,7 +114,7 @@ function promptOptions() {
     skills: [
       skill(join(SKILLS, "shared")),
       skill(join(SKILLS, "synology", "synology-nas")),
-      skill(join(SKILLS, "demo", "demo-only")),
+      skill(join(SKILLS, "code-writer", "writer-only")),
       skill(join(SKILLS, "work-request-triage", "triage-only")),
       skill("/Users/me/.agents/skills/personal"),
     ],
@@ -213,11 +213,11 @@ test("externalSkills: only included external skills stay; installed missing ones
     await mkdir(join(root, name));
     await writeFile(join(root, name, "SKILL.md"), `---\nname: ${name}\ndescription: The ${name} skill\n---\n`);
   }
-  const demo = getScenario("demo");
-  const saved = demo.externalSkills;
-  demo.externalSkills = { include: ["agent-browser", "not-installed", "extra", "shared"] };
+  const writer = getScenario("code-writer");
+  const saved = writer.externalSkills;
+  writer.externalSkills = { include: ["agent-browser", "not-installed", "extra", "shared"] };
   try {
-    const pi = fakePi({ scenario: "demo" }, [root]);
+    const pi = fakePi({ scenario: "code-writer" }, [root]);
     pi.emit("session_start");
     for (let i = 0; i < 2; i++) {
       const options = promptOptions();
@@ -227,16 +227,16 @@ test("externalSkills: only included external skills stay; installed missing ones
       assert.deepEqual(
         options.skills.map((s) => s.name),
         // "shared" is this package's skill (kept as is); "personal" is not included; "extra" is added.
-        ["shared", "synology-nas", "demo-only", "agent-browser", "extra"],
+        ["shared", "synology-nas", "writer-only", "agent-browser", "extra"],
       );
       assert.equal((options.skills.at(-1) as { baseDir: string }).baseDir, join(root, "extra"));
     }
   } finally {
-    demo.externalSkills = saved;
+    writer.externalSkills = saved;
   }
 });
 
-/** A package skills dir with a scenario skill pi did not load (e.g. sandbox -ns), plus an external root. */
+/** A package skills dir with a scenario skill pi did not load (e.g. one left out by pi -ns), plus an external root. */
 async function installed() {
   const pkg = await mkdtemp(join(tmpdir(), "pi-agent-pkg-"));
   const ext = await mkdtemp(join(tmpdir(), "pi-agent-ext-"));
@@ -267,13 +267,13 @@ test("project skills without a scenario: only the project's, missing ones added,
 
 test("project skills with a scenario: added to the scenario's (also another scenario's skill)", async () => {
   const { ext } = await installed();
-  const pi = fakePi({ scenario: "demo" }, [ext]);
+  const pi = fakePi({ scenario: "code-writer" }, [ext]);
   pi.emit("session_start");
   pi.hear(PROJECT_CHANNEL, { project: { name: "p", dir: "/p" }, block: "", skills: ["triage-only", "personal"] });
-  assert.deepEqual(pi.skills, { skills: ["shared", "synology-nas", "demo-only", "triage-only", "personal"], missing: [] });
+  assert.deepEqual(pi.skills, { skills: ["shared", "synology-nas", "writer-only", "triage-only", "personal"], missing: [] });
   const options = promptOptions();
   pi.emit("before_agent_start", { systemPromptOptions: options });
-  assert.deepEqual(options.skills.map((s) => s.name), ["shared", "synology-nas", "demo-only", "triage-only", "personal"]);
+  assert.deepEqual(options.skills.map((s) => s.name), ["shared", "synology-nas", "writer-only", "triage-only", "personal"]);
 });
 
 test("project skills: an empty include leaves no skills", () => {
@@ -284,7 +284,7 @@ test("project skills: an empty include leaves no skills", () => {
 });
 
 test("skillActive: scenario rules, project includes, union", () => {
-  const scenario = { name: "demo", known: ["demo", "work-request-triage"], include: new Set(["ext-in"]) };
+  const scenario = { name: "code-writer", known: ["code-writer", "work-request-triage"], include: new Set(["ext-in"]) };
   const on = (rules: object, name: string, dir: string) => skillActive({ skillsDir: SKILLS, ...rules }, name, dir);
   assert.equal(on({}, "x", "/anywhere/x"), true);
   assert.equal(on({ scenario }, "t", join(SKILLS, "work-request-triage", "t")), false);
@@ -333,20 +333,20 @@ test("scenarioRules: codemode's guidelines stay; hidden tools' are left out (the
 });
 
 test("scenarioActiveTools: built-ins are the scenario's, extension tools stay", () => {
-  const all = [builtin("read"), builtin("bash"), builtin("grep"), fromExt("submit_result")];
-  assert.deepEqual(scenarioActiveTools(["grep", "read"], ["read", "bash", "submit_result"], all), [
+  const all = [builtin("read"), builtin("bash"), builtin("grep"), fromExt("my_ext_tool")];
+  assert.deepEqual(scenarioActiveTools(["grep", "read"], ["read", "bash", "my_ext_tool"], all), [
     "grep",
     "read",
-    "submit_result",
+    "my_ext_tool",
   ]);
 });
 
 test("keepSkill drops only other scenarios' folders under the skills dir", () => {
-  const known = ["demo", "work-request-triage"];
-  const keep = (dir: string) => keepSkill(dir, SKILLS, "demo", known);
+  const known = ["code-writer", "work-request-triage"];
+  const keep = (dir: string) => keepSkill(dir, SKILLS, "code-writer", known);
   assert.equal(keep(join(SKILLS, "shared")), true);
   assert.equal(keep(join(SKILLS, "synology", "x")), true);
-  assert.equal(keep(join(SKILLS, "demo", "x")), true);
+  assert.equal(keep(join(SKILLS, "code-writer", "x")), true);
   assert.equal(keep(join(SKILLS, "work-request-triage", "x")), false);
   assert.equal(keep("/elsewhere/work-request-triage/x"), true);
   assert.equal(keep(SKILLS), true);
@@ -384,7 +384,7 @@ test("code-writer outside a Go module, or another scenario: no MCP server", asyn
   const notGo = await mkdtemp(join(tmpdir(), "pi-agent-nogo-"));
   const a = fakePi({ scenario: "code-writer" }, [], "", SKILLS, { cwd: notGo, mcpEnv: env });
   a.emit("session_start");
-  const b = fakePi({ scenario: "demo" }, [], "", SKILLS, { cwd: root, mcpEnv: env });
+  const b = fakePi({ scenario: "debugger" }, [], "", SKILLS, { cwd: root, mcpEnv: env });
   b.emit("session_start");
   const c = fakePi({}, [], "", SKILLS, { cwd: root, mcpEnv: env });
   c.emit("session_start");

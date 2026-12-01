@@ -26,7 +26,7 @@ test("docsRequest parses the flag like pi parses extension flags", () => {
 });
 
 test("without the flag: registers it (shown in pi --help) and does nothing else", () => {
-  const r = run(["--scenario", "demo"]);
+  const r = run(["--scenario", "code-writer"]);
   assert.equal(r.flags.length, 1);
   assert.equal(r.flags[0]!.name, DOCS_FLAG);
   for (const topic of TOPIC_NAMES.filter((t) => t !== "overview")) assert.match(r.flags[0]!.description!, new RegExp(topic));

@@ -3,20 +3,20 @@ import assert from "node:assert/strict";
 import { indexBranch, indexSessionFile, loadSettings, maxHandle, resolveHandle } from "./resolver.ts";
 import { TestSession } from "./test-session.ts";
 
-const EXCLUDE = ["submit_result"];
+const EXCLUDE = ["secret"];
 
 test("loadSettings: default, custom list, invalid values", () => {
-  assert.deepEqual(loadSettings({}), { exclude: ["submit_result"] });
-  assert.deepEqual(loadSettings(undefined), { exclude: ["submit_result"] });
+  assert.deepEqual(loadSettings({}), { exclude: [] });
+  assert.deepEqual(loadSettings(undefined), { exclude: [] });
   assert.deepEqual(loadSettings({ toolRef: { exclude: ["a", "b"] } }), { exclude: ["a", "b"] });
   assert.deepEqual(loadSettings({ toolRef: { exclude: [] } }), { exclude: [] });
-  assert.deepEqual(loadSettings({ toolRef: { exclude: "a" } }), { exclude: ["submit_result"] });
+  assert.deepEqual(loadSettings({ toolRef: { exclude: "a" } }), { exclude: [] });
   assert.deepEqual(loadSettings({ toolRef: { summaryModel: " anthropic/claude-haiku-4-5 " } }), {
-    exclude: ["submit_result"],
+    exclude: [],
     summaryModel: "anthropic/claude-haiku-4-5",
   });
-  assert.deepEqual(loadSettings({ toolRef: { summaryModel: "" } }), { exclude: ["submit_result"] });
-  assert.deepEqual(loadSettings({ toolRef: { summaryModel: 3 } }), { exclude: ["submit_result"] });
+  assert.deepEqual(loadSettings({ toolRef: { summaryModel: "" } }), { exclude: [] });
+  assert.deepEqual(loadSettings({ toolRef: { summaryModel: 3 } }), { exclude: [] });
 });
 
 test("indexes the branch: input, output without trailer, timing, entry id", () => {
@@ -67,13 +67,13 @@ test("trailers quoted in user, assistant and custom messages don't define handle
 test("excluded tools are indexed with excluded: true; get says why", () => {
   const s = new TestSession();
   s.calls(
-    { id: "c1", tool: "submit_result", output: "Result recorded.", handle: 1 },
+    { id: "c1", tool: "secret", output: "Result recorded.", handle: 1 },
     { id: "c2", tool: "tool_ref_get", output: "…", handle: 2 },
     { id: "c3", tool: "mine", output: "…", handle: 3 },
   );
-  const index = indexBranch(s.entries, s.leafId, ["submit_result", "mine"]);
+  const index = indexBranch(s.entries, s.leafId, ["secret", "mine"]);
   assert.equal(index.byHandle.get(1)!.excluded, true);
-  assert.match(resolveHandle(index, 1).error!, /#1 is a submit_result call, which tool-ref does not show \(toolRef.exclude\)/);
+  assert.match(resolveHandle(index, 1).error!, /#1 is a secret call, which tool-ref does not show \(toolRef.exclude\)/);
   assert.match(resolveHandle(index, 2).error!, /#2 is a tool_ref_get call/);
   assert.match(resolveHandle(index, 3).error!, /#3 is a mine call/);
   // With the default list, `mine` is readable.

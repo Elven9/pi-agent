@@ -65,7 +65,7 @@ test("resultPage / livePage: section headings by index; resultLines is the same 
   assert.deepEqual(p.headings.map((i) => p.lines[i]), ["task:", "summary:", "detail (review/v1):"]);
   assert.deepEqual(resultLines(d), p.lines);
   assert.match(resultLines(result(3, {}, { model: "anthropic/claude-x", thinking: "high" }))[0]!, / · model anthropic\/claude-x · thinking high$/);
-  const live = livePage({ id: "a1", scenario: "demo", state: "busy", task: "summary:\nx", startedAt: 0, line: "thinking…", progress: [] }, 0);
+  const live = livePage({ id: "a1", scenario: "code-writer", state: "busy", task: "summary:\nx", startedAt: 0, line: "thinking…", progress: [] }, 0);
   assert.deepEqual(live.headings.map((i) => live.lines[i]), ["task:", "progress:"]);
   assert.equal(live.lines.filter((l) => l === "summary:").length, 1, "task text is not a heading");
 });
@@ -82,8 +82,8 @@ test("provenance: restart and user starts in the model's result header", () => {
   assert.equal(provenance({ restartOf: "a2", startedBy: "user" }), " · restart of a2 · started by user");
   assert.match(resultContent(result(5, {}, { restartOf: "a2", startedBy: "user" })), /^\[subagent a5\] review · ok · 2m14s · restart of a2 · started by user\n/);
   assert.match(
-    userStartContent({ id: "a5", scenario: "demo", task: "list files", restartOf: "a2" }),
-    /^\[subagent a5\] started by user: restart of a2 \(demo\)\nTask: list files\n/,
+    userStartContent({ id: "a5", scenario: "code-writer", task: "list files", restartOf: "a2" }),
+    /^\[subagent a5\] started by user: restart of a2 \(code-writer\)\nTask: list files\n/,
   );
 });
 

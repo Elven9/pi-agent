@@ -22,7 +22,7 @@ const tmpRoot = mkdtemp(join(tmpdir(), "pi-agent-tags-"));
 const newHistoryPath = async () => join(await tmpRoot, `history-${historyFiles++}.jsonl`);
 
 async function fakePi(
-  o: { flag?: string; skipHistory?: boolean; entries?: unknown[]; mode?: string; cwd?: string; settings?: object; historyPath?: string; now?: () => Date } = {},
+  o: { flag?: string; entries?: unknown[]; mode?: string; cwd?: string; settings?: object; historyPath?: string; now?: () => Date } = {},
 ) {
   const historyPath = o.historyPath ?? (await newHistoryPath());
   const handlers = new Map<string, (event: any, ctx: any) => any>();
@@ -36,7 +36,7 @@ async function fakePi(
   let shutdown = false;
   const pi = {
     registerFlag() {},
-    getFlag: (name: string) => (name === "tags" ? o.flag : name === "skip-tag-history" ? o.skipHistory ?? false : undefined),
+    getFlag: (name: string) => (name === "tags" ? o.flag : undefined),
     on: (event: string, handler: any) => void handlers.set(event, handler),
     registerCommand: (name: string, options: any) => void commands.set(name, options),
     appendEntry: (customType: string, data: unknown) => void entries.push({ type: "custom", customType, data }),
@@ -234,16 +234,11 @@ test("history: --tags and /tags are recorded without the cwd tag and presets; co
   ]);
 });
 
-test("history: the default tag alone writes nothing; --skip-tag-history writes nothing", async () => {
+test("history: the default tag alone writes nothing", async () => {
   const pi = await fakePi();
   await pi.start();
   await pi.complete("");
   await assert.rejects(readFile(pi.historyPath, "utf8"));
-  const skip = await fakePi({ flag: "a", skipHistory: true });
-  await skip.start();
-  await skip.tags("b");
-  await skip.complete("");
-  await assert.rejects(readFile(skip.historyPath, "utf8"));
 });
 
 test("completion: a tree of the cwd tag, preset groups, then tags used before; invalid presets warned", async () => {

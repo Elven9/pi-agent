@@ -15,10 +15,10 @@ function session() {
   );
   s.calls(
     { id: "c3", tool: "bash", input: { command: "apfs-fuse /dev/sdb2 /mnt/mac\necho done" }, output: "apfs-fuse: no such device", isError: true, handle: 3 },
-    { id: "c4", tool: "submit_result", input: { summary: "apfs" }, output: "Result recorded.", handle: 4 },
+    { id: "c4", tool: "secret", input: { summary: "apfs" }, output: "Result recorded.", handle: 4 },
     { id: "c5", tool: "read", input: { path: "pic.png" }, content: [{ type: "text", text: "apfs image" }, { type: "image", data: "…" }], handle: 5 },
   );
-  return { s, index: indexBranch(s.entries, s.leafId, ["submit_result"]) };
+  return { s, index: indexBranch(s.entries, s.leafId, ["secret"]) };
 }
 
 test("input summary and input lines", () => {
@@ -83,7 +83,7 @@ test("get: part input / both; lines apply to output only", () => {
 test("get: per-ref errors inline; more than 10 refs is an error", () => {
   const { index } = session();
   const { text, results } = formatGetMany(index, [4, 99, 1]);
-  assert.match(text, /^#4 is a submit_result call, which tool-ref does not show \(toolRef.exclude\)\n\n#99 is unknown.*\n\n#1 bash ok/);
+  assert.match(text, /^#4 is a secret call, which tool-ref does not show \(toolRef.exclude\)\n\n#99 is unknown.*\n\n#1 bash ok/);
   assert.equal(results.length, 3);
   assert.throws(() => formatGetMany(index, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]), /At most 10 refs/);
 });
@@ -133,7 +133,7 @@ test("grep: in, tool, errors, refs filters", () => {
   assert.equal(grep({ pattern: "apfs", errors: true }).split("\n")[0], "#3 bash ERR  apfs-fuse /dev/sdb2 /mnt/mac…");
   assert.doesNotMatch(grep({ pattern: "apfs", errors: false }), /#3/);
   const byRef = grep({ pattern: "apfs", refs: [1, 4, 77] });
-  assert.match(byRef, /^#4 is a submit_result call.*\n#77 is unknown.*\n#1 bash ok/);
+  assert.match(byRef, /^#4 is a secret call.*\n#77 is unknown.*\n#1 bash ok/);
   assert.throws(() => grep({ pattern: ".", refs: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] }), /At most 10 refs/);
 });
 
@@ -207,10 +207,10 @@ test("/ref browse handles: branch order, excluded kept, unnumbered, ambiguous an
   const root = s.user("go");
   s.calls({ id: "x", tool: "bash", handle: 1 }, { id: "y", tool: "bash", handle: 2 });
   s.branchFrom(root);
-  s.calls({ id: "a", tool: "bash", handle: 3 }, { id: "b", tool: "submit_result", handle: 5 }, { id: "c", tool: "bash" });
+  s.calls({ id: "a", tool: "bash", handle: 3 }, { id: "b", tool: "secret", handle: 5 }, { id: "c", tool: "bash" });
   s.calls({ id: "d", tool: "bash", handle: 4 }, { id: "e", tool: "bash", handle: 2 });
   // #2 is claimed on both branches (ambiguous), #1 is on the other branch, "c" has no handle.
-  assert.deepEqual(browseHandles(indexBranch(s.entries, s.leafId, ["submit_result"])), [3, 5, 4]);
+  assert.deepEqual(browseHandles(indexBranch(s.entries, s.leafId, ["secret"])), [3, 5, 4]);
   assert.deepEqual(browseHandles(indexBranch([], null, [])), []);
 });
 
@@ -234,7 +234,7 @@ test("/ref view: whole input and output, details, excluded calls shown, errors i
       "echo done",
     ].join("\n"),
   );
-  assert.match(submit, /^──── #4 submit_result ok ────\n.*excluded from tool_ref_get\/grep\n\noutput \(1 line\):\n1  Result recorded\.\n\ninput:\nsummary: apfs$/);
+  assert.match(submit, /^──── #4 secret ok ────\n.*excluded from tool_ref_get\/grep\n\noutput \(1 line\):\n1  Result recorded\.\n\ninput:\nsummary: apfs$/);
   // No character cap: all 120 lines.
   assert.match(read, /output \(120 lines\):[\s\S]*120  line 120\n\ninput:/);
   assert.doesNotMatch(read, /not shown/);
