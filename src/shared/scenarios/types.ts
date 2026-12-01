@@ -7,23 +7,23 @@ import type { McpPresetName } from "../mcp-servers.ts";
  * shared `skills/<skill>/` (and grouped `skills/<group>/<skill>/`) plus `skills/<scenario name>/<skill>/` (see src/scenario-profile/skill-layout.ts),
  * plus the external skills it includes (`externalSkills`, see src/shared/external-skills.ts).
  *
- * The wrapper turns the profile into pi CLI flags. `submit_result` has the same parameters in
- * every scenario (keeps the cached prompt prefix shared); the extension sends `detailSchema` to
- * the model as a message and validates `detail` against it in the tool.
+ * The scenario profile extension applies the profile (`--scenario`). A subagent running the
+ * scenario gets `detailSchema` with its task, and the `detail` it sends to its leader is checked
+ * against it (detail.ts).
  */
 export interface Scenario<TDetail extends TObject = TObject> {
-  /** Name referenced by `task.scenario`. */
+  /** Name given to `--scenario` and `subagent_spawn`. */
   name: string;
-  /** Versioned format tag copied into `report.result.detailKind`, e.g. "code-review/v1". */
+  /** Versioned format tag of `detail`, copied into a subagent result's `detailKind`, e.g. "code-review/v1". */
   detailKind: string;
   /**
    * System prompt for the agent (replaces pi's default prompt). Usually imported from
    * `prompts/<name>.md` in this folder; leading/trailing whitespace is trimmed.
    */
   systemPrompt: string;
-  /** Built-in pi tool names to enable. `submit_result` is always added. */
+  /** Built-in pi tool names to enable; tools from extensions stay active. */
   tools: string[];
-  /** TypeBox schema for `result.detail` (an object). Its JSON Schema is shown to the model. */
+  /** TypeBox schema for the result's `detail` (an object). Its JSON Schema is shown to the model. */
   detailSchema: TDetail;
   /**
    * External skills (installed on the machine outside this package) to include, by skill name;
@@ -41,8 +41,7 @@ export interface Scenario<TDetail extends TObject = TObject> {
   /**
    * MCP servers for this scenario (presets in src/shared/mcp-servers.ts), registered by the
    * scenario profile extension when they apply to the workdir (e.g. gopls in a Go module) and
-   * their program is installed. The wrapper loads pi's built-in MCP support only for scenarios
-   * with servers here.
+   * their program is installed.
    */
   mcpServers?: readonly McpPresetName[];
 }

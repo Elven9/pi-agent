@@ -8,10 +8,8 @@ export type McpStdioServerConfig = Extract<McpServerConfig, { command: string }>
 
 /**
  * MCP servers a scenario can ask for (`Scenario.mcpServers`). The scenario profile extension
- * registers them (`pi.registerMcpServer`) at session start, in sandbox runs and in personal pi;
- * the wrapper loads pi's built-in MCP support for such scenarios and records the same decision
- * in report.json (`mcpServers`). Both decide with `decideMcpServers`, from the same workdir and
- * environment.
+ * registers the ones that apply (`decideMcpServers`, from the workdir and environment) at
+ * session start (`pi.registerMcpServer`).
  */
 export type McpPresetName = "gopls";
 
@@ -23,7 +21,7 @@ export type McpServerStatus =
   /** Needed but its program is not installed; the run continues without it. */
   | "unavailable";
 
-/** One preset's decision for a workdir. Also the report.json `mcpServers` item. */
+/** One preset's decision for a workdir. */
 export interface McpServerDecision {
   name: McpPresetName;
   status: McpServerStatus;

@@ -12,8 +12,8 @@ import {
 } from "./skill-loads.ts";
 
 /**
- * Skill loads extension, loaded by personal pi (package manifest, after the worktree extension)
- * and the runner (`-e dist/skill-loads.js`). Appends one `pi-agent.skill-load` custom entry
+ * Skill loads extension, loaded by personal pi (package manifest, after the worktree extension).
+ * Appends one `pi-agent.skill-load` custom entry
  * (never model context) per load of a skill (src/skill-loads/skill-loads.ts):
  *
  * - a successful `read` of a loaded skill's SKILL.md, called by the model or by another tool

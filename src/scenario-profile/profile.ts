@@ -20,7 +20,7 @@ export function isBuiltinTool(tool: ToolSource): boolean {
 
 /**
  * Active tools for a scenario: built-in tools are exactly the scenario's (in its order), tools
- * from extensions (e.g. the runner's `submit_result`, MCP tools) stay as they are.
+ * from extensions (e.g. subagent tools, MCP tools) stay as they are.
  */
 export function scenarioActiveTools(scenarioTools: readonly string[], active: readonly string[], all: readonly ToolSource[]): string[] {
   const builtin = new Set(all.filter(isBuiltinTool).map((t) => t.name));
@@ -72,7 +72,7 @@ export function isPackageSkill(baseDir: string, skillsDir: string): boolean {
  * Whether a skill stays in the prompt for `scenario`. Only this package's scenario skills
  * (`<skillsDir>/<other scenario>/<skill>/`) are dropped; shared and grouped skills, the
  * scenario's own and skills from anywhere else (personal skills, other packages) stay.
- * Same selection as the wrapper's resolveSkills, without its layout checks.
+ * Same selection as resolveSkills (skill-layout.ts), without its layout checks.
  */
 export function keepSkill(baseDir: string, skillsDir: string, scenario: string, knownScenarios: readonly string[]): boolean {
   if (!isPackageSkill(baseDir, skillsDir)) return true;

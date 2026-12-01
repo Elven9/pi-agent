@@ -3,8 +3,8 @@ import { ENTRY } from "../shared/protocol.ts";
 /**
  * Session tags: a list of simple strings recorded in the session file as `pi-agent.tags` custom
  * entries (not model context). Each entry holds the whole list; the last entry in the file wins,
- * for the whole session (not per branch). Shared by the tags extension, the wrapper and anything
- * that reads session files later.
+ * for the whole session (not per branch). Used by the tags extension; the session parser
+ * (go/pkg/session-parser) reads the same entries.
  */
 
 /** Extension CLI flag: `pi --tags a,b`. pi keeps only the last of a repeated flag, so one comma-separated value. */
@@ -21,7 +21,7 @@ export interface TagsEntry {
   /** The session's whole tag list, in the order given; may be empty (cleared). */
   tags: string[];
   /**
-   * What set it: the `--tags` flag (or task.json), the `/tags` command, or `default` (the
+   * What set it: the `--tags` flag, the `/tags` command, or `default` (the
    * last segment of the cwd, for a session never tagged).
    */
   source: "flag" | "command" | "default";

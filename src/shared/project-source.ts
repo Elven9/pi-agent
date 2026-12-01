@@ -6,7 +6,7 @@ import { Value } from "typebox/value";
 
 /**
  * Where a project's files come from (docs/project-context-design.md, "Project source"): a local
- * folder (`--project <dir>`, `PI_AGENT_PROJECT`, or a `local` `project` entry in pi's
+ * folder (`--project <dir>`, or a `local` `project` entry in pi's
  * settings.json) or a GitHub/GitLab repository pinned to a tag (a `github` / `gitlab` entry),
  * read through the logged-in `gh` / `glab` CLI. Every project file is read through
  * `ProjectSource.read`: `project.yaml`, the path checks, and the `project_read` tool.

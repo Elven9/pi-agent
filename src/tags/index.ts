@@ -22,8 +22,7 @@ const CLEAR = "--clear";
 const same = (a: string[] | undefined, b: string[]) => a !== undefined && a.length === b.length && a.every((t, i) => t === b[i]);
 
 /**
- * Session tags (src/tags/tags.ts), loaded by personal pi (package manifest) and the runner
- * (`-e dist/tags.js`, tags from task.json). Records the tags in the session file as
+ * Session tags (src/tags/tags.ts), loaded by personal pi (package manifest). Records the tags in the session file as
  * `pi-agent.tags` custom entries (never model context); the last entry is the session's tags.
  *
  * - `--tags a,b`: at startup (including `-c`, `--session`, `--fork`), replaces the session's
@@ -37,7 +36,7 @@ const same = (a: string[] | undefined, b: string[]) => a !== undefined && a.leng
  *   folders (`other`). A comma opens it again.
  * - Tags set with `--tags` or `/tags` are recorded in the tag history (src/tags/history.ts,
  *   `<agent dir>/pi-agent/tag-history.jsonl`): the 10 most recent per folder, without the cwd's
- *   default tag and the presets. `--skip-tag-history` (sandbox runs) records nothing.
+ *   default tag and the presets.
  * - The footer shows the current tags left of the cwd, dimmed like the rest of the footer.
  *
  * An entry is only written when the list changes. An invalid `--tags` is an error entry and

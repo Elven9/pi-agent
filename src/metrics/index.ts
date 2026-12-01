@@ -4,11 +4,10 @@ import { ENTRY, METRICS_FLUSH_CHANNEL } from "../shared/protocol.ts";
 import type { StreamRecord } from "./stream.ts";
 
 /**
- * Session metrics extension, loaded by both the runner (`-e dist/metrics.js`) and personal pi
- * (package manifest). Keeps a MetricsCollector in memory, fed with pi's events, and writes its
+ * Session metrics extension, loaded by personal pi (package manifest). Keeps a MetricsCollector in memory, fed with pi's events, and writes its
  * totals into the session file as `pi-agent.metrics` custom entries (not model context):
  *
- * - at `agent_before_settle` (once per prompt; also seen by the wrapper in the JSON stream),
+ * - at `agent_before_settle` (once per prompt),
  * - at `session_shutdown` (/quit, /new, /resume, /fork, /reload), if anything changed,
  * - on request through `pi.events` (METRICS_FLUSH_CHANNEL), e.g. right before an upload.
  *

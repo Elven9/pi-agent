@@ -50,8 +50,8 @@ function real(path: string): string {
 }
 
 /**
- * Scenario profile extension, loaded by both the runner (`-e dist/scenario-profile.js`) and
- * personal pi (package manifest). In every session it adds the global rules (GLOBAL_RULES,
+ * Scenario profile extension (package manifest: dist/scenario-profile.js; subagents load it
+ * too). In every session it adds the global rules (GLOBAL_RULES,
  * `rules/global.md`, opened by a precedence line; none when empty) as a `<global_rules>` section, after `<rules>` (pi's own without a scenario,
  * the scenario's with one). Otherwise inert unless pi is started with `--scenario <name>`; then
  * the session gets that scenario's profile:
@@ -78,12 +78,12 @@ function real(path: string): string {
  *   package's skills first.
  * - MCP servers: the scenario's `mcpServers` presets that apply to the workdir are registered
  *   (`pi.registerMcpServer`, codemode exposure); one whose program is missing is a warning
- *   (notification in personal pi, stderr in a sandbox run) and the session continues without it.
+ *   (a notification, or stderr without a UI) and the session continues without it.
  * - announces the resulting skill names on SKILLS_CHANNEL at session start (and again when the
  *   project's skills arrive), for the activation hint.
  *
- * `submit_result` and the result format stay with the runner extension (src/extension/). This
- * extension owns the `--scenario` flag and tells the runner on SCENARIO_CHANNEL.
+ * This extension owns the `--scenario` flag and announces the scenario on SCENARIO_CHANNEL (the
+ * subagent child and the context view listen).
  *
  * Load order: this extension must load before the project extension, so `<rules>` is added
  * before the project's sections (block B) and stays in cache block A. Under `--scenario` the
@@ -270,7 +270,6 @@ export default function scenarioProfile(
       fail((err as Error).message);
       return;
     }
-    // Synchronous: the runner registers submit_result before the tools are set below.
     included = loadIncluded(scenario.externalSkills?.include ?? [], externalRoots);
     includedNames = new Set(scenario.externalSkills?.include ?? []);
     kept.clear();

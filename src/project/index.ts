@@ -82,8 +82,7 @@ export interface ProjectContextOptions {
  * `project` entry in pi's settings.json: `type` `local` (a folder; a relative `dir` is
  * resolved against the session cwd) or `github` / `gitlab` (a repository pinned to a tag, read
  * with the logged-in `gh` / `glab`). A remote project's workflows and docs are read with the
- * `project_read` tool, active only then. (`PI_AGENT_PROJECT` is the wrapper's: it passes the
- * folder as `--project`.)
+ * `project_read` tool, active only then.
  *
  * Commands: the recipes of the workspace's and the project's justfiles, each listed with the
  * full command that runs it in the workspace (shared/just.ts). No environment is changed.
@@ -99,7 +98,7 @@ export interface ProjectContextOptions {
  *   sections. Only the commands (the cwd's justfile recipes), if any, are appended to pi's
  *   context files, as one more file (the justfile's path, the commands section's text), so they
  *   render last in pi's `<project_context>`.
- * - Without a project and with no context files from pi (`-nc`, as the wrapper runs), the
+ * - Without a project and with no context files from pi (`-nc`), the
  *   AGENTS.md files (workspace and parents) alone are block B.
  */
 export function createProjectContext(options: ProjectContextOptions = {}) {

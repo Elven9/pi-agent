@@ -5,10 +5,9 @@ import { join } from "node:path";
  * A scenario's choice of external skills: skills installed on the machine outside this package
  * (see externalSkillRoots), named by skill name (frontmatter `name`, else the folder name).
  *
- * Under a scenario, external skills are excluded by default, in both the runner and personal pi
- * (`--scenario`). `include` names the ones the scenario gets, when installed: the runner passes
- * them with `--skill`, personal pi keeps them in the prompt (and adds them if pi's own config
- * left them out). Not installed: ignored. This package's skills (`skills/`) are not affected.
+ * Under a scenario (`--scenario`), external skills are excluded by default. `include` names the
+ * ones the scenario gets, when installed: the scenario profile extension keeps them in the prompt
+ * (and adds them if pi's own config left them out). Not installed: ignored. This package's skills (`skills/`) are not affected.
  */
 export interface ExternalSkillsConfig {
   include?: string[];
@@ -25,7 +24,7 @@ export function validateExternalSkills(scenario: string, config: ExternalSkillsC
 /**
  * User-level skill folders, in pi's order: `<agent dir>/skills` (PI_CODING_AGENT_DIR, else
  * ~/.pi/agent), then the Agent Skills folder ~/.agents/skills. Project folders (`.pi/skills`,
- * `.agents/skills`) are not searched: the runner's workdir is not trusted.
+ * `.agents/skills`) are not searched: only user-level installs count.
  */
 export function externalSkillRoots(env: NodeJS.ProcessEnv = process.env, home: string = homedir()): string[] {
   const raw = env.PI_CODING_AGENT_DIR;
@@ -35,8 +34,8 @@ export function externalSkillRoots(env: NodeJS.ProcessEnv = process.env, home: s
 
 /**
  * The installed skills with the given names, in `names` order; names not installed are left
- * out. `scanRoot` lists the skills under one root (the runner scans folders itself, the
- * extension uses pi's loader); missing roots give none. On duplicate names the first root (then
+ * out. `scanRoot` lists the skills under one root (the extension uses pi's loader); missing
+ * roots give none. On duplicate names the first root (then
  * scan order) wins, as in pi.
  */
 export function findExternalSkills<S extends { name: string }>(

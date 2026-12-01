@@ -3,7 +3,7 @@ import { createHerdr } from "./herdr.ts";
 import { createSync } from "./sync.ts";
 
 /**
- * Shows the pi session name in herdr (personal pi only, never the sandbox runner): the pane label
+ * Shows the pi session name in herdr (personal pi only, not subagents): the pane label
  * (shortened), the agent name in `herdr agent list` (a slug) and the agent name in the sidebar
  * (`pane report-metadata --display-agent`, the full name). Separate from herdr's own pi
  * integration (`~/.pi/agent/extensions/herdr-agent-state.ts`), which herdr overwrites on update.
