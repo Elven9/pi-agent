@@ -111,9 +111,9 @@ func TestFormatVersionIsOneWhenTheHeaderHasNone(t *testing.T) {
 	}
 }
 
-func TestParseFileReadsARealRunnerSession(t *testing.T) {
-	// The runner's demo session, shared with the TypeScript tests.
-	s, err := ParseFile("../../../testdata/demo-run.session.jsonl")
+func TestParseFileReadsARecordedSession(t *testing.T) {
+	// A recorded pi-agent session (demo scenario).
+	s, err := ParseFile("testdata/demo-run.session.jsonl")
 	if err != nil {
 		t.Fatal(err)
 	}

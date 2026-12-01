@@ -67,7 +67,7 @@ const assistant = (extra: object) => ({ type: "message_end", message: { role: "a
 test("recorded demo run: ok with result, tool calls, usage and session file", async () => {
   const { report, args } = await run({
     FAKE_PI_EVENTS: join(testdata, "demo-run.events.jsonl"),
-    FAKE_PI_SESSION: join(testdata, "demo-run.session.jsonl"),
+    FAKE_PI_SESSION: join(testdata, "..", "go", "pkg", "session-parser", "testdata", "demo-run.session.jsonl"),
   });
   assert.equal(args[args.indexOf("--scenario") + 1], "demo");
   assert.equal(report.status, "ok", JSON.stringify(report.errors));
