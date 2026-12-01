@@ -10,7 +10,7 @@ import { loadJustCommands } from "../shared/just.ts";
 import { writeReport } from "./report-file.ts";
 import { loadPreviousSession } from "./resume.ts";
 import { runTask, type RunOptions } from "./run.ts";
-import { resolveSkills, withExternalSkills, withProjectSkills } from "./skills.ts";
+import { resolveSkills, withExternalSkills, withProjectSkills } from "../shared/skills.ts";
 
 const EXIT_OK = 0; // report.json written (whatever its status)
 const EXIT_CRASH = 1; // wrapper crashed; no reliable report

@@ -1,4 +1,4 @@
-import type { Metrics } from "./report.ts";
+import type { Metrics } from "./metrics.ts";
 
 /**
  * Names shared by the wrapper and the extension. The wrapper starts pi with these flags and

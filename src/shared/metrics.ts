@@ -4,8 +4,48 @@ import {
   type MetricsSamples,
   type SessionMetricsEntry,
 } from "./protocol.ts";
-import type { CacheMiss, Metrics, Phase, ToolMetrics } from "./report.ts";
 import type { RecordSink, StreamRecord } from "./stream.ts";
+
+export type Phase = "setup" | "run" | "validate";
+
+export interface ToolMetrics {
+  calls: number;
+  errors: number;
+  msP50: number;
+  msMax: number;
+}
+
+/**
+ * A model request that read less from the prompt cache than the previous request had cached.
+ * The previous request's cached prompt (`cacheRead + cacheWrite`) is a prefix of this one, so
+ * a request normally reads all of it back.
+ */
+export interface CacheMiss {
+  /** 1-based turn of the request. */
+  turn: number;
+  /** Tokens the previous request had in the cache (its `cacheRead + cacheWrite`). */
+  expected: number;
+  /** Tokens this request actually read from the cache. */
+  cacheRead: number;
+}
+
+export interface Metrics {
+  wallMs: number;
+  phases: Partial<Record<`${Phase}Ms`, number>>;
+  tokens: { input: number; output: number; cacheRead: number; cacheWrite: number };
+  costUsd: number;
+  turns: number;
+  model: { calls: number; ttftMsP50: number | null; latencyMsP50: number | null; latencyMsMax: number | null };
+  tools: Record<string, ToolMetrics>;
+  retries: number;
+  compactions: number;
+  contextPeakPercent: number | null;
+  /**
+   * Requests that read under 95% of the expected cached prefix. Not checked for the first
+   * request and the first one after a compaction (the prefix changes there by design).
+   */
+  cacheMisses: CacheMiss[];
+}
 
 /** Nearest-rank percentile; null for no samples. */
 export function percentile(values: number[], p: number): number | null {

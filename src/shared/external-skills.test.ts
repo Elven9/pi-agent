@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { scanSkillDirs } from "../wrapper/skills.ts";
+import { scanSkillDirs } from "./skills.ts";
 import { externalSkillRoots, findExternalSkills as find, validateExternalSkills } from "./external-skills.ts";
 
 const findExternalSkills = (names: string[], roots: string[]) => find(names, roots, (root) => scanSkillDirs(root));

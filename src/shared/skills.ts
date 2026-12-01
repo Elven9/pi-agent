@@ -2,7 +2,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { parse as parseYaml } from "yaml";
-import { externalSkillRoots, findExternalSkills } from "../shared/external-skills.ts";
+import { externalSkillRoots, findExternalSkills } from "./external-skills.ts";
 
 /** Marks a skill directory (Agent Skills spec). */
 export const SKILL_FILE = "SKILL.md";
