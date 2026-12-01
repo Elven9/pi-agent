@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { scanSkillDirs } from "./skills.ts";
+import { loadSkillsFromDir } from "@earendil-works/pi-coding-agent";
 import { externalSkillRoots, findExternalSkills as find, validateExternalSkills } from "./external-skills.ts";
 
-const findExternalSkills = (names: string[], roots: string[]) => find(names, roots, (root) => scanSkillDirs(root));
+const findExternalSkills = (names: string[], roots: string[]) => find(names, roots, (root) => loadSkillsFromDir({ dir: root, source: "user" }).skills);
 import { getScenario, scenarioNames } from "./scenarios/index.ts";
 
 const skillMd = (name: string | undefined, description = "Does things") =>
@@ -21,7 +21,7 @@ async function tree(files: Record<string, string>): Promise<string> {
   return root;
 }
 
-test("findExternalSkills + scanSkillDirs: by skill name, in the requested order, missing ones ignored", async () => {
+test("findExternalSkills with pi's loader: by skill name, in the requested order, missing ones ignored", async () => {
   const root = await tree({
     "agent-browser/SKILL.md": skillMd("agent-browser"),
     "nested/group/renamed-dir/SKILL.md": skillMd("deep-skill"),

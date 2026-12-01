@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { JustCommands } from "./just.ts";
 import {
-  describeBlock,
   loadProject,
   normalizeText,
   readAgentsMd,
@@ -121,12 +120,13 @@ Read every doc whose condition applies; a task can need several docs on differen
   );
 });
 
-test("rendering is byte-identical across loads; the hash tracks content", async () => {
+test("rendering is byte-identical across loads and tracks content", async () => {
   const dir = await folder(projectFiles);
   const render = async () => renderProjectSections({ cwd: "/w", project: await loadProject(dir), just: { ...JUST, workdir: "/w" } });
-  const a = describeBlock(await render());
-  assert.deepEqual(describeBlock(await render()), a);
-  assert.deepEqual(a.sections, [
+  const sections = await render();
+  const a = renderBlock(sections);
+  assert.equal(renderBlock(await render()), a);
+  assert.deepEqual(Object.keys(sections), [
     "project",
     "project_rules",
     "project_commands",
@@ -134,10 +134,8 @@ test("rendering is byte-identical across loads; the hash tracks content", async 
     "project_workflows",
     "project_docs",
   ]);
-  assert.match(a.sha256, /^[0-9a-f]{64}$/);
-  assert.equal(a.approxTokens, Math.ceil(a.chars / 4));
-  const other = describeBlock(renderProjectSections({ cwd: "/other", project: await loadProject(dir), just: { ...JUST, workdir: "/other" } }));
-  assert.notEqual(other.sha256, a.sha256);
+  const other = renderBlock(renderProjectSections({ cwd: "/other", project: await loadProject(dir), just: { ...JUST, workdir: "/other" } }));
+  assert.notEqual(other, a);
 });
 
 test("leaves out empty sections; AGENTS.md alone works without a manifest", async () => {

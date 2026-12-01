@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { dirname, join, normalize, resolve } from "node:path";
 import { Type, type Static } from "typebox";
@@ -17,15 +16,12 @@ import { PROJECT_READ } from "./protocol.ts";
  * The project files come from a `ProjectSource`: a local folder or a remote repository pinned to
  * a tag (project-source.ts). A remote project's workflows and docs are read with `project_read`.
  *
- * Used by both the wrapper (validation, report) and the extension (the prompt), so both render
- * the same bytes. Rendering must stay deterministic: the same inputs always give the same text,
- * or the cached prompt prefix changes between runs.
+ * Rendering must stay deterministic: the same inputs always give the same text, or the cached
+ * prompt prefix changes between sessions.
  */
 
 export const PROJECT_FILE = "project.yaml";
 export const AGENTS_MD = "AGENTS.md";
-/** Block B is re-read on every turn; above this many (estimated) tokens the wrapper warns. */
-export const PROJECT_TOKEN_WARNING = 8000;
 
 const Line = Type.String({ minLength: 1, pattern: "^[^\\r\\n]+$" });
 const Text = Type.String({ minLength: 1 });
@@ -298,22 +294,3 @@ export function renderBlock(sections: ProjectSections): string {
 
 /** Rough token count (4 characters per token); good enough for size warnings. */
 export const estimateTokens = (text: string) => Math.ceil(text.length / 4);
-
-export interface ProjectBlockInfo {
-  /** Section names, in prompt order. */
-  sections: string[];
-  /** sha256 of the rendered block: if it differs between runs, the cached prefix did too. */
-  sha256: string;
-  chars: number;
-  approxTokens: number;
-}
-
-export function describeBlock(sections: ProjectSections): ProjectBlockInfo {
-  const text = renderBlock(sections);
-  return {
-    sections: Object.keys(sections),
-    sha256: createHash("sha256").update(text).digest("hex"),
-    chars: text.length,
-    approxTokens: estimateTokens(text),
-  };
-}

@@ -6,8 +6,6 @@ import {
 } from "./protocol.ts";
 import type { RecordSink, StreamRecord } from "./stream.ts";
 
-export type Phase = "setup" | "run" | "validate";
-
 export interface ToolMetrics {
   calls: number;
   errors: number;
@@ -29,15 +27,13 @@ export interface CacheMiss {
   cacheRead: number;
 }
 
+/** Session metrics, cumulative for the session branch (`pi-agent.metrics` entries). */
 export interface Metrics {
-  wallMs: number;
-  phases: Partial<Record<`${Phase}Ms`, number>>;
   tokens: { input: number; output: number; cacheRead: number; cacheWrite: number };
   costUsd: number;
   turns: number;
   model: { calls: number; ttftMsP50: number | null; latencyMsP50: number | null; latencyMsMax: number | null };
   tools: Record<string, ToolMetrics>;
-  retries: number;
   compactions: number;
   contextPeakPercent: number | null;
   /**
@@ -69,28 +65,19 @@ interface Usage {
 }
 
 /**
- * Run metrics from pi's session events, timed with the consumer's clock as records arrive.
+ * Session metrics from pi's session events, timed with the caller's clock as records arrive.
  * Keeps summaries, not every event; the session file is the detailed record.
  *
- * Two consumers:
- * - The wrapper feeds it pi's JSON event stream. The stream only carries this run's events (a
- *   forked session's earlier entries are not replayed), so tokens and cost need no baseline.
- *   The context peak comes from the metrics extension's entry, because pi does not stream
- *   context usage.
- * - The metrics extension feeds it the same events from inside pi (plus `compaction()` and
- *   `sampleContext()`), restores it from the branch's earlier entries (`restore()`), and
- *   appends `entry()` to the session.
+ * The metrics extension feeds it the events from inside pi (plus `compaction()` and
+ * `sampleContext()`), restores it from the branch's earlier entries (`restore()`), and appends
+ * `entry()` to the session.
  */
 export class MetricsCollector implements RecordSink {
   private readonly now: () => number;
-  private readonly t0: number;
-  private readonly phases: Metrics["phases"] = {};
-  private current?: { name: Phase; start: number };
 
   private readonly tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
   private cost = 0;
   private turns = 0;
-  private retries = 0;
   private compactions = 0;
   private contextPeak: number | null = null;
 
@@ -122,23 +109,6 @@ export class MetricsCollector implements RecordSink {
 
   constructor(now: () => number = () => performance.now()) {
     this.now = now;
-    this.t0 = now();
-  }
-
-  /** Ends the current phase (if any) and starts `name`. */
-  phase(name: Phase): void {
-    this.endPhase();
-    this.current = { name, start: this.now() };
-  }
-
-  get currentPhase(): Phase | undefined {
-    return this.current?.name;
-  }
-
-  endPhase(): void {
-    if (!this.current) return;
-    this.phases[`${this.current.name}Ms`] = round(this.now() - this.current.start);
-    this.current = undefined;
   }
 
   /** A successful compaction, with the usage of its summary request. */
@@ -226,9 +196,6 @@ export class MetricsCollector implements RecordSink {
         if (started) entry.ms.push(t - started.start);
         break;
       }
-      case "auto_retry_start":
-        this.retries++;
-        break;
       case "compaction_end":
         if (!record.aborted && record.result) this.compaction(record.result.usage);
         break;
@@ -253,8 +220,6 @@ export class MetricsCollector implements RecordSink {
       };
     }
     return {
-      wallMs: round(this.now() - this.t0),
-      phases: { ...this.phases },
       tokens: { ...this.tokens },
       costUsd: Math.round(this.cost * 1e6) / 1e6,
       turns: this.turns,
@@ -265,7 +230,6 @@ export class MetricsCollector implements RecordSink {
         latencyMsMax: this.latency.length ? round(Math.max(...this.latency)) : null,
       },
       tools,
-      retries: this.retries,
       compactions: this.compactions,
       contextPeakPercent: this.contextPeak === null ? null : Math.round(this.contextPeak),
       cacheMisses: [...this.cacheMisses],
@@ -278,7 +242,7 @@ export class MetricsCollector implements RecordSink {
    * samples as written.
    */
   entry(): SessionMetricsEntry | undefined {
-    const metrics = this.entryMetrics();
+    const metrics = this.snapshot();
     const samples: MetricsSamples = {
       ttftMs: this.ttft.slice(this.written.ttft).map(round),
       latencyMs: this.latency.slice(this.written.latency).map(round),
@@ -327,12 +291,6 @@ export class MetricsCollector implements RecordSink {
       latency: this.latency.length,
       tools: new Map([...this.toolDurations].map(([name, { ms }]) => [name, ms.length])),
     };
-    this.lastEntryKey = JSON.stringify(this.entryMetrics());
-  }
-
-  /** The snapshot without what only the wrapper measures. */
-  private entryMetrics(): Omit<SessionMetricsEntry, "version" | "samples"> {
-    const { wallMs: _w, phases: _p, retries: _r, ...metrics } = this.snapshot();
-    return metrics;
+    this.lastEntryKey = JSON.stringify(this.snapshot());
   }
 }

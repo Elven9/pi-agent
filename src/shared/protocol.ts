@@ -30,7 +30,7 @@ export const PROJECT_FLAG = "project";
 
 /**
  * Tool the project extension registers to read a remote project's files (workflows, docs).
- * Active only with a remote project; the wrapper adds it to `--tools` then.
+ * Active only with a remote project.
  */
 export const PROJECT_READ = "project_read";
 
@@ -133,13 +133,12 @@ export interface MetricsSamples {
 
 /**
  * Data of a `pi-agent.metrics` entry. The metrics are cumulative for the session branch (across
- * resumes): the newest entry on a branch is its total. Process-level metrics (`wallMs`,
- * `phases`) and `retries` (not visible to extensions) are only in report.json.
+ * resumes): the newest entry on a branch is its total.
  *
  * `samples` holds only what is new since the previous entry, so entries stay small; all entries
  * of a branch together give every sample, from which the percentiles are recomputed on resume.
  */
-export interface SessionMetricsEntry extends Omit<Metrics, "wallMs" | "phases" | "retries"> {
+export interface SessionMetricsEntry extends Metrics {
   version: typeof METRICS_ENTRY_VERSION;
   samples: MetricsSamples;
 }
