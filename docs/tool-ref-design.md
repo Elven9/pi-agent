@@ -1,6 +1,6 @@
 # Design: tool-call references (`tool-ref` extension)
 
-> Status: **implemented** (`src/tool-ref/`, `src/shared/tool-ref.ts`); see "Implementation notes"
+> Status: **implemented** (`src/tool-ref/`, `src/tool-ref/tool-ref.ts`); see "Implementation notes"
 > at the end for decisions made while implementing.
 > Based on pi `@earendil-works/pi-coding-agent` 1.4.0 (repo pin and global install):
 > `docs/extensions.md`, `docs/session-format.md`, `docs/compaction.md`, `docs/settings.md`,
@@ -813,7 +813,7 @@ All done with the implementation.
 
 | Where | Decision |
 |---|---|
-| Files | `src/shared/tool-ref.ts` (`parseHandle`, tool names, used by the wrapper too), `src/tool-ref/resolver.ts` (`indexBranch`, `indexSessionFile`, `loadSettings`, `resolveHandle`), `format.ts` (get/grep/`/ref` text), `viewer.ts` (`/ref` panel), `summary.ts` (`/ref` quick summary), `counter.ts`, `render.ts`, `index.ts` (extension) |
+| Files | `src/tool-ref/tool-ref.ts` (`parseHandle`, tool names, used by the wrapper too), `src/tool-ref/resolver.ts` (`indexBranch`, `indexSessionFile`, `loadSettings`, `resolveHandle`), `format.ts` (get/grep/`/ref` text), `viewer.ts` (`/ref` panel), `summary.ts` (`/ref` quick summary), `counter.ts`, `render.ts`, `index.ts` (extension) |
 | Tool `details` | References, not full objects: `get` gives per ref `handle`, `toolCallId`, `toolName`, `isError`, `entryId` and the shown output range (or the error); `grep` the matching line numbers per call and what was left out. Full objects would copy every looked-up output into the session file again; other extensions use the resolver instead |
 | `indexBranch` result | Also `refs` (branch order) and `fileHandles` (all handles in the file), so `get` can tell "not on the active branch" from "unknown"; `ambiguous` is a map handle → number of claims |
 | `get` output | Header line, then `output (N lines):` or `output lines A-B of N:` and lines as `<n>  <text>`. `part: input`/`both` shows the input as in grep (`in:N` lines) without numbers. When `maxChars` cuts, the cut is at a line, and a tail request (`lines` starting negative) keeps the end |

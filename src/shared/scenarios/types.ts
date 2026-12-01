@@ -4,7 +4,7 @@ import type { McpPresetName } from "../mcp-servers.ts";
 
 /**
  * Scenario = profile (prompt + tools) + detail schema. Its skills come from the folder layout:
- * shared `skills/<skill>/` (and grouped `skills/<group>/<skill>/`) plus `skills/<scenario name>/<skill>/` (see src/shared/skills.ts),
+ * shared `skills/<skill>/` (and grouped `skills/<group>/<skill>/`) plus `skills/<scenario name>/<skill>/` (see src/scenario-profile/skill-layout.ts),
  * plus the external skills it includes (`externalSkills`, see src/shared/external-skills.ts).
  *
  * The wrapper turns the profile into pi CLI flags. `submit_result` has the same parameters in

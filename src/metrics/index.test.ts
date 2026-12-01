@@ -1,8 +1,9 @@
 import { test } from "node:test";
+import type { SessionMetricsEntry } from "./collector.ts";
 import assert from "node:assert/strict";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import sessionMetrics from "./index.ts";
-import { ENTRY, METRICS_FLUSH_CHANNEL, type SessionMetricsEntry } from "../shared/protocol.ts";
+import { ENTRY, METRICS_FLUSH_CHANNEL } from "../shared/protocol.ts";
 
 /** Minimal stand-in for the parts of ExtensionAPI the extension uses. */
 function fakePi(branch: object[] = []) {

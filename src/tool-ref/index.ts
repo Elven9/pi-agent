@@ -1,7 +1,7 @@
 import type { AgentToolResult, ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type, type TSchema } from "typebox";
 import { ENTRY, TOOL_RESULT_REWRITER_CHANNEL, type ToolResultRewriterAnnounced } from "../shared/protocol.ts";
-import { parseHandle, trailerText } from "../shared/tool-ref.ts";
+import { parseHandle, trailerText } from "./tool-ref.ts";
 import { HandleCounter } from "./counter.ts";
 import {
   DEFAULT_MAX_CHARS,

@@ -16,7 +16,7 @@ import { readFile, rm } from "node:fs/promises";
 
 await rm("dist", { recursive: true, force: true });
 
-// The release in package.json, for src/shared/session-version.ts (from source it reads the file).
+// The release in package.json, for src/session-version/session-version.ts (from source it reads the file).
 const { version } = JSON.parse(await readFile("package.json", "utf8"));
 
 // yaml's Node entry is CommonJS and calls require("process"); ESM bundles have no `require`.

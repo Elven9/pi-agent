@@ -1,9 +1,4 @@
-import {
-  ENTRY,
-  METRICS_ENTRY_VERSION,
-  type MetricsSamples,
-  type SessionMetricsEntry,
-} from "./protocol.ts";
+import { ENTRY } from "../shared/protocol.ts";
 import type { RecordSink, StreamRecord } from "./stream.ts";
 
 export interface ToolMetrics {
@@ -42,6 +37,28 @@ export interface Metrics {
    */
   cacheMisses: CacheMiss[];
 }
+
+export const METRICS_ENTRY_VERSION = 1;
+
+/** Raw samples (ms, rounded) recorded since the previous metrics entry on the branch. */
+export interface MetricsSamples {
+  ttftMs: number[];
+  latencyMs: number[];
+  toolMs: Record<string, number[]>;
+}
+
+/**
+ * Data of a `pi-agent.metrics` entry. The metrics are cumulative for the session branch (across
+ * resumes): the newest entry on a branch is its total.
+ *
+ * `samples` holds only what is new since the previous entry, so entries stay small; all entries
+ * of a branch together give every sample, from which the percentiles are recomputed on resume.
+ */
+export interface SessionMetricsEntry extends Metrics {
+  version: typeof METRICS_ENTRY_VERSION;
+  samples: MetricsSamples;
+}
+
 
 /** Nearest-rank percentile; null for no samples. */
 export function percentile(values: number[], p: number): number | null {

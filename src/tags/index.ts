@@ -10,7 +10,7 @@ import {
   TAGS_ENTRY_VERSION,
   TAGS_FLAG,
   type TagsEntry,
-} from "../shared/tags.ts";
+} from "./tags.ts";
 import { type Section, treeItems } from "./completion.ts";
 import { installCommaTrigger } from "./editor.ts";
 import { folderTags, historyPath, otherTags, readHistory, recordTags, type TagHistory } from "./history.ts";
@@ -22,7 +22,7 @@ const CLEAR = "--clear";
 const same = (a: string[] | undefined, b: string[]) => a !== undefined && a.length === b.length && a.every((t, i) => t === b[i]);
 
 /**
- * Session tags (src/shared/tags.ts), loaded by personal pi (package manifest) and the runner
+ * Session tags (src/tags/tags.ts), loaded by personal pi (package manifest) and the runner
  * (`-e dist/tags.js`, tags from task.json). Records the tags in the session file as
  * `pi-agent.tags` custom entries (never model context); the last entry is the session's tags.
  *

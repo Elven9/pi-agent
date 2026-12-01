@@ -1,5 +1,3 @@
-import type { Metrics } from "./metrics.ts";
-
 /**
  * Names shared by the extensions: CLI flags, `pi.events` channels and the custom entry types
  * they write to the session file.
@@ -96,7 +94,7 @@ export interface ToolResultRewriterAnnounced {
 
 /** Custom entry/message types written by the extensions. */
 export const ENTRY = {
-  /** `custom` entry with `SessionMetricsEntry` data (metrics extension), appended when the agent settles. */
+  /** `custom` entry with `SessionMetricsEntry` data (src/metrics/collector.ts), appended when the agent settles. */
   metrics: "pi-agent.metrics",
   /** `custom` entry with `{ message }` when an extension cannot run (scenario, project, load order). */
   error: "pi-agent.error",
@@ -121,24 +119,3 @@ export const SESSION_ABORTED_CHANNEL = "pi-agent.session-aborted";
 
 /** `pi.events` channel: the metrics extension appends a `pi-agent.metrics` entry now (if changed). */
 export const METRICS_FLUSH_CHANNEL = "pi-agent.metrics.flush";
-
-export const METRICS_ENTRY_VERSION = 1;
-
-/** Raw samples (ms, rounded) recorded since the previous metrics entry on the branch. */
-export interface MetricsSamples {
-  ttftMs: number[];
-  latencyMs: number[];
-  toolMs: Record<string, number[]>;
-}
-
-/**
- * Data of a `pi-agent.metrics` entry. The metrics are cumulative for the session branch (across
- * resumes): the newest entry on a branch is its total.
- *
- * `samples` holds only what is new since the previous entry, so entries stay small; all entries
- * of a branch together give every sample, from which the percentiles are recomputed on resume.
- */
-export interface SessionMetricsEntry extends Metrics {
-  version: typeof METRICS_ENTRY_VERSION;
-  samples: MetricsSamples;
-}

@@ -171,7 +171,7 @@ pi --tags bug,ui            # at startup (also with -c / --session): replaces th
 - Each change appends a `pi-agent.tags` custom entry with the whole list
   (`{ "version": 1, "tags": [...], "source": "flag" | "command" | "default" }`); the **last entry in the
   file** is the session's tags (the whole session, not per branch). Nothing is written when the
-  list does not change. `src/shared/tags.ts` reads them (`currentTags`, `sessionFileTags`).
+  list does not change. `src/tags/tags.ts` reads them (`currentTags`, `sessionFileTags`).
 - Tag history: tags set with `--tags` or `/tags` are appended to
   `~/.pi/agent/pi-agent/tag-history.jsonl` (pi's agent dir, `PI_CODING_AGENT_DIR`), one line per
   change: `{ "cwd": "/a/repo", "tags": ["bug"], "at": "<ISO time>" }`. The cwd's default tag and
@@ -192,7 +192,7 @@ release in package.json, inlined into `dist/` at build time), unless the file's 
 already has that version.
 
 - A session resumed by a newer release gets a second entry: entries after one were written by
-  that release. `src/shared/session-version.ts` reads the latest (`latestSessionVersion`).
+  that release. `src/session-version/session-version.ts` reads the latest (`latestSessionVersion`).
 - Files without any entry were written by releases up to 0.11.0.
 
 ### Session setup (scenario and project)

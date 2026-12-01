@@ -8,7 +8,7 @@ import { initTheme } from "@earendil-works/pi-coding-agent";
 import * as themeModule from "../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/theme/theme.js";
 import sessionTags, { withTags } from "./index.ts";
 import { ENTRY } from "../shared/protocol.ts";
-import { currentTags, defaultTag, presetTags } from "../shared/tags.ts";
+import { currentTags, defaultTag, presetTags } from "./tags.ts";
 
 /** The theme pi passes to footer factories (its global one, after initTheme). */
 const realTheme = () => themeModule.theme;

@@ -1,4 +1,4 @@
-import { ENTRY } from "./protocol.ts";
+import { ENTRY } from "../shared/protocol.ts";
 
 /**
  * Session tags: a list of simple strings recorded in the session file as `pi-agent.tags` custom

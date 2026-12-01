@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { scenarioNames } from "../shared/scenarios/index.ts";
-import { resolveSkills } from "./skills.ts";
+import { resolveSkills } from "./skill-layout.ts";
 
 /** Creates `files` (paths relative to a new temp dir) and returns the dir. */
 async function tree(files: string[]): Promise<string> {

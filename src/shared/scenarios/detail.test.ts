@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { getScenario } from "./scenarios/index.ts";
-import { detailErrors } from "./result.ts";
+import { getScenario } from "./index.ts";
+import { detailErrors } from "./detail.ts";
 
 const writer = getScenario("code-writer");
 

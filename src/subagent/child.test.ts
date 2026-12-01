@@ -5,7 +5,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { makeSession } from "../tool-ref/test-harness.ts";
 import subagent from "./index.ts";
 import { SCENARIO_CHANNEL } from "../shared/protocol.ts";
-import { detailErrors } from "../shared/result.ts";
+import { detailErrors } from "../shared/scenarios/detail.ts";
 import { getScenario } from "../shared/scenarios/index.ts";
 
 /** Records what an extension registers. */

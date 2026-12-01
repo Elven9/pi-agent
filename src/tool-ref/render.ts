@@ -1,6 +1,6 @@
 import { highlightCode, keyHint, type Theme, type ToolRendererResolver, type ToolRenderers } from "@earendil-works/pi-coding-agent";
 import { Container, Spacer, Text, truncateToWidth, type Component } from "@earendil-works/pi-tui";
-import { parseHandle, withoutTrailer } from "../shared/tool-ref.ts";
+import { parseHandle, withoutTrailer } from "./tool-ref.ts";
 import { oneLine, scriptIntent, scriptStart } from "./format.ts";
 
 export { scriptIntent };

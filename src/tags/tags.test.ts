@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ENTRY } from "./protocol.ts";
+import { ENTRY } from "../shared/protocol.ts";
 import { currentTags, normalizeTags, parseTags, sessionFileTags, tagHistory } from "./tags.ts";
 
 const entry = (tags: unknown) => ({ type: "custom", customType: ENTRY.tags, data: { version: 1, tags, source: "command" } });

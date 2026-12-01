@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { createSessionVersion } from "./index.ts";
 import { ENTRY } from "../shared/protocol.ts";
-import { entrySessionVersion, latestSessionVersion, PI_AGENT_VERSION } from "../shared/session-version.ts";
+import { entrySessionVersion, latestSessionVersion, PI_AGENT_VERSION } from "./session-version.ts";
 
 const versionEntry = (version: unknown) => ({ type: "custom", customType: ENTRY.sessionVersion, data: { version } });
 

@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { ENTRY } from "./protocol.ts";
+import { ENTRY } from "../shared/protocol.ts";
 
 /**
  * pi-agent's session version: the pi-agent release that wrote a session file, recorded as

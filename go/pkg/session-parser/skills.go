@@ -137,7 +137,7 @@ func (s *Session) Skills() (*Skills, error) {
 	return &Skills{Available: r.available, Used: r.uses}, nil
 }
 
-// skillLoadEntry is a pi-agent.skill-load payload (src/shared/skill-loads.ts).
+// skillLoadEntry is a pi-agent.skill-load payload (src/skill-loads/skill-loads.ts).
 type skillLoadEntry struct {
 	Version    *int   `json:"version"`
 	Name       string `json:"name"`

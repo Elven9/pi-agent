@@ -1,9 +1,9 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { ENTRY } from "../shared/protocol.ts";
-import { latestSessionVersion, PI_AGENT_VERSION, type SessionVersionEntry } from "../shared/session-version.ts";
+import { latestSessionVersion, PI_AGENT_VERSION, type SessionVersionEntry } from "./session-version.ts";
 
 /**
- * Session version extension (src/shared/session-version.ts), loaded by personal pi (package
+ * Session version extension (src/session-version/session-version.ts), loaded by personal pi (package
  * manifest) and the runner (`-e dist/session-version.js`). At every session start (new, resumed,
  * forked, reloaded) it appends a `pi-agent.session-version` entry with the running pi-agent
  * release, unless the file's latest one already has it.

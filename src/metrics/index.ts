@@ -1,7 +1,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { MetricsCollector } from "../shared/metrics.ts";
-import { ENTRY, METRICS_FLUSH_CHANNEL, type SessionMetricsEntry } from "../shared/protocol.ts";
-import type { StreamRecord } from "../shared/stream.ts";
+import { MetricsCollector, type SessionMetricsEntry } from "./collector.ts";
+import { ENTRY, METRICS_FLUSH_CHANNEL } from "../shared/protocol.ts";
+import type { StreamRecord } from "./stream.ts";
 
 /**
  * Session metrics extension, loaded by both the runner (`-e dist/metrics.js`) and personal pi

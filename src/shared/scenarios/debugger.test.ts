@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { detailErrors } from "../result.ts";
+import { detailErrors } from "./detail.ts";
 import { debuggerScenario } from "./debugger.ts";
 import { getScenario, scenarioNames } from "./index.ts";
 

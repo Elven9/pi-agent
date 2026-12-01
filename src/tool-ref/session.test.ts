@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { fauxAssistantMessage, fauxText, fauxToolCall, type FauxResponseStep } from "@earendil-works/pi-ai";
 import { createCodemodeExtension, SessionManager, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { parseHandle } from "../shared/tool-ref.ts";
+import { parseHandle } from "./tool-ref.ts";
 import toolRef, { addSectionFirst, GUIDELINES, SECTION_TEXT } from "./index.ts";
 import { makeSession as makeHarnessSession, type TestSessionOptions } from "./test-harness.ts";
 

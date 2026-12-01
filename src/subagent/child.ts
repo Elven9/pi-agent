@@ -2,7 +2,7 @@ import { createCodemodeExtension, type ExtensionAPI, type ToolDefinition } from 
 import { Type, type TSchema } from "typebox";
 import { parentLinkFromEnv, sessionParentLink } from "../shared/parent-link.ts";
 import { ENTRY, SCENARIO_CHANNEL, type ScenarioSelected } from "../shared/protocol.ts";
-import { detailErrors } from "../shared/result.ts";
+import { detailErrors } from "../shared/scenarios/detail.ts";
 import { getScenario, type Scenario } from "../shared/scenarios/index.ts";
 import { type ResultBody, SEND_TO_LEADER } from "./protocol.ts";
 

@@ -1,4 +1,4 @@
-import { parseHandle, TOOL_REF_GET, TOOL_REF_GREP, trailerIndex } from "../shared/tool-ref.ts";
+import { parseHandle, TOOL_REF_GET, TOOL_REF_GREP, trailerIndex } from "./tool-ref.ts";
 
 /**
  * Resolver: turns tool-ref handles into tool calls, from raw session entries. No pi state of its

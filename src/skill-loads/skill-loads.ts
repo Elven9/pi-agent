@@ -1,6 +1,6 @@
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
-import { ENTRY } from "./protocol.ts";
+import { ENTRY } from "../shared/protocol.ts";
 
 /**
  * Skill loads, recorded by the skill-loads extension as `pi-agent.skill-load` custom entries

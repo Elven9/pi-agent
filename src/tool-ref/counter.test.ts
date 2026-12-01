@@ -4,7 +4,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { HandleCounter } from "./counter.ts";
 import toolRef from "./index.ts";
 import { TestSession } from "./test-session.ts";
-import { parseHandle } from "../shared/tool-ref.ts";
+import { parseHandle } from "./tool-ref.ts";
 
 const sessionOf = (s: TestSession, id = "s1") => ({ getSessionId: () => id, getEntries: () => s.entries, getLeafId: () => s.leafId });
 

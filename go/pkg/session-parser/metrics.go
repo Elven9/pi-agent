@@ -9,7 +9,7 @@ import (
 // MetricsVersion is the pi-agent.metrics payload version this package reads.
 const MetricsVersion = 1
 
-// Metrics are a branch's session metrics (src/shared/metrics.ts). pi-agent.metrics entries are
+// Metrics are a branch's session metrics (src/metrics/collector.ts). pi-agent.metrics entries are
 // cumulative along a branch, so the totals are the newest entry's; the samples (only what was
 // new at each entry) are those of every entry on the branch, oldest first.
 type Metrics struct {

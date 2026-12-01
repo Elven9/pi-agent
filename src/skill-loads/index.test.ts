@@ -13,7 +13,7 @@ import {
   skillCommandOf,
   skillLoadOf,
   summarizeSkillLoads,
-} from "../shared/skill-loads.ts";
+} from "./skill-loads.ts";
 
 const GOLANG = { name: "golang", filePath: "/skills/golang/SKILL.md" };
 const BROWSER = { name: "agent-browser", filePath: "/home/.agents/skills/agent-browser/SKILL.md" };

@@ -67,7 +67,7 @@ func (r *ToolResult) Text() string {
 	return strings.Join(parts, "\n")
 }
 
-// trailer is a text block that is exactly a tool-ref handle (src/shared/tool-ref.ts).
+// trailer is a text block that is exactly a tool-ref handle (src/tool-ref/tool-ref.ts).
 var trailer = regexp.MustCompile(`^\[tool-ref #(\d+)\]$`)
 
 // ToolCalls returns the tool calls on the current branch in the order the model made them,

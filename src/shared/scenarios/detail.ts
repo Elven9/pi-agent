@@ -1,6 +1,6 @@
 import type { TSchema } from "typebox";
 import { Value } from "typebox/value";
-import type { Scenario } from "./scenarios/index.ts";
+import type { Scenario } from "./index.ts";
 
 /** Error messages for `value` against `schema`; empty when valid. */
 export function schemaErrors(schema: TSchema, value: unknown): string[] {
