@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.16.0](https://github.com/Elven9/pi-agent/compare/v0.15.0...v0.16.0) (2026-12-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* the sandbox setup is removed.
+    - The Docker image (Dockerfile, docker/pi-agent.sh) is gone.
+    - The OpenShell setup (openshell/: sandbox policy, cpa provider, sync-project.sh) is gone.
+    - config/models.json and config/settings.json are gone, including the compaction overrides (reserveTokens 800000 for the 1M-context models); set them in your own pi settings if you want them.
+* the sandbox runner is removed.
+    - `pi-agent run` is gone: the wrapper (src/wrapper), the `pi-agent` bin (dist/pi-agent.js), task files and report.json.
+    - The runner extension (dist/extension.js) and its `submit_result` tool, result format message and resubmit nudge are gone.
+    - The `demo` scenario is removed; use `code-writer` (or another scenario) instead.
+    - The tags extension no longer has `--skip-tag-history`; tag uses are always recorded in the tag history.
+    - tool-ref no longer excludes `submit_result` by default: `toolRef.exclude` defaults to an empty list.
+    - Only dist/scenario-profile.js, dist/subagent.js and dist/agent-docs.js are built; the other extensions load from src/.
+
+### Features
+
+* remove the sandbox image, OpenShell setup and run config ([9127ad8](https://github.com/Elven9/pi-agent/commit/9127ad8bdfb78500bc2a08ac3280c3a7d2e65fdc))
+* remove the sandbox runner ([c2f56a5](https://github.com/Elven9/pi-agent/commit/c2f56a5ac0d020226a310a3b00e2a9730744a72e))
+
 ## [0.15.0](https://github.com/Elven9/pi-agent/compare/v0.14.0...v0.15.0) (2026-11-25)
 
 
