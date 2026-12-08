@@ -7,7 +7,7 @@ export const COMMAND = "q!";
 /**
  * Quick quit extension (personal pi only: package manifest). `/q!` ends pi at once with
  * `process.exit(0)`, skipping pi's graceful shutdown and so every extension's
- * `session_shutdown` work: no session upload, no final metrics entry, no herdr label cleanup,
+ * `session_shutdown` work: no session upload, no final metrics entry,
  * no orderly subagent stop. `/quit` still does all of that.
  *
  * Nothing written is lost: pi appends session entries synchronously. The terminal is restored by

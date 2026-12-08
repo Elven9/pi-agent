@@ -20,7 +20,6 @@ My pi resources: extensions, skills, prompts and scenarios, as one pi package.
 | `src/agent-docs/` | pi extension: `pi --pi-agent-docs [topic]` prints usage docs for agents (`docs/*.md`) and exits; the flag is listed in `pi --help` |
 | `src/activation-hint/` | pi extension: a startup widget with the active scenario, project and skills; UI only (never in the session or the model's context), cleared on the first prompt |
 | `src/context-view/` | pi extension: `/context` shows what the model gets (scenario, project, tools, system prompt blocks) |
-| `src/herdr-session-name/` | pi extension: the pi session name as the herdr pane label and agent name |
 | `src/subagent/` | pi extension: subagents, background pi agents (one process each, RPC mode) that run a task (with a scenario, or as a general pi agent) and report into the leader's context (`subagent_*` tools, `/agent`) |
 | `src/tool-ref/` | pi extension: a handle (`[tool-ref #N]`) on every tool result, `tool_ref_get` / `tool_ref_grep` to look calls up |
 | `examples/project/` | Example project folder for this repo (`project.yaml`, a justfile, workflows) |
@@ -37,7 +36,7 @@ pi install ~/Project/pi-agent   # local path: loaded in place, edits apply on /r
 
 The manifest exposes `skills/`, `prompts/*.md` and these extensions: project context
 (`src/project/`), worktrees (`src/worktree/`, after project), activation hint (`src/activation-hint/`, after project), context view (`src/context-view/`), session metrics (`src/metrics/`), session
-upload (`src/session-upload/`), quick quit (`src/quick-quit/`), herdr session name (`src/herdr-session-name/`), session tags (`src/tags/`), session version (`src/session-version/`) and tool-ref (`src/tool-ref/`, listed last), loaded from source,
+upload (`src/session-upload/`), quick quit (`src/quick-quit/`), session tags (`src/tags/`), session version (`src/session-version/`) and tool-ref (`src/tool-ref/`, listed last), loaded from source,
 and the scenario profile and subagents, loaded from `dist/scenario-profile.js` and
 `dist/subagent.js` because scenarios import their prompts as `.md`, which pi's loader can't import. Run `npm run build`
 after cloning and after changing a scenario.
@@ -100,24 +99,6 @@ appends its latest totals, so the file ends with them. A session with no file ye
 the timeout is 15 s, no retry. A crashed session is not uploaded; its file stays on disk.
 A subagent's session (it has a `pi-agent.parent` entry) is sent with `x-pi-parent-session-id`
 (the leader's session ID, same `machineId`) and `x-pi-parent-agent-id` (e.g. `a3`) headers.
-
-### herdr session name
-
-Inside a [herdr](https://herdr.dev) pane (`HERDR_ENV=1`, `HERDR_PANE_ID`), in the TUI only, the pi
-session name (`/name`) is shown in herdr:
-
-| Where | Value | herdr call |
-|---|---|---|
-| Pane label | the name, cut to 24 characters with `…` | `pane rename` |
-| `herdr agent list` | a slug: `Refactor auth module` → `refactor-auth-module` (32 max; `-<pane>` added when another agent has it) | `agent rename` |
-| Sidebar agent name | the full name (80 max) | `pane report-metadata --display-agent` |
-
-A named session sets them at start and on `/name`; clearing the name clears them. Leaving the
-session (`/quit`, `/new`, `/resume`, `/fork`, `/reload`) clears all three, including labels set by
-hand; the next session sets its own. A failed herdr call is retried on the next prompt (3 times
-at most). herdr calls go through its CLI (1 s timeout each, 2 s at most when leaving) and never
-block pi; a name with nothing usable for a slug (e.g. `日本語`) skips the agent name. Separate
-from herdr's own `~/.pi/agent/extensions/herdr-agent-state.ts`.
 
 ### Session tags
 
