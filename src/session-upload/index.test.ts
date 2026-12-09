@@ -204,7 +204,7 @@ test("a failed upload on shutdown goes to stderr, /upload shows it", async () =>
   }
 });
 
-test("the leader uploads its subagents' sessions first, with parent headers; on the way out it closes them first", async () => {
+test("the leader uploads its subagents' sessions with its own, in parallel, with parent headers; on the way out it closes them first", async () => {
   const srv = await server(200);
   try {
     const children = [
@@ -220,7 +220,7 @@ test("the leader uploads its subagents' sessions first, with parent headers; on 
     });
     await pi.shutdown("quit");
     assert.deepEqual(
-      srv.requests.map((r) => [r.url, r.headers["x-pi-parent-session-id"], r.headers["x-pi-parent-agent-id"]]),
+      srv.requests.map((r) => [r.url, r.headers["x-pi-parent-session-id"], r.headers["x-pi-parent-agent-id"]]).sort(),
       [
         ["/v1/sessions/mac-1/child-1", "sess-1", "a1"],
         ["/v1/sessions/mac-1/child-2", "sess-1", "a2"],
@@ -254,10 +254,7 @@ test("a subagent session that cannot be sent is reported; the others and the lea
     ];
     const pi = await fakePi({ machineId: "mac-1", endpoint: srv.endpoint }, await sessionFile(), { subagents: (r) => r.reply(Promise.resolve(children)) });
     await pi.shutdown("quit");
-    assert.deepEqual(
-      srv.requests.map((r) => r.url),
-      ["/v1/sessions/mac-1/child-2", "/v1/sessions/mac-1/sess-1"],
-    );
+    assert.deepEqual(srv.requests.map((r) => r.url).sort(), ["/v1/sessions/mac-1/child-2", "/v1/sessions/mac-1/sess-1"]);
     assert.match(errors[0]!, /^\[session-upload\] subagent session a1: .*broken\.jsonl: no session header/);
     await pi.command();
     assert.match(pi.notices[1]![0], /^Subagent session upload failed: a1: /);
@@ -294,6 +291,44 @@ test("TUI quit line counts the subagent sessions", async () => {
     });
     await pi.shutdown("quit");
     assert.match(pi.terminal.at(-1)!, /^Session and 1 subagent session uploaded in \d+\.\ds$/m);
+  } finally {
+    srv.close();
+  }
+});
+
+test("uploads run in parallel: subagents at most four at a time, next to the leader's", async () => {
+  // A server that holds every request until told, counting how many are open at once.
+  const { createServer } = await import("node:http");
+  let open = 0;
+  let peak = 0;
+  const held: Array<() => void> = [];
+  const srv = createServer((req, res) => {
+    req.resume();
+    req.on("end", () => {
+      peak = Math.max(peak, ++open);
+      held.push(() => {
+        open--;
+        res.writeHead(200).end();
+      });
+    });
+  });
+  await new Promise<void>((ok) => srv.listen(0, "127.0.0.1", ok));
+  const endpoint = `http://127.0.0.1:${(srv.address() as { port: number }).port}`;
+  try {
+    const children = await Promise.all([1, 2, 3, 4, 5, 6].map(async (n) => ({ agentId: `a${n}`, file: await sessionFile(`child-${n}`) })));
+    const pi = await fakePi({ machineId: "mac-1", endpoint }, await sessionFile(), { subagents: (r) => r.reply(Promise.resolve(children)) });
+    const done = pi.command();
+    let served = 0;
+    for (let tick = 0; served < 7; tick++) {
+      if (tick > 1000) throw new Error(`stuck: ${served} served, ${open} open`);
+      await new Promise((r) => setTimeout(r, 5));
+      if (held.length && open === held.length && (open === 5 || served + open === 7)) {
+        for (const release of held.splice(0)) release(), served++;
+      }
+    }
+    await done;
+    assert.equal(peak, 5, "the leader's and four subagent sessions at once");
+    assert.match(pi.notices[0]![0], /and 6 subagent sessions/);
   } finally {
     srv.close();
   }

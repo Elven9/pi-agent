@@ -12,6 +12,26 @@ import {
 import { type ProgressOptions, seconds, startProgress } from "./progress.ts";
 import { loadUploadSettings, SETTINGS_FILE, sessionIdOf, uploadSession, type UploadSettings } from "./upload.ts";
 
+/** Subagent session files uploaded at the same time (besides the leader's). */
+const PARALLEL_SUBAGENT_UPLOADS = 4;
+
+/**
+ * Runs `run` over `items` with at most `limit` at a time; results in the order of `items`.
+ * `run` must not throw (catch inside).
+ */
+async function mapLimit<T, R>(items: readonly T[], limit: number, run: (item: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await run(items[i]!);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
+
 /** Session changes that leave the current session behind; `reload` keeps it. */
 const UPLOAD_ON = new Set(["quit", "new", "resume", "fork"]);
 
@@ -25,9 +45,9 @@ const UPLOAD_ON = new Set(["quit", "new", "resume", "fork"]);
  *
  * The leader uploads its subagents' session files with its own (SUBAGENT_SESSIONS_CHANNEL): on the
  * way out the subagent extension first stops the running children and records their results, so
- * every file is complete; then each child file is sent with `x-pi-parent-session-id` and
- * `x-pi-parent-agent-id` headers (the leader's session ID, same machine ID, and the agent ID
- * there), then the leader's file. The server replaces a session it already has, so a child
+ * every file is complete; then the leader's file and the child files are sent in parallel (at most
+ * PARALLEL_SUBAGENT_UPLOADS children at a time), each child with `x-pi-parent-session-id` and
+ * `x-pi-parent-agent-id` headers (the leader's session ID, same machine ID, and the agent ID there). The server replaces a session it already has, so a child
  * uploaded again is fine. A failed child upload is reported and does not stop the others.
  *
  * Children (a parent link in the environment, shared/parent-link.ts) do not upload on their way
@@ -114,21 +134,25 @@ function register(pi: ExtensionAPI, opts: { settingsPath?: string; env?: NodeJS.
     try {
       const children = isChild ? [] : await subagentSessions(close);
       pi.events.emit(METRICS_FLUSH_CHANNEL, undefined);
+      const s = settings;
       const id = ctx.sessionManager.getHeader()?.id ?? ctx.sessionManager.getSessionId();
-      const failures: string[] = [];
-      let subagents = 0;
-      for (const child of children) {
+      // All files are complete here (the children were ended above), so the leader's and the
+      // children's go at the same time; the children PARALLEL_SUBAGENT_UPLOADS at a time.
+      const leader = uploadSession(s, id, file, { env: opts.env, extraHeaders: parentHeaders(sessionParentLink(ctx.sessionManager.getEntries())) });
+      const sent = mapLimit(children, PARALLEL_SUBAGENT_UPLOADS, async (child): Promise<string | undefined> => {
         try {
           const childId = await sessionIdOf(child.file);
-          await uploadSession(settings, childId, child.file, { env: opts.env, extraHeaders: parentHeaders({ sessionId: id, agentId: child.agentId }) });
-          subagents++;
+          await uploadSession(s, childId, child.file, { env: opts.env, extraHeaders: parentHeaders({ sessionId: id, agentId: child.agentId }) });
+          return undefined;
         } catch (err) {
-          failures.push(`${child.agentId}: ${(err as Error).message}`);
+          return `${child.agentId}: ${(err as Error).message}`;
         }
-      }
-      const extraHeaders = parentHeaders(sessionParentLink(ctx.sessionManager.getEntries()));
-      const bytes = await uploadSession(settings, id, file, { env: opts.env, extraHeaders });
-      return { id, bytes, ms: progress.stop(), subagents, failures };
+      });
+      // Wait for both before reporting, also when the leader's upload fails.
+      const [bytes, results] = await Promise.all([leader.catch((err: unknown) => err as Error), sent]);
+      if (bytes instanceof Error) throw bytes;
+      const failures = results.filter((r): r is string => r !== undefined);
+      return { id, bytes, ms: progress.stop(), subagents: results.length - failures.length, failures };
     } catch (err) {
       progress.stop();
       throw err;
