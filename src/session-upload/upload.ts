@@ -73,6 +73,21 @@ export function uploadUrl(settings: UploadSettings, sessionId: string): string {
   return `${base}/v1/sessions/${encodeURIComponent(settings.machineId)}/${encodeURIComponent(sessionId)}`;
 }
 
+/** The session ID of a session file: its header's `id` (first line). Throws when there is none. */
+export async function sessionIdOf(file: string): Promise<string> {
+  const text = await readFile(file, "utf8");
+  const newline = text.indexOf("\n");
+  const first = newline < 0 ? text : text.slice(0, newline);
+  let id: unknown;
+  try {
+    id = (JSON.parse(first) as { type?: unknown; id?: unknown }).id;
+  } catch {
+    id = undefined;
+  }
+  if (typeof id !== "string" || !id) throw new Error(`${file}: no session header`);
+  return id;
+}
+
 /**
  * Uploads the raw session file: `PUT <endpoint>/v1/sessions/<machineId>/<sessionId>`, body = the
  * JSONL file as is. The server replaces what it has. `opts.extraHeaders` (e.g. the parent link of

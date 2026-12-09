@@ -97,8 +97,14 @@ notification), and on `/quit`, `/new`, `/resume` and `/fork` for the session bei
 (failures go to stderr; `/reload` does not upload). Before each upload the metrics extension
 appends its latest totals, so the file ends with them. A session with no file yet is skipped;
 the timeout is 15 s, no retry. A crashed session is not uploaded; its file stays on disk.
-A subagent's session (it has a `pi-agent.parent` entry) is sent with `x-pi-parent-session-id`
-(the leader's session ID, same `machineId`) and `x-pi-parent-agent-id` (e.g. `a3`) headers.
+The leader also uploads its subagents' session files, before its own: every subagent started in
+the session file (all branches) whose file exists. On the way out the subagent extension first
+stops the running children and records their results (`pi.events` channel
+`pi-agent.subagent-sessions`), so all files are complete. A subagent's session is sent with
+`x-pi-parent-session-id` (the leader's session ID, same `machineId`) and `x-pi-parent-agent-id`
+(e.g. `a3`) headers. A child that fails to upload is reported and the rest still go. Subagent
+processes don't upload on their way out (the leader stops them with SIGTERM and SIGKILLs them
+after 2 s, which could cut an upload off); `/upload` in one still sends its file.
 
 ### Session tags
 

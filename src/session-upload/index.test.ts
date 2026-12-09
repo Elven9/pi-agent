@@ -5,11 +5,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { createSessionUpload } from "./index.ts";
-import { METRICS_FLUSH_CHANNEL, SESSION_ABORTED_CHANNEL } from "../shared/protocol.ts";
+import { METRICS_FLUSH_CHANNEL, SESSION_ABORTED_CHANNEL, SUBAGENT_SESSIONS_CHANNEL, type SubagentSessionsRequest } from "../shared/protocol.ts";
 import { server } from "./test-server.ts";
 
 /** Minimal stand-in for the parts of ExtensionAPI the extension uses. */
-async function fakePi(settings: object | string | undefined, sessionFile: string | undefined, o: { mode?: string; entries?: unknown[] } = {}) {
+async function fakePi(
+  settings: object | string | undefined,
+  sessionFile: string | undefined,
+  o: { mode?: string; entries?: unknown[]; env?: NodeJS.ProcessEnv; subagents?: (request: SubagentSessionsRequest) => void } = {},
+) {
   const dir = await mkdtemp(join(tmpdir(), "pi-agent-upload-ext-"));
   const settingsPath = join(dir, "session-upload.json");
   if (settings !== undefined) await writeFile(settingsPath, typeof settings === "string" ? settings : JSON.stringify(settings));
@@ -17,6 +21,8 @@ async function fakePi(settings: object | string | undefined, sessionFile: string
   const commands = new Map<string, { handler: (args: string, ctx: any) => Promise<void> }>();
   const notices: Array<[string, string]> = [];
   const flushes: unknown[] = [];
+  /** Channels emitted, in order. */
+  const emitted: string[] = [];
   /** Widget calls: [key, shown], with the first rendered line while shown. */
   const widgets: Array<[string, string | undefined]> = [];
   const terminal: string[] = [];
@@ -25,7 +31,11 @@ async function fakePi(settings: object | string | undefined, sessionFile: string
     on: (event: string, handler: (event: any, ctx: any) => any) => void handlers.set(event, handler),
     registerCommand: (name: string, options: any) => void commands.set(name, options),
     events: {
-      emit: (channel: string) => void (channel === METRICS_FLUSH_CHANNEL && flushes.push(channel)),
+      emit: (channel: string, data: unknown) => {
+        emitted.push(channel);
+        if (channel === METRICS_FLUSH_CHANNEL) flushes.push(channel);
+        if (channel === SUBAGENT_SESSIONS_CHANNEL) o.subagents?.(data as SubagentSessionsRequest);
+      },
       on: (channel: string, l: (data: unknown) => void) => void listeners.set(channel, l),
     },
   } as unknown as ExtensionAPI;
@@ -49,11 +59,12 @@ async function fakePi(settings: object | string | undefined, sessionFile: string
     },
   };
   const stream = { isTTY: true, write: (s: string) => terminal.push(s) > 0 };
-  createSessionUpload({ settingsPath, env: { CF_ID: "id-1" }, progress: { stream } })(pi);
+  createSessionUpload({ settingsPath, env: { CF_ID: "id-1", ...o.env }, progress: { stream } })(pi);
   await handlers.get("session_start")!({ type: "session_start" }, ctx);
   return {
     notices,
     flushes,
+    emitted,
     widgets,
     terminal,
     shutdown: (reason: string) => handlers.get("session_shutdown")!({ type: "session_shutdown", reason }, ctx),
@@ -63,9 +74,9 @@ async function fakePi(settings: object | string | undefined, sessionFile: string
   };
 }
 
-async function sessionFile(): Promise<string> {
+async function sessionFile(id = "sess-1"): Promise<string> {
   const path = join(await mkdtemp(join(tmpdir(), "pi-agent-upload-sess-")), "s.jsonl");
-  await writeFile(path, '{"type":"session","id":"sess-1"}\n');
+  await writeFile(path, JSON.stringify({ type: "session", id }) + "\n");
   return path;
 }
 
@@ -189,6 +200,101 @@ test("a failed upload on shutdown goes to stderr, /upload shows it", async () =>
     assert.equal(pi.notices[0][1], "error");
   } finally {
     console.error = original;
+    srv.close();
+  }
+});
+
+test("the leader uploads its subagents' sessions first, with parent headers; on the way out it closes them first", async () => {
+  const srv = await server(200);
+  try {
+    const children = [
+      { agentId: "a1", file: await sessionFile("child-1") },
+      { agentId: "a2", file: await sessionFile("child-2") },
+    ];
+    const requests: SubagentSessionsRequest[] = [];
+    const pi = await fakePi({ machineId: "mac-1", endpoint: srv.endpoint }, await sessionFile(), {
+      subagents: (r) => {
+        requests.push(r);
+        r.reply(Promise.resolve(children));
+      },
+    });
+    await pi.shutdown("quit");
+    assert.deepEqual(
+      srv.requests.map((r) => [r.url, r.headers["x-pi-parent-session-id"], r.headers["x-pi-parent-agent-id"]]),
+      [
+        ["/v1/sessions/mac-1/child-1", "sess-1", "a1"],
+        ["/v1/sessions/mac-1/child-2", "sess-1", "a2"],
+        ["/v1/sessions/mac-1/sess-1", undefined, undefined],
+      ],
+    );
+    assert.deepEqual(requests[0]!.close, { reason: "quit" });
+    // The children are ended (and their results recorded) before the metrics flush and the uploads.
+    assert.deepEqual(pi.emitted, [SUBAGENT_SESSIONS_CHANNEL, METRICS_FLUSH_CHANNEL]);
+
+    await pi.command();
+    assert.equal(requests[1]!.close, undefined, "/upload does not stop the subagents");
+    assert.match(pi.notices[0]![0], /^Uploaded session sess-1 \(1 KB\) and 2 subagent sessions in \d+\.\ds$/);
+    assert.equal(srv.requests.length, 6);
+  } finally {
+    srv.close();
+  }
+});
+
+test("a subagent session that cannot be sent is reported; the others and the leader's still go", async () => {
+  const srv = await server(200);
+  const errors: string[] = [];
+  const original = console.error;
+  console.error = (message: string) => void errors.push(message);
+  try {
+    const broken = join(await mkdtemp(join(tmpdir(), "pi-agent-upload-sess-")), "broken.jsonl");
+    await writeFile(broken, "not a session\n");
+    const children = [
+      { agentId: "a1", file: broken },
+      { agentId: "a2", file: await sessionFile("child-2") },
+    ];
+    const pi = await fakePi({ machineId: "mac-1", endpoint: srv.endpoint }, await sessionFile(), { subagents: (r) => r.reply(Promise.resolve(children)) });
+    await pi.shutdown("quit");
+    assert.deepEqual(
+      srv.requests.map((r) => r.url),
+      ["/v1/sessions/mac-1/child-2", "/v1/sessions/mac-1/sess-1"],
+    );
+    assert.match(errors[0]!, /^\[session-upload\] subagent session a1: .*broken\.jsonl: no session header/);
+    await pi.command();
+    assert.match(pi.notices[1]![0], /^Subagent session upload failed: a1: /);
+  } finally {
+    console.error = original;
+    srv.close();
+  }
+});
+
+test("a subagent process does not upload on its way out (its leader does); /upload still sends it with the parent headers", async () => {
+  const srv = await server(200);
+  try {
+    const entries = [{ type: "custom", customType: "pi-agent.parent", data: { sessionId: "lead-1", agentId: "a3" } }];
+    const env = { PI_AGENT_PARENT_SESSION: "lead-1", PI_AGENT_PARENT_AGENT: "a3" };
+    const pi = await fakePi({ machineId: "mac-1", endpoint: srv.endpoint }, await sessionFile(), { entries, env });
+    for (const reason of ["quit", "new", "resume", "fork"]) await pi.shutdown(reason);
+    assert.equal(srv.requests.length, 0);
+    await pi.command();
+    assert.equal(srv.requests.length, 1);
+    assert.equal(srv.requests[0]!.headers["x-pi-parent-agent-id"], "a3");
+    assert.equal(pi.emitted.includes(SUBAGENT_SESSIONS_CHANNEL), false);
+  } finally {
+    srv.close();
+  }
+});
+
+test("TUI quit line counts the subagent sessions", async () => {
+  const srv = await server(200);
+  try {
+    const children = [{ agentId: "a1", file: await sessionFile("child-1") }];
+    const pi = await fakePi({ machineId: "mac-1", endpoint: srv.endpoint }, await sessionFile(), {
+      mode: "tui",
+      subagents: (r) => r.reply(Promise.resolve(children)),
+    });
+    await pi.shutdown("quit");
+    assert.match(pi.terminal.at(-1)!, /^Session and 1 subagent session uploaded in \d+\.\ds$/m);
+  } finally {
     srv.close();
   }
 });
