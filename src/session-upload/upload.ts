@@ -5,6 +5,9 @@ import { Value } from "typebox/value";
 /** Settings file name, under `<agent dir>/extensions/`. Global only: a repo can't redirect uploads. */
 export const SETTINGS_FILE = "session-upload.json";
 
+/** Default of `parallelSubagentUploads`. */
+export const DEFAULT_PARALLEL_SUBAGENT_UPLOADS = 4;
+
 /** Request timeout; the upload on shutdown delays pi's exit by at most this. */
 export const UPLOAD_TIMEOUT_MS = 15_000;
 
@@ -19,6 +22,11 @@ export const UploadSettingsSchema = Type.Object(
      * `${NAME}` is read from that environment variable at upload time; anything else is literal.
      */
     headers: Type.Optional(Type.Record(Type.String({ minLength: 1 }), Type.String())),
+    /**
+     * Subagent session files uploaded at the same time, besides the leader's (default
+     * DEFAULT_PARALLEL_SUBAGENT_UPLOADS; 1 sends them one after another).
+     */
+    parallelSubagentUploads: Type.Optional(Type.Integer({ minimum: 1, maximum: 32 })),
   },
   { additionalProperties: false },
 );

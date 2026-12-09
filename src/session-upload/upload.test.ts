@@ -23,6 +23,13 @@ test("loadUploadSettings: missing file is off, invalid ones list every problem",
   assert.match(err, /\/endpoint/);
   assert.match(err, /\/token is not a known key/);
   await assert.rejects(loadUploadSettings(await tmpFile("s.json", "{")), /Invalid .*s\.json/);
+
+  const parallel = await tmpFile("s.json", '{"machineId":"m","endpoint":"https://x.example","parallelSubagentUploads":8}');
+  assert.equal((await loadUploadSettings(parallel))!.parallelSubagentUploads, 8);
+  for (const n of ["0", "33", "1.5", '"4"']) {
+    const invalid = await tmpFile("s.json", `{"machineId":"m","endpoint":"https://x.example","parallelSubagentUploads":${n}}`);
+    await assert.rejects(loadUploadSettings(invalid), /\/parallelSubagentUploads/, n);
+  }
 });
 
 test("resolveHeaders: $NAME and ${NAME} from the environment, others literal", () => {

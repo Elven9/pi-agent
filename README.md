@@ -86,19 +86,22 @@ redirect uploads):
 {
   "machineId": "macbook-retro9",
   "endpoint": "https://sessions.example.com",
-  "headers": { "CF-Access-Client-Id": "$CF_ACCESS_CLIENT_ID", "CF-Access-Client-Secret": "${CF_ACCESS_CLIENT_SECRET}" }
+  "headers": { "CF-Access-Client-Id": "$CF_ACCESS_CLIENT_ID", "CF-Access-Client-Secret": "${CF_ACCESS_CLIENT_SECRET}" },
+  "parallelSubagentUploads": 4
 }
 ```
 
 It sends the raw session file as `PUT <endpoint>/v1/sessions/<machineId>/<sessionId>`
 (`Content-Type: application/x-ndjson`); the server replaces what it has. `headers` are optional;
-a value of `$NAME`/`${NAME}` comes from that environment variable. When: `/upload` (with a
+a value of `$NAME`/`${NAME}` comes from that environment variable. `parallelSubagentUploads`
+(optional, 1–32, default 4) is how many subagent session files are sent at the same time. When: `/upload` (with a
 notification), and on `/quit`, `/new`, `/resume` and `/fork` for the session being left
 (failures go to stderr; `/reload` does not upload). Before each upload the metrics extension
 appends its latest totals, so the file ends with them. A session with no file yet is skipped;
 the timeout is 15 s, no retry. A crashed session is not uploaded; its file stays on disk.
-The leader also uploads its subagents' session files, in parallel with its own (at most 4 subagent
-files at a time): every subagent started in the session file (all branches) whose file exists. On the way out the subagent extension first
+The leader also uploads its subagents' session files, in parallel with its own (at most
+`parallelSubagentUploads` subagent files at a time): every subagent started in the session file
+(all branches) whose file exists. On the way out the subagent extension first
 stops the running children and records their results (`pi.events` channel
 `pi-agent.subagent-sessions`), so all files are complete. A subagent's session is sent with
 `x-pi-parent-session-id` (the leader's session ID, same `machineId`) and `x-pi-parent-agent-id`

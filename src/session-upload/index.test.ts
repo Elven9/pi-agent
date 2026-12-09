@@ -296,7 +296,10 @@ test("TUI quit line counts the subagent sessions", async () => {
   }
 });
 
-test("uploads run in parallel: subagents at most four at a time, next to the leader's", async () => {
+for (const [limit, settings] of [
+  [4, {}],
+  [2, { parallelSubagentUploads: 2 }],
+] as const) test(`uploads run in parallel: subagents at most ${limit} at a time (${"parallelSubagentUploads" in settings ? "configured" : "default"}), next to the leader's`, async () => {
   // A server that holds every request until told, counting how many are open at once.
   const { createServer } = await import("node:http");
   let open = 0;
@@ -316,18 +319,24 @@ test("uploads run in parallel: subagents at most four at a time, next to the lea
   const endpoint = `http://127.0.0.1:${(srv.address() as { port: number }).port}`;
   try {
     const children = await Promise.all([1, 2, 3, 4, 5, 6].map(async (n) => ({ agentId: `a${n}`, file: await sessionFile(`child-${n}`) })));
-    const pi = await fakePi({ machineId: "mac-1", endpoint }, await sessionFile(), { subagents: (r) => r.reply(Promise.resolve(children)) });
+    const pi = await fakePi({ machineId: "mac-1", endpoint, ...settings }, await sessionFile(), { subagents: (r) => r.reply(Promise.resolve(children)) });
     const done = pi.command();
+    // Release the held requests once no new one has arrived for a few ticks.
     let served = 0;
+    let stable = 0;
+    let last = -1;
     for (let tick = 0; served < 7; tick++) {
-      if (tick > 1000) throw new Error(`stuck: ${served} served, ${open} open`);
+      if (tick > 2000) throw new Error(`stuck: ${served} served, ${open} open`);
       await new Promise((r) => setTimeout(r, 5));
-      if (held.length && open === held.length && (open === 5 || served + open === 7)) {
+      stable = held.length === last ? stable + 1 : 0;
+      last = held.length;
+      if (held.length && stable >= 4) {
         for (const release of held.splice(0)) release(), served++;
+        last = -1;
       }
     }
     await done;
-    assert.equal(peak, 5, "the leader's and four subagent sessions at once");
+    assert.equal(peak, limit + 1, "the leader's and the limit of subagent sessions at once");
     assert.match(pi.notices[0]![0], /and 6 subagent sessions/);
   } finally {
     srv.close();

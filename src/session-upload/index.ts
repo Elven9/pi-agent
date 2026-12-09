@@ -10,10 +10,14 @@ import {
   type SubagentSessionsRequest,
 } from "../shared/protocol.ts";
 import { type ProgressOptions, seconds, startProgress } from "./progress.ts";
-import { loadUploadSettings, SETTINGS_FILE, sessionIdOf, uploadSession, type UploadSettings } from "./upload.ts";
-
-/** Subagent session files uploaded at the same time (besides the leader's). */
-const PARALLEL_SUBAGENT_UPLOADS = 4;
+import {
+  DEFAULT_PARALLEL_SUBAGENT_UPLOADS,
+  loadUploadSettings,
+  SETTINGS_FILE,
+  sessionIdOf,
+  uploadSession,
+  type UploadSettings,
+} from "./upload.ts";
 
 /**
  * Runs `run` over `items` with at most `limit` at a time; results in the order of `items`.
@@ -46,7 +50,7 @@ const UPLOAD_ON = new Set(["quit", "new", "resume", "fork"]);
  * The leader uploads its subagents' session files with its own (SUBAGENT_SESSIONS_CHANNEL): on the
  * way out the subagent extension first stops the running children and records their results, so
  * every file is complete; then the leader's file and the child files are sent in parallel (at most
- * PARALLEL_SUBAGENT_UPLOADS children at a time), each child with `x-pi-parent-session-id` and
+ * `parallelSubagentUploads` children at a time, default 4), each child with `x-pi-parent-session-id` and
  * `x-pi-parent-agent-id` headers (the leader's session ID, same machine ID, and the agent ID there). The server replaces a session it already has, so a child
  * uploaded again is fine. A failed child upload is reported and does not stop the others.
  *
@@ -137,9 +141,9 @@ function register(pi: ExtensionAPI, opts: { settingsPath?: string; env?: NodeJS.
       const s = settings;
       const id = ctx.sessionManager.getHeader()?.id ?? ctx.sessionManager.getSessionId();
       // All files are complete here (the children were ended above), so the leader's and the
-      // children's go at the same time; the children PARALLEL_SUBAGENT_UPLOADS at a time.
+      // children's go at the same time; the children `parallelSubagentUploads` at a time.
       const leader = uploadSession(s, id, file, { env: opts.env, extraHeaders: parentHeaders(sessionParentLink(ctx.sessionManager.getEntries())) });
-      const sent = mapLimit(children, PARALLEL_SUBAGENT_UPLOADS, async (child): Promise<string | undefined> => {
+      const sent = mapLimit(children, s.parallelSubagentUploads ?? DEFAULT_PARALLEL_SUBAGENT_UPLOADS, async (child): Promise<string | undefined> => {
         try {
           const childId = await sessionIdOf(child.file);
           await uploadSession(s, childId, child.file, { env: opts.env, extraHeaders: parentHeaders({ sessionId: id, agentId: child.agentId }) });
