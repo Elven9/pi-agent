@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.17.0](https://github.com/Elven9/pi-agent/compare/v0.16.0...v0.17.0) (2026-12-09)
+
+
+### ⚠ BREAKING CHANGES
+
+* **metrics:** pi-agent.metrics entries no longer have tokens and costUsd; readers must sum usage from the session file instead.
+* remove herdr-session-name extension
+
+### Features
+
+* **metrics:** drop token and cost totals from pi-agent.metrics (version 2) ([f46d143](https://github.com/Elven9/pi-agent/commit/f46d1432c4ee4bbd0ca4f5fc3111a1058a0768eb))
+* **session-upload:** configure parallel subagent uploads (parallelSubagentUploads) ([587afde](https://github.com/Elven9/pi-agent/commit/587afde78bd12622592244e5485a49e6456c07e1))
+* **session-upload:** upload subagent sessions with the leader's ([18d4522](https://github.com/Elven9/pi-agent/commit/18d45221371113e480bbe826c9d56da08f4af540))
+* **session-upload:** upload the leader and subagent sessions in parallel ([6ddfd26](https://github.com/Elven9/pi-agent/commit/6ddfd2650ddbc4cb72bdf67b6f9931b65d5a3e0c))
+* **subagent:** add each subagent's usage to the leader session as usage entries ([003cb25](https://github.com/Elven9/pi-agent/commit/003cb250e629fd90fc329e8b62c1df607769611c))
+* **subagent:** end subagents and list their session files on request ([c02ee4f](https://github.com/Elven9/pi-agent/commit/c02ee4ffc4790e191e9274504da6bc511d66473d))
+
+
+### Miscellaneous Chores
+
+* remove herdr-session-name extension ([b1caa5d](https://github.com/Elven9/pi-agent/commit/b1caa5d0cb82e30dbfe2faa152ac436b9b278b40))
+
 ## [0.16.0](https://github.com/Elven9/pi-agent/compare/v0.15.0...v0.16.0) (2026-12-01)
 
 
