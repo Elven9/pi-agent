@@ -4,7 +4,7 @@ import { ENTRY } from "../shared/protocol.ts";
 import type { StreamRecord } from "./stream.ts";
 import { MetricsCollector, percentile } from "./collector.ts";
 
-const usage = (n: number, cost: number) => ({ input: n, output: n, cacheRead: n, cacheWrite: n, cost: { total: cost } });
+const usage = (n: number, cost: number) => ({ input: n, output: n, cacheRead: n, cacheWrite: n, cost: { total: cost } }); // cost: ignored
 
 test("percentile uses nearest rank", () => {
   assert.equal(percentile([], 50), null);
@@ -13,7 +13,7 @@ test("percentile uses nearest rank", () => {
   assert.equal(percentile([3, 1, 2], 50), 2);
 });
 
-test("collects model latency, parallel tools, usage and the context peak", () => {
+test("collects model latency, parallel tools and the context peak; not tokens or cost", () => {
   let t = 0;
   const m = new MetricsCollector(() => t);
   const emit = (r: object) => m.onRecord(r as StreamRecord, t);
@@ -46,8 +46,7 @@ test("collects model latency, parallel tools, usage and the context peak", () =>
   emit({ type: "entry_appended", entry: { type: "custom", customType: "other", data: { contextPeakPercent: 99 } } });
 
   const s = m.snapshot();
-  assert.deepEqual(s.tokens, { input: 50, output: 50, cacheRead: 50, cacheWrite: 50 });
-  assert.equal(s.costUsd, 0.25);
+  assert.equal("tokens" in s || "costUsd" in s, false, "tokens and cost come from the session file");
   assert.equal(s.turns, 1);
   assert.deepEqual(s.model, { calls: 1, ttftMsP50: 15, latencyMsP50: 55, latencyMsMax: 55 });
   assert.deepEqual(s.tools, { bash: { calls: 2, errors: 1, msP50: 5, msMax: 100 } });
@@ -99,7 +98,7 @@ test("entry: cumulative metrics, only new samples, nothing when unchanged", () =
   m.sampleContext(12.6);
 
   const first = m.entry()!;
-  assert.equal(first.version, 1);
+  assert.equal(first.version, 2);
   assert.equal("wallMs" in first || "phases" in first || "retries" in first, false);
   assert.equal(first.turns, 1);
   assert.equal(first.contextPeakPercent, 13);
@@ -107,11 +106,10 @@ test("entry: cumulative metrics, only new samples, nothing when unchanged", () =
   assert.equal(m.entry(), undefined);
 
   work(m, clock, 3, "b");
-  m.compaction(usage(1, 0.5));
+  m.compaction();
   const second = m.entry()!;
   assert.equal(second.turns, 2);
   assert.equal(second.compactions, 1);
-  assert.equal(second.costUsd, 0.7);
   assert.deepEqual(second.tools, { read: { calls: 2, errors: 0, msP50: 3, msMax: 7 } });
   assert.deepEqual(second.samples, { ttftMs: [4], latencyMs: [10], toolMs: { read: [3] } });
 });
@@ -139,4 +137,20 @@ test("restore continues from earlier entries: totals and percentiles as if never
   assert.deepEqual(b.cacheMisses, a.cacheMisses.filter((miss) => miss.turn !== 4));
   assert.deepEqual(b.samples, { ttftMs: [4], latencyMs: [10], toolMs: { read: [20] } });
   assert.deepEqual(b.tools, { read: { calls: 4, errors: 0, msP50: 5, msMax: 20 } });
+});
+
+test("restore continues from version 1 entries, dropping their tokens and cost", () => {
+  const clock = { t: 0 };
+  const first = new MetricsCollector(() => clock.t);
+  work(first, clock, 5, "a");
+  const v1 = { ...first.entry()!, version: 1, tokens: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 }, costUsd: 0.5 };
+
+  const resumed = new MetricsCollector(() => clock.t);
+  resumed.restore([v1, { ...v1, version: 3, turns: 99 }]); // other versions: ignored
+  work(resumed, clock, 7, "b");
+  const next = resumed.entry()!;
+  assert.equal(next.version, 2);
+  assert.equal(next.turns, 2);
+  assert.equal("tokens" in next || "costUsd" in next, false);
+  assert.deepEqual(next.samples.toolMs, { read: [7] });
 });

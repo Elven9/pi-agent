@@ -45,8 +45,8 @@ export default function sessionMetrics(pi: ExtensionAPI) {
   });
   pi.on("tool_execution_start", feed);
   pi.on("tool_execution_end", feed);
-  pi.on("session_compact", (event, ctx) => {
-    collector?.compaction(event.compactionEntry.usage);
+  pi.on("session_compact", (_event, ctx) => {
+    collector?.compaction();
     sampleContext(ctx);
   });
 

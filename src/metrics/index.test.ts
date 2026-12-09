@@ -63,7 +63,8 @@ test("adds a metrics entry at settle, keeping entries other handlers proposed", 
   assert.equal(customType, ENTRY.metrics);
   assert.equal(data.turns, 1);
   assert.equal(data.contextPeakPercent, 42);
-  assert.deepEqual(data.tokens, { input: 10, output: 5, cacheRead: 0, cacheWrite: 0 });
+  assert.equal(data.version, 2);
+  assert.equal("tokens" in data || "costUsd" in data, false);
   assert.deepEqual(data.tools.bash, { calls: 1, errors: 1, msP50: data.tools.bash.msP50, msMax: data.tools.bash.msMax });
 
   // Unchanged: nothing more at the next settle or on shutdown.
@@ -111,6 +112,5 @@ test("continues from the branch's earlier metrics entries", () => {
   const total = resumed.entries[0].data;
   assert.equal(total.turns, 2);
   assert.equal(total.tools.bash.calls, 2);
-  assert.equal(total.costUsd, 0.02);
   assert.equal(total.samples.toolMs.bash.length, 1); // only the new sample
 });

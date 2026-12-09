@@ -263,9 +263,15 @@ Never put
 The metrics extension (`src/metrics/`) runs a `MetricsCollector` inside pi and writes its totals into the session file as `custom` entries (not
 model context): at every settle (once per prompt), on session shutdown (`/quit`, `/new`,
 `/resume`, `/fork`, `/reload`) if anything changed, and when another extension asks for it
-(`pi.events` channel `pi-agent.metrics.flush`, e.g. before an upload). Data: tokens,
-cost, turns, model calls (TTFT and latency percentiles), tool calls and durations, compactions,
-the context peak and cache misses, plus `version: 1` and `samples`, the raw TTFT, latency and tool durations since the previous entry.
+(`pi.events` channel `pi-agent.metrics.flush`, e.g. before an upload). Data: turns, model
+calls (TTFT and latency percentiles), tool calls and durations, compactions, the context peak and
+cache misses, plus `version: 2` and `samples`, the raw TTFT, latency and tool durations since the previous entry.
+
+Tokens and cost are not metrics: the session file already records them, and they are summed from
+it as pi's session stats do (assistant and tool-result messages with usage, compaction and
+branch-summary entries, and `usage` entries such as cache warming and subagents; the Go parser's
+`Session.UsageTotals`). Version 1 entries also had `tokens` and `costUsd`, counted from this
+session's own requests and compactions only; the extension continues from them on resume.
 
 The metrics are cumulative for the session branch: on start the extension continues from the
 branch's earlier entries, so the newest entry is the total across resumes. Percentiles are recomputed from all `samples`; the cache-miss check

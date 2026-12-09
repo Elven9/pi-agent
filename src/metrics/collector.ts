@@ -22,10 +22,12 @@ export interface CacheMiss {
   cacheRead: number;
 }
 
-/** Session metrics, cumulative for the session branch (`pi-agent.metrics` entries). */
+/**
+ * Session metrics, cumulative for the session branch (`pi-agent.metrics` entries). Tokens and
+ * cost are not here: the session file has them (message, summary and `usage` entries), summed as
+ * pi's session stats do.
+ */
 export interface Metrics {
-  tokens: { input: number; output: number; cacheRead: number; cacheWrite: number };
-  costUsd: number;
   turns: number;
   model: { calls: number; ttftMsP50: number | null; latencyMsP50: number | null; latencyMsMax: number | null };
   tools: Record<string, ToolMetrics>;
@@ -38,7 +40,11 @@ export interface Metrics {
   cacheMisses: CacheMiss[];
 }
 
-export const METRICS_ENTRY_VERSION = 1;
+/** 2: without `tokens` and `costUsd` (version 1 had them). */
+export const METRICS_ENTRY_VERSION = 2;
+
+/** Versions `restore` continues from: 1 has extra `tokens`/`costUsd`, which are ignored. */
+const RESTORABLE_VERSIONS: readonly number[] = [1, 2];
 
 /** Raw samples (ms, rounded) recorded since the previous metrics entry on the branch. */
 export interface MetricsSamples {
@@ -73,12 +79,11 @@ const round = (n: number) => Math.round(n);
 /** A request reading less than this share of the expected cached prefix is a cache miss. */
 export const CACHE_MISS_RATIO = 0.95;
 
+/** The part of a request's usage the cache check needs. */
 interface Usage {
   input: number;
-  output: number;
   cacheRead: number;
   cacheWrite: number;
-  cost?: { total: number };
 }
 
 /**
@@ -92,8 +97,6 @@ interface Usage {
 export class MetricsCollector implements RecordSink {
   private readonly now: () => number;
 
-  private readonly tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
-  private cost = 0;
   private turns = 0;
   private compactions = 0;
   private contextPeak: number | null = null;
@@ -128,10 +131,9 @@ export class MetricsCollector implements RecordSink {
     this.now = now;
   }
 
-  /** A successful compaction, with the usage of its summary request. */
-  compaction(usage: unknown): void {
+  /** A successful compaction. */
+  compaction(): void {
     this.compactions++;
-    this.addUsage(usage as Usage | undefined);
     // The summary replaces the history: the next request starts a new prefix.
     this.cachedPrefix = undefined;
   }
@@ -139,15 +141,6 @@ export class MetricsCollector implements RecordSink {
   /** Context usage in percent (0-100), as pi reports it; keeps the highest. */
   sampleContext(percent: number | null | undefined): void {
     if (percent != null) this.contextPeak = Math.max(this.contextPeak ?? 0, percent);
-  }
-
-  private addUsage(usage: Usage | undefined): void {
-    if (!usage) return;
-    this.tokens.input += usage.input ?? 0;
-    this.tokens.output += usage.output ?? 0;
-    this.tokens.cacheRead += usage.cacheRead ?? 0;
-    this.tokens.cacheWrite += usage.cacheWrite ?? 0;
-    this.cost += usage.cost?.total ?? 0;
   }
 
   /**
@@ -189,9 +182,7 @@ export class MetricsCollector implements RecordSink {
       }
       case "message_end":
         if (record.message.role === "assistant") {
-          const usage = (record.message as { usage?: Usage }).usage;
-          this.addUsage(usage);
-          this.checkCache(usage);
+          this.checkCache((record.message as { usage?: Usage }).usage);
           if (this.message) {
             this.latency.push(t - this.message.start);
             if (this.message.firstToken !== undefined) this.ttft.push(this.message.firstToken - this.message.start);
@@ -214,7 +205,7 @@ export class MetricsCollector implements RecordSink {
         break;
       }
       case "compaction_end":
-        if (!record.aborted && record.result) this.compaction(record.result.usage);
+        if (!record.aborted && record.result) this.compaction();
         break;
       case "entry_appended": {
         const entry = record.entry;
@@ -237,8 +228,6 @@ export class MetricsCollector implements RecordSink {
       };
     }
     return {
-      tokens: { ...this.tokens },
-      costUsd: Math.round(this.cost * 1e6) / 1e6,
       turns: this.turns,
       model: {
         calls: this.latency.length,
@@ -282,17 +271,16 @@ export class MetricsCollector implements RecordSink {
 
   /**
    * Continues from a branch's earlier `pi-agent.metrics` entries (oldest first): counters from
-   * the newest, samples from all of them. Entries of another version are ignored. The cache
+   * the newest, samples from all of them. Version 1 entries count too (their tokens and cost are
+   * dropped); entries of other versions are ignored. The cache
    * check starts over (the first request after a resume is not checked).
    */
   restore(entries: readonly unknown[]): void {
     const valid = entries.filter(
-      (e): e is SessionMetricsEntry => (e as SessionMetricsEntry | undefined)?.version === METRICS_ENTRY_VERSION,
+      (e): e is SessionMetricsEntry => RESTORABLE_VERSIONS.includes((e as { version?: unknown } | undefined)?.version as number),
     );
     const last = valid.at(-1);
     if (!last) return;
-    Object.assign(this.tokens, last.tokens);
-    this.cost = last.costUsd;
     this.turns = last.turns;
     this.compactions = last.compactions;
     this.contextPeak = last.contextPeakPercent;
