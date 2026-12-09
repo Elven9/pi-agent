@@ -5,6 +5,9 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { makeSession as makeHarnessSession, type TestSessionOptions } from "../tool-ref/test-harness.ts";
 import subagent, { checkModel, childArgs, childCommand, type SubagentOptions } from "./index.ts";
 import { ENTRY, SUBAGENT_COMMAND_ENV, type ResultDetails, type StartRecord } from "./protocol.ts";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { SUBAGENT_SESSIONS_CHANNEL, type SubagentSession, type SubagentSessionsRequest } from "../shared/protocol.ts";
 import { FakeChild } from "./test-child.ts";
 
 const TOOLS = ["subagent_spawn", "subagent_kill", "subagent_restart", "subagent_get", "subagent_grep"];
@@ -358,4 +361,50 @@ test("childCommand and childArgs", () => {
   assert.deepEqual(childArgs({ ...start, scenario: undefined, project: undefined }, {}, undefined), [
     "--mode", "rpc", "--tools", "+codemode", "--name", "subagent a3 (general)", "--no-session",
   ]);
+});
+
+test("subagent sessions channel: closing ends the children once and lists their session files for upload", async () => {
+  const children = new Map<number, FakeChild>();
+  let events: { emit(channel: string, data: unknown): void } | undefined;
+  const { session, faux, sessionManager } = await makeHarnessSession({
+    tools: TOOLS,
+    extensions: [
+      (pi) =>
+        subagent(pi, {
+          child: false,
+          graceMs: 50,
+          startChild: (start) => {
+            const c = new FakeChild();
+            children.set(start.id, c);
+            return c;
+          },
+        }),
+      (pi) => void (events = pi.events),
+    ],
+  });
+  faux.setResponses([call("subagent_spawn", { scenario: "code-writer", task: "one" }, "s1"), fauxAssistantMessage(fauxText("ok"))]);
+  await session.prompt("go");
+  // The child's file, found by its recorded session ID (FakeChild reports a path that does not exist).
+  const childId = (sessionManager.getEntries().find((e: any) => e.customType === ENTRY.start) as any).data.childSessionId;
+  const dir = join(dirname(sessionManager.getSessionFile()!), "subagents");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, `2026-12-09T00-00-00-000Z_${childId}.jsonl`), "{}\n");
+
+  const ask = async (request: Omit<SubagentSessionsRequest, "reply">) => {
+    let reply: Promise<SubagentSession[]> | undefined;
+    events!.emit(SUBAGENT_SESSIONS_CHANNEL, { ...request, reply: (p: Promise<SubagentSession[]>) => void (reply = p) });
+    return reply!;
+  };
+  const listed = await ask({});
+  assert.equal(children.get(1)!.stopped, 0, "listing does not stop the children");
+  assert.deepEqual(listed.map((s) => s.agentId), ["a1"]);
+
+  const closed = await ask({ close: { reason: "quit" } });
+  assert.deepEqual(closed.map((s) => [s.agentId, s.file.endsWith(`_${childId}.jsonl`)]), [["a1", true]]);
+  assert.equal(children.get(1)!.stopped, 1);
+  await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" } as any);
+  assert.equal(children.get(1)!.stopped, 1, "session_shutdown does not end them again");
+  const ends = sessionManager.getEntries().filter((e: any) => e.customType === ENTRY.end) as any[];
+  assert.deepEqual(ends.map((e) => [e.data.result.agentId, e.data.result.envelope.body.reason]), [["a1", "leader_exit"]]);
+  session.dispose();
 });

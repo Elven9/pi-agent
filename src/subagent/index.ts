@@ -1,7 +1,9 @@
+import { existsSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type, type TSchema } from "typebox";
 import { footerSessionStart, setFooterPart } from "../shared/footer.ts";
+import { SUBAGENT_SESSIONS_CHANNEL, type SubagentSession, type SubagentSessionsRequest } from "../shared/protocol.ts";
 import { newSessionId, parentLinkEnv } from "../shared/parent-link.ts";
 import { getScenario, scenarioNames, type Scenario } from "../shared/scenarios/index.ts";
 import { registerChild } from "./child.ts";
@@ -42,7 +44,15 @@ import {
   UI_KEY,
   USAGE_KIND,
 } from "./protocol.ts";
-import { type EntryLike, enteredWorktree, indexBranch, maxAgentId, pendingResults, type SubagentIndex } from "./records.ts";
+import {
+  childSessionFiles,
+  type EntryLike,
+  enteredWorktree,
+  indexBranch,
+  maxAgentId,
+  pendingResults,
+  type SubagentIndex,
+} from "./records.ts";
 import { resultRenderer, userStartRenderer } from "./render.ts";
 import { type ChildHandle, RpcChild } from "./rpc.ts";
 import { type AgentPage, AgentViewer, VIEWER_OVERLAY } from "./viewer.ts";
@@ -315,9 +325,58 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
     return result ? `${agentId(id)}: ${statusLabel(result)}.` : `${agentId(id)} stopped.`;
   };
 
+  /** The session's end: stops every child and records the results, once (also through SUBAGENT_SESSIONS_CHANNEL). */
+  let closed: Promise<void> | undefined;
+  const close = (event: { reason: string }): Promise<void> => (closed ??= closeSession(event.reason));
+  const closeSession = async (shutdownReason: string): Promise<void> => {
+    closing = true;
+    if (ticker) clearInterval(ticker);
+    ticker = undefined;
+    const reason = shutdownReason === "quit" ? "leader_exit" : shutdownReason;
+    const ended = await manager.shutdown(reason);
+    // appendEntry is written even while the leader streams (a sendMessage would be lost); the
+    // next session start turns these into result messages.
+    for (const { result } of inbox.splice(0)) pi.appendEntry(ENTRY.end, { result });
+    for (const result of ended) pi.appendEntry(ENTRY.end, { result });
+    try {
+      ctx?.ui.setWidget(UI_KEY, undefined);
+      if (ctx) setStatus(ctx, undefined);
+    } catch {
+      // UI already gone.
+    }
+  };
+
+  /** Session files of this session's subagents (session-upload uploads them with the leader's). */
+  const sessions = (c: ExtensionContext): SubagentSession[] => {
+    const leaderFile = c.sessionManager.getSessionFile();
+    return childSessionFiles(c.sessionManager.getEntries() as unknown as EntryLike[], leaderFile && join(dirname(leaderFile), "subagents"), {
+      exists: existsSync,
+      list: (dir) => {
+        try {
+          return readdirSync(dir);
+        } catch {
+          return [];
+        }
+      },
+    });
+  };
+  let unsubscribe: (() => void) | undefined;
+
   pi.on("session_start", (_event, c) => {
     ctx = c;
     closing = false;
+    closed = undefined;
+    unsubscribe?.();
+    unsubscribe = pi.events.on(SUBAGENT_SESSIONS_CHANNEL, (data) => {
+      const request = data as SubagentSessionsRequest;
+      const c = ctx;
+      request.reply(
+        (async () => {
+          if (request.close) await close(request.close);
+          return c ? sessions(c) : [];
+        })(),
+      );
+    });
     footerSessionStart(pi, c);
     nextId = maxAgentId(c.sessionManager.getEntries() as unknown as EntryLike[]) + 1;
     // Results recorded at the last session end, and tasks the leader left without any record
@@ -339,21 +398,9 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
   });
 
   pi.on("session_shutdown", async (event) => {
-    closing = true;
-    if (ticker) clearInterval(ticker);
-    ticker = undefined;
-    const reason = event.reason === "quit" ? "leader_exit" : event.reason;
-    const ended = await manager.shutdown(reason);
-    // appendEntry is written even while the leader streams (a sendMessage would be lost); the
-    // next session start turns these into result messages.
-    for (const { result } of inbox.splice(0)) pi.appendEntry(ENTRY.end, { result });
-    for (const result of ended) pi.appendEntry(ENTRY.end, { result });
-    try {
-      ctx?.ui.setWidget(UI_KEY, undefined);
-      if (ctx) setStatus(ctx, undefined);
-    } catch {
-      // UI already gone.
-    }
+    await close(event);
+    unsubscribe?.();
+    unsubscribe = undefined;
   });
 
   pi.on("agent_settled", () => flush());

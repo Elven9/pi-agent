@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { ENTRY as SHARED_ENTRY } from "../shared/protocol.ts";
 import { ENTRY, type EndRecord, type ResultDetails, type StartRecord, agentId, messageId } from "./protocol.ts";
 
@@ -46,6 +47,43 @@ export function indexBranch(entries: readonly EntryLike[]): SubagentIndex {
     }
   }
   return index;
+}
+
+/**
+ * Session files of the subagents started in the whole session file (all branches), by agent
+ * number: the `childSessionFile` of a result or end record when it exists, else the file named
+ * after the recorded `childSessionId` in `subagentsDir` (`<timestamp>_<id>.jsonl`, the child may have
+ * ended before the leader learnt its path). `exists`/`list` are the file system (tests inject).
+ * Subagents without a file that exists are left out.
+ */
+export function childSessionFiles(
+  entries: readonly EntryLike[],
+  subagentsDir: string | undefined,
+  fs: { exists(path: string): boolean; list(dir: string): string[] },
+): Array<{ agentId: string; file: string }> {
+  const starts = new Map<number, StartRecord>();
+  const files = new Map<number, string>();
+  const note = (r: ResultDetails) => {
+    if (r.childSessionFile) files.set(numberOf(r.agentId), r.childSessionFile);
+  };
+  for (const e of entries) {
+    if (isStart(e)) starts.set(e.data.id, e.data);
+    else if (isEnd(e)) note(e.data.result);
+    else if (isResult(e)) note(e.details);
+  }
+  let listed: string[] | undefined;
+  const out: Array<{ agentId: string; file: string }> = [];
+  for (const [id, start] of [...starts].sort(([a], [b]) => a - b)) {
+    let file = files.get(id);
+    if (file && !fs.exists(file)) file = undefined;
+    if (!file && start.childSessionId && subagentsDir) {
+      listed ??= fs.list(subagentsDir);
+      const name = listed.find((n) => n.endsWith(`_${start.childSessionId}.jsonl`));
+      if (name && fs.exists(join(subagentsDir, name))) file = join(subagentsDir, name);
+    }
+    if (file) out.push({ agentId: agentId(id), file });
+  }
+  return out;
 }
 
 /** Highest agent number in the whole session file (all branches), so IDs are never reused. */

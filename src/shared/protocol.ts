@@ -119,3 +119,26 @@ export const SESSION_ABORTED_CHANNEL = "pi-agent.session-aborted";
 
 /** `pi.events` channel: the metrics extension appends a `pi-agent.metrics` entry now (if changed). */
 export const METRICS_FLUSH_CHANNEL = "pi-agent.metrics.flush";
+
+/**
+ * `pi.events` channel: the session-upload extension asks the subagent extension (leader side) for
+ * the session files of this session's subagents, to upload them with the leader's. With `close`
+ * the session is ending: the subagent extension first stops its running children and records their
+ * results (as it does on session_shutdown, only once), so every child file and the leader's file
+ * are complete. Without a listener (no subagent extension, or a child) nobody replies.
+ */
+export const SUBAGENT_SESSIONS_CHANNEL = "pi-agent.subagent-sessions";
+
+export interface SubagentSessionsRequest {
+  /** The session is ending (`session_shutdown` reason). */
+  close?: { reason: string };
+  /** Called synchronously by the listener. */
+  reply(sessions: Promise<SubagentSession[]>): void;
+}
+
+/** A subagent's session file. */
+export interface SubagentSession {
+  /** Agent ID in the leader, e.g. `a3`. */
+  agentId: string;
+  file: string;
+}

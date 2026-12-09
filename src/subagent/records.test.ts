@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { enteredWorktree, indexBranch, maxAgentId, pendingResults, type EntryLike } from "./records.ts";
+import { childSessionFiles, enteredWorktree, indexBranch, maxAgentId, pendingResults, type EntryLike } from "./records.ts";
 import { ENTRY, type ResultDetails, type StartRecord } from "./protocol.ts";
 
 const start = (id: number, extra: Partial<StartRecord> = {}): EntryLike => ({
@@ -78,4 +78,34 @@ test("a restart keeps the link to the task it restarts", () => {
   const [r] = pendingResults(indexBranch([start(3, { restartOf: 1, project: "/p" })]), 1);
   assert.equal(r!.restartOf, "a1");
   assert.equal(r!.project, "/p");
+});
+
+test("childSessionFiles: from result and end records of every branch, else by childSessionId in the subagents folder", () => {
+  const withFile = (e: EntryLike, file: string): EntryLike =>
+    e.type === "custom" ? { ...e, data: { result: { ...(e.data as { result: ResultDetails }).result, childSessionFile: file } } } : { ...e, details: { ...(e.details as ResultDetails), childSessionFile: file } };
+  const entries = [
+    start(1),
+    withFile(result(1), "/s/subagents/t1_c1.jsonl"),
+    start(2, { childSessionId: "c2" }), // ended before the leader learnt its path
+    start(3, { childSessionId: "c3" }), // no file at all
+    start(4),
+    withFile(end(4, "aborted", "leader_exit"), "/s/subagents/t4_c4.jsonl"),
+    start(5), // no session (leader without a file)
+    start(6, { childSessionId: "c6" }),
+    withFile(result(6), "/gone/child.jsonl"), // recorded, but not there: found by its ID
+  ];
+  const existing = new Set(["/s/subagents/t1_c1.jsonl", "/s/subagents/t2_c2.jsonl", "/s/subagents/t4_c4.jsonl", "/s/subagents/t6_c6.jsonl"]);
+  const listed: string[] = [];
+  const fs = {
+    exists: (p: string) => existing.has(p),
+    list: (dir: string) => (listed.push(dir), ["t1_c1.jsonl", "t2_c2.jsonl", "t4_c4.jsonl", "t6_c6.jsonl", "other.txt"]),
+  };
+  assert.deepEqual(childSessionFiles(entries, "/s/subagents", fs), [
+    { agentId: "a1", file: "/s/subagents/t1_c1.jsonl" },
+    { agentId: "a2", file: "/s/subagents/t2_c2.jsonl" },
+    { agentId: "a4", file: "/s/subagents/t4_c4.jsonl" },
+    { agentId: "a6", file: "/s/subagents/t6_c6.jsonl" },
+  ]);
+  assert.deepEqual(listed, ["/s/subagents"], "the folder is listed once");
+  assert.deepEqual(childSessionFiles(entries, undefined, fs).map((s) => s.agentId), ["a1", "a4"]);
 });

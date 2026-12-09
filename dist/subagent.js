@@ -2,7 +2,8 @@ import { createRequire as __piAgentCreateRequire } from "node:module";
 const require = __piAgentCreateRequire(import.meta.url);
 
 // src/subagent/index.ts
-import { dirname, join } from "node:path";
+import { existsSync, readdirSync } from "node:fs";
+import { dirname, join as join2 } from "node:path";
 import { Type as Type6 } from "typebox";
 
 // src/shared/footer.ts
@@ -91,9 +92,6 @@ function footerSession(pi, ctx) {
   };
 }
 
-// src/shared/parent-link.ts
-import { randomBytes } from "node:crypto";
-
 // src/shared/protocol.ts
 var SCENARIO_CHANNEL = "pi-agent.scenario";
 var ENTRY = {
@@ -116,8 +114,10 @@ var ENTRY = {
   /** `custom` entry with `ParentLink` data (subagent extension, child side): the leader session that started this one. */
   parent: "pi-agent.parent"
 };
+var SUBAGENT_SESSIONS_CHANNEL = "pi-agent.subagent-sessions";
 
 // src/shared/parent-link.ts
+import { randomBytes } from "node:crypto";
 var PARENT_SESSION_ENV = "PI_AGENT_PARENT_SESSION";
 var PARENT_AGENT_ENV = "PI_AGENT_PARENT_AGENT";
 function parentLinkFromEnv(env = process.env) {
@@ -910,6 +910,7 @@ function exitText(exit) {
 }
 
 // src/subagent/records.ts
+import { join } from "node:path";
 var isStart = (e) => e.type === "custom" && e.customType === ENTRY2.start && typeof e.data?.id === "number";
 var isEnd = (e) => e.type === "custom" && e.customType === ENTRY2.end && typeof e.data?.result?.agentId === "string";
 var isResult = (e) => e.type === "custom_message" && e.customType === ENTRY2.result && typeof e.details?.agentId === "string";
@@ -927,6 +928,31 @@ function indexBranch(entries) {
     }
   }
   return index;
+}
+function childSessionFiles(entries, subagentsDir, fs) {
+  const starts = /* @__PURE__ */ new Map();
+  const files = /* @__PURE__ */ new Map();
+  const note = (r) => {
+    if (r.childSessionFile) files.set(numberOf(r.agentId), r.childSessionFile);
+  };
+  for (const e of entries) {
+    if (isStart(e)) starts.set(e.data.id, e.data);
+    else if (isEnd(e)) note(e.data.result);
+    else if (isResult(e)) note(e.details);
+  }
+  let listed;
+  const out = [];
+  for (const [id, start] of [...starts].sort(([a], [b]) => a - b)) {
+    let file = files.get(id);
+    if (file && !fs.exists(file)) file = void 0;
+    if (!file && start.childSessionId && subagentsDir) {
+      listed ??= fs.list(subagentsDir);
+      const name = listed.find((n) => n.endsWith(`_${start.childSessionId}.jsonl`));
+      if (name && fs.exists(join(subagentsDir, name))) file = join(subagentsDir, name);
+    }
+    if (file) out.push({ agentId: agentId(id), file });
+  }
+  return out;
 }
 function maxAgentId(entries) {
   let max = 0;
@@ -1404,7 +1430,7 @@ function childArgs(start, leader, leaderSessionFile) {
   const thinking = start.thinking ?? leader.thinking;
   if (thinking) args.push("--thinking", thinking);
   if (leaderSessionFile) {
-    args.push("--session-dir", join(dirname(leaderSessionFile), "subagents"));
+    args.push("--session-dir", join2(dirname(leaderSessionFile), "subagents"));
     if (start.childSessionId) args.push("--session-id", start.childSessionId);
   } else args.push("--no-session");
   return args;
@@ -1561,9 +1587,51 @@ function registerLeader(pi, options) {
     const result = await manager.kill(id, by);
     return result ? `${agentId(id)}: ${statusLabel(result)}.` : `${agentId(id)} stopped.`;
   };
+  let closed;
+  const close = (event) => closed ??= closeSession(event.reason);
+  const closeSession = async (shutdownReason) => {
+    closing = true;
+    if (ticker) clearInterval(ticker);
+    ticker = void 0;
+    const reason = shutdownReason === "quit" ? "leader_exit" : shutdownReason;
+    const ended = await manager.shutdown(reason);
+    for (const { result } of inbox.splice(0)) pi.appendEntry(ENTRY2.end, { result });
+    for (const result of ended) pi.appendEntry(ENTRY2.end, { result });
+    try {
+      ctx?.ui.setWidget(UI_KEY, void 0);
+      if (ctx) setStatus(ctx, void 0);
+    } catch {
+    }
+  };
+  const sessions = (c) => {
+    const leaderFile = c.sessionManager.getSessionFile();
+    return childSessionFiles(c.sessionManager.getEntries(), leaderFile && join2(dirname(leaderFile), "subagents"), {
+      exists: existsSync,
+      list: (dir) => {
+        try {
+          return readdirSync(dir);
+        } catch {
+          return [];
+        }
+      }
+    });
+  };
+  let unsubscribe;
   pi.on("session_start", (_event, c) => {
     ctx = c;
     closing = false;
+    closed = void 0;
+    unsubscribe?.();
+    unsubscribe = pi.events.on(SUBAGENT_SESSIONS_CHANNEL, (data) => {
+      const request = data;
+      const c2 = ctx;
+      request.reply(
+        (async () => {
+          if (request.close) await close(request.close);
+          return c2 ? sessions(c2) : [];
+        })()
+      );
+    });
     footerSessionStart(pi, c);
     nextId = maxAgentId(c.sessionManager.getEntries()) + 1;
     const pending = pendingResults(index(c), now(), manager.ids());
@@ -1581,18 +1649,9 @@ function registerLeader(pi, options) {
     if (!ok) return { cancel: true };
   });
   pi.on("session_shutdown", async (event) => {
-    closing = true;
-    if (ticker) clearInterval(ticker);
-    ticker = void 0;
-    const reason = event.reason === "quit" ? "leader_exit" : event.reason;
-    const ended = await manager.shutdown(reason);
-    for (const { result } of inbox.splice(0)) pi.appendEntry(ENTRY2.end, { result });
-    for (const result of ended) pi.appendEntry(ENTRY2.end, { result });
-    try {
-      ctx?.ui.setWidget(UI_KEY, void 0);
-      if (ctx) setStatus(ctx, void 0);
-    } catch {
-    }
+    await close(event);
+    unsubscribe?.();
+    unsubscribe = void 0;
   });
   pi.on("agent_settled", () => flush());
   pi.registerMessageRenderer(ENTRY2.userStart, userStartRenderer);
