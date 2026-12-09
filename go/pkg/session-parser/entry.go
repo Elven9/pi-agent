@@ -20,6 +20,14 @@ const (
 	TypeCustom = "custom"
 	// TypeCustomMessage is an extension's message, sent to the model; its payload is "details".
 	TypeCustomMessage = "custom_message"
+	// TypeThinkingLevelChange records a switch of thinking level.
+	TypeThinkingLevelChange = "thinking_level_change"
+	// TypeLabel sets or clears a user's label (bookmark) on an entry.
+	TypeLabel = "label"
+	// TypeUsage is model usage the session's messages do not carry (e.g. cache warming).
+	TypeUsage = "usage"
+	// TypeBranchSummary summarizes the branch the session came back from (/tree).
+	TypeBranchSummary = "branch_summary"
 )
 
 // pi-agent's custom types (src/shared/protocol.ts, src/subagent/protocol.ts).

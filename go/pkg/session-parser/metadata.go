@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -56,8 +57,15 @@ type Metadata struct {
 	// or when that entry records none.
 	Project *Project
 
+	// Labels are the entries' labels (bookmarks set in /tree) at the end of the file, in the
+	// order they were set; a cleared label is left out.
+	Labels []Label
+
 	// Models are the model changes on the current branch, in order.
 	Models []ModelChange
+	// ThinkingLevels are the thinking level changes on the current branch, in order; the last
+	// one is the level the session runs with.
+	ThinkingLevels []ThinkingLevelChange
 	// Errors are the pi-agent.error entries on the current branch, in order.
 	Errors []AgentError
 }
@@ -108,15 +116,30 @@ type ModelChange struct {
 	At       time.Time
 }
 
+// ThinkingLevelChange is a thinking_level_change entry.
+type ThinkingLevelChange struct {
+	// Level is pi's thinking level: "off", "minimal", "low", "medium", "high", "xhigh" or "max".
+	Level string
+	At    time.Time
+}
+
+// Label is an entry's label: the last label entry for it.
+type Label struct {
+	// TargetID is the labelled entry.
+	TargetID string
+	Label    string
+	At       time.Time
+}
+
 // AgentError is a pi-agent.error entry: an extension could not run.
 type AgentError struct {
 	Message string
 	At      time.Time
 }
 
-// Metadata reads the session's metadata. Version, tags, name and parent link are per file, as their
-// extensions define them; the last activity counts the messages of every branch; models and
-// errors come from the current branch. An invalid entry of these types is an [*EntryError].
+// Metadata reads the session's metadata. Version, tags, name, labels and parent link are per
+// file, as pi and the extensions define them; the last activity counts the messages of every
+// branch; models, thinking levels and errors come from the current branch. An invalid entry of these types is an [*EntryError].
 func (s *Session) Metadata() (*Metadata, error) {
 	m := &Metadata{
 		SessionID:      s.Header.ID,
@@ -143,6 +166,8 @@ func (s *Session) Metadata() (*Metadata, error) {
 			err = m.readProject(e)
 		case e.isCustom(CustomTypeParent):
 			err = m.readParent(e)
+		case e.Type == TypeLabel:
+			err = m.readLabel(e)
 		case e.Type == TypeMessage:
 			err = m.readActivity(e)
 		}
@@ -155,6 +180,8 @@ func (s *Session) Metadata() (*Metadata, error) {
 		switch {
 		case e.Type == TypeModelChange:
 			err = m.readModel(e)
+		case e.Type == TypeThinkingLevelChange:
+			err = m.readThinkingLevel(e)
 		case e.isCustom(CustomTypeError):
 			err = m.readError(e)
 		}
@@ -327,6 +354,40 @@ func (m *Metadata) readModel(e Entry) error {
 		return errors.New("missing provider or modelId")
 	}
 	m.Models = append(m.Models, ModelChange{Provider: d.Provider, ModelID: d.ModelID, At: e.Timestamp})
+	return nil
+}
+
+func (m *Metadata) readThinkingLevel(e Entry) error {
+	var d struct {
+		ThinkingLevel string `json:"thinkingLevel"`
+	}
+	if err := json.Unmarshal(e.Raw, &d); err != nil {
+		return err
+	}
+	if d.ThinkingLevel == "" {
+		return missing("thinkingLevel")
+	}
+	m.ThinkingLevels = append(m.ThinkingLevels, ThinkingLevelChange{Level: d.ThinkingLevel, At: e.Timestamp})
+	return nil
+}
+
+// readLabel sets or (an empty or missing label) clears the target's label. A label set again
+// moves to the end.
+func (m *Metadata) readLabel(e Entry) error {
+	var d struct {
+		TargetID string `json:"targetId"`
+		Label    string `json:"label"`
+	}
+	if err := json.Unmarshal(e.Raw, &d); err != nil {
+		return err
+	}
+	if d.TargetID == "" {
+		return missing("targetId")
+	}
+	m.Labels = slices.DeleteFunc(m.Labels, func(l Label) bool { return l.TargetID == d.TargetID })
+	if d.Label != "" {
+		m.Labels = append(m.Labels, Label{TargetID: d.TargetID, Label: d.Label, At: e.Timestamp})
+	}
 	return nil
 }
 

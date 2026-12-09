@@ -13,8 +13,12 @@
 // [Parse] reads every entry's envelope and keeps the whole line in [Entry.Raw]. The data is
 // read in groups, each on its own:
 //
-//   - [Session.Metadata]: header fields, last activity, pi-agent version, tags, name, scenario,
-//     project, the leader of a subagent's session ([Metadata.Parent]), models, errors.
+//   - [Session.Metadata]: header fields, last activity, pi-agent version, tags, name, labels,
+//     scenario, project, the leader of a subagent's session ([Metadata.Parent]), models,
+//     thinking levels, errors.
+//   - [Session.Messages]: the conversation, every message role (user, assistant, toolResult,
+//     system, bashExecution, custom) and the branch and compaction summaries.
+//   - [Session.UsageRecords]: model usage the messages do not carry (usage entries).
 //   - [Session.ToolCalls]: tool calls with their results and tool-ref handles; codemode calls
 //     with their script, its intent and the calls it made ([ToolCall.Codemode]).
 //   - [Session.Metrics]: the pi-agent.metrics totals and samples.
