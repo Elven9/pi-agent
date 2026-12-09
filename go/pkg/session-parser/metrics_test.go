@@ -20,10 +20,10 @@ func TestMetricsAreTheNewestTotalsOnTheBranchWithEverySample(t *testing.T) {
 		t.Fatal("Metrics() = nil")
 	}
 	// k9 is on the abandoned branch: its turns and samples don't count.
-	if m.EntryID != "k2" || m.Entries != 2 || m.Turns != 2 || m.CostUSD != 0.03 || m.Compactions != 0 {
+	if m.EntryID != "k2" || m.Entries != 2 || m.Version != 1 || m.Turns != 2 || m.CostUSD == nil || *m.CostUSD != 0.03 || m.Compactions != 0 {
 		t.Errorf("metrics = %+v", m)
 	}
-	if m.Tokens != (Tokens{Input: 300, Output: 30, CacheRead: 200, CacheWrite: 40}) {
+	if m.Tokens == nil || *m.Tokens != (Tokens{Input: 300, Output: 30, CacheRead: 200, CacheWrite: 40}) {
 		t.Errorf("Tokens = %+v", m.Tokens)
 	}
 	if m.Model.Calls != 2 || *m.Model.TTFTMsP50 != 250 || *m.Model.LatencyMsMax != 1000 {
@@ -78,7 +78,7 @@ func TestMetricsFailOnAnInvalidEntry(t *testing.T) {
 	}
 	tests := map[string]string{
 		"no version":         strings.Replace(valid, `"version":1,`, "", 1),
-		"no tokens":          strings.Replace(valid, `"tokens":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},`, "", 1),
+		"v1 without tokens":  strings.Replace(valid, `"tokens":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},`, "", 1),
 		"no cacheWrite":      strings.Replace(valid, `,"cacheWrite":0`, "", 1),
 		"no peak":            strings.Replace(valid, `"contextPeakPercent":null,`, "", 1),
 		"tool without msMax": strings.Replace(valid, `,"msMax":1`, "", 1),
@@ -101,11 +101,37 @@ func TestMetricsFailOnAnInvalidEntry(t *testing.T) {
 			t.Errorf("err = %v", err)
 		}
 	})
+	t.Run("version 2 needs no totals", func(t *testing.T) {
+		v2 := strings.Replace(strings.Replace(valid, `"version":1`, `"version":2`, 1), `"tokens":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},"costUsd":0,`, "", 1)
+		m, err := parseLines(t, line(v2)).Metrics()
+		if err != nil || m.Version != 2 || m.Tokens != nil || m.CostUSD != nil || m.Tools["bash"].Calls != 1 {
+			t.Errorf("Metrics() = %+v, %v", m, err)
+		}
+	})
 	t.Run("other version", func(t *testing.T) {
-		_, err := parseLines(t, line(strings.Replace(valid, `"version":1`, `"version":2`, 1))).Metrics()
+		_, err := parseLines(t, line(strings.Replace(valid, `"version":1`, `"version":3`, 1))).Metrics()
 		var ve *UnsupportedVersionError
 		if !errors.As(err, &ve) || ve.CustomType != CustomTypeMetrics {
 			t.Errorf("err = %v, want UnsupportedVersionError", err)
 		}
 	})
+}
+
+func TestMetricsOfABranchThatMovedToVersion2(t *testing.T) {
+	v1 := `{"version":1,"tokens":{"input":5,"output":1,"cacheRead":0,"cacheWrite":0},"costUsd":0.1,"turns":1,` +
+		`"model":{"calls":1,"ttftMsP50":10,"latencyMsP50":20,"latencyMsMax":20},"tools":{},"compactions":0,` +
+		`"contextPeakPercent":null,"cacheMisses":[],"samples":{"ttftMs":[10],"latencyMs":[20],"toolMs":{}}}`
+	v2 := `{"version":2,"turns":2,"model":{"calls":2,"ttftMsP50":10,"latencyMsP50":20,"latencyMsMax":30},"tools":{},"compactions":0,` +
+		`"contextPeakPercent":null,"cacheMisses":[],"samples":{"ttftMs":[12],"latencyMs":[30],"toolMs":{}}}`
+	s := parseLines(t,
+		`{"type":"custom","customType":"pi-agent.metrics","id":"a","parentId":null,"timestamp":"2026-11-16T06:46:36Z","data":`+v1+`}`,
+		`{"type":"custom","customType":"pi-agent.metrics","id":"b","parentId":"a","timestamp":"2026-11-16T06:46:37Z","data":`+v2+`}`,
+	)
+	m, err := s.Metrics()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Version != 2 || m.Tokens != nil || m.CostUSD != nil || m.Turns != 2 || !reflect.DeepEqual(m.Samples.LatencyMs, []float64{20, 30}) {
+		t.Errorf("Metrics() = %+v", m)
+	}
 }

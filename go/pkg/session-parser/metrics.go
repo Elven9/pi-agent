@@ -6,15 +6,26 @@ import (
 	"time"
 )
 
-// MetricsVersion is the pi-agent.metrics payload version this package reads.
-const MetricsVersion = 1
+// MetricsVersion is the newest pi-agent.metrics payload version this package reads. It also
+// reads [MetricsVersionWithTotals].
+const MetricsVersion = 2
+
+// MetricsVersionWithTotals is the pi-agent.metrics payload version with token and cost totals
+// ([Metrics.Tokens], [Metrics.CostUSD]); version 2 dropped them for the session file's usage
+// ([Session.UsageTotals]).
+const MetricsVersionWithTotals = 1
 
 // Metrics are a branch's session metrics (src/metrics/collector.ts). pi-agent.metrics entries are
 // cumulative along a branch, so the totals are the newest entry's; the samples (only what was
 // new at each entry) are those of every entry on the branch, oldest first.
 type Metrics struct {
-	Tokens  Tokens
-	CostUSD float64
+	// Version is the newest entry's payload version.
+	Version int
+	// Tokens and CostUSD are the newest entry's totals when it is a version 1 entry, counted from
+	// the session's own requests and compactions only; nil from version 2. Use
+	// [Session.UsageTotals] for what the session used.
+	Tokens  *Tokens
+	CostUSD *float64
 	// Turns are agent turns.
 	Turns int
 	Model ModelMetrics
@@ -78,8 +89,8 @@ type Samples struct {
 // metricsEntry is a pi-agent.metrics payload.
 type metricsEntry struct {
 	Version            *int                   `json:"version"`
-	Tokens             Tokens                 `json:"tokens"`
-	CostUSD            float64                `json:"costUsd"`
+	Tokens             *Tokens                `json:"tokens"`
+	CostUSD            *float64               `json:"costUsd"`
 	Turns              int                    `json:"turns"`
 	Model              ModelMetrics           `json:"model"`
 	Tools              map[string]ToolMetrics `json:"tools"`
@@ -89,8 +100,9 @@ type metricsEntry struct {
 	Samples            Samples                `json:"samples"`
 }
 
-// Metrics reads the current branch's metrics; nil when it has no pi-agent.metrics entry. An
-// invalid entry is an [*EntryError]; another payload version an [*UnsupportedVersionError].
+// Metrics reads the current branch's metrics; nil when it has no pi-agent.metrics entry. Entries
+// of versions 1 and 2 are read. An invalid entry is an [*EntryError]; another payload version an
+// [*UnsupportedVersionError].
 func (s *Session) Metrics() (*Metrics, error) {
 	var m *Metrics
 	for _, e := range s.Branch() {
@@ -111,7 +123,7 @@ func (s *Session) Metrics() (*Metrics, error) {
 			samples.ToolMs[name] = append(samples.ToolMs[name], ms...)
 		}
 		*m = Metrics{
-			Tokens: d.Tokens, CostUSD: d.CostUSD, Turns: d.Turns, Model: d.Model, Tools: d.Tools,
+			Version: *d.Version, Tokens: d.Tokens, CostUSD: d.CostUSD, Turns: d.Turns, Model: d.Model, Tools: d.Tools,
 			Compactions: d.Compactions, ContextPeakPercent: d.ContextPeakPercent, CacheMisses: d.CacheMisses,
 			Samples: samples, Entries: m.Entries + 1, EntryID: e.ID, At: e.Timestamp,
 		}
@@ -128,23 +140,31 @@ func decodeMetrics(e Entry) (metricsEntry, error) {
 	if err := json.Unmarshal(raw, &d); err != nil {
 		return metricsEntry{}, fmt.Errorf("data: %w", err)
 	}
-	if err := checkVersion(CustomTypeMetrics, d.Version, MetricsVersion); err != nil {
-		return metricsEntry{}, err
+	if d.Version == nil || *d.Version != MetricsVersionWithTotals {
+		if err := checkVersion(CustomTypeMetrics, d.Version, MetricsVersion); err != nil {
+			return metricsEntry{}, err
+		}
 	}
-	if err := checkMetricsKeys(raw); err != nil {
+	if err := checkMetricsKeys(raw, *d.Version); err != nil {
 		return metricsEntry{}, fmt.Errorf("data.%w", err)
 	}
 	return d, nil
 }
 
-// checkMetricsKeys checks that every field of a metrics payload is there (null where allowed).
-func checkMetricsKeys(raw json.RawMessage) error {
-	top, err := requireKeys(raw, "", "tokens", "costUsd", "turns", "model", "tools", "compactions", "contextPeakPercent", "cacheMisses", "samples")
+// checkMetricsKeys checks that every field of a metrics payload of the version is there (null
+// where allowed).
+func checkMetricsKeys(raw json.RawMessage, version int) error {
+	top, err := requireKeys(raw, "", "turns", "model", "tools", "compactions", "contextPeakPercent", "cacheMisses", "samples")
 	if err != nil {
 		return err
 	}
-	if _, err := requireKeys(top["tokens"], "tokens", "input", "output", "cacheRead", "cacheWrite"); err != nil {
-		return err
+	if version == MetricsVersionWithTotals {
+		if _, err := requireKeys(raw, "", "tokens", "costUsd"); err != nil {
+			return err
+		}
+		if _, err := requireKeys(top["tokens"], "tokens", "input", "output", "cacheRead", "cacheWrite"); err != nil {
+			return err
+		}
 	}
 	if _, err := requireKeys(top["model"], "model", "calls", "ttftMsP50", "latencyMsP50", "latencyMsMax"); err != nil {
 		return err

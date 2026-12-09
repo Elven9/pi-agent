@@ -19,9 +19,12 @@
 //   - [Session.Messages]: the conversation, every message role (user, assistant, toolResult,
 //     system, bashExecution, custom) and the branch and compaction summaries.
 //   - [Session.UsageRecords]: model usage the messages do not carry (usage entries).
+//   - [Session.UsageTotals]: tokens and cost of the whole file, summed as pi's session stats do
+//     (including subagents' usage entries in a leader's session).
 //   - [Session.ToolCalls]: tool calls with their results and tool-ref handles; codemode calls
 //     with their script, its intent and the calls it made ([ToolCall.Codemode]).
-//   - [Session.Metrics]: the pi-agent.metrics totals and samples.
+//   - [Session.Metrics]: the pi-agent.metrics totals and samples (timings, tools, turns,
+//     compactions, context peak, cache misses; tokens and cost only in version 1 entries).
 //   - [Session.Subagents]: subagents started, their session IDs and their results.
 //   - [Session.Skills]: skills the prompt offers and the ones loaded (/skill:name, or a read of
 //     SKILL.md, also from codemode): from "pi-agent.skill-load" custom entries when the branch
