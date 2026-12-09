@@ -1,12 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { SubagentManager } from "./manager.ts";
+import type { ModelUsage, SessionUsage } from "./cost.ts";
 import type { ResultDetails, StartRecord } from "./protocol.ts";
 import { FakeChild } from "./test-child.ts";
 
-function setup(sessionCost?: (file: string) => number | undefined) {
+function setup(sessionUsage?: (file: string, fallbackModel?: string) => SessionUsage | undefined) {
   const children = new Map<number, FakeChild>();
   const results: ResultDetails[] = [];
+  const usages: Array<{ id: number; usage: ModelUsage[] }> = [];
   let changes = 0;
   let t = 1_000_000;
   const manager = new SubagentManager({
@@ -20,7 +22,8 @@ function setup(sessionCost?: (file: string) => number | undefined) {
     onChange: () => changes++,
     now: () => (t += 1000),
     graceMs: 100,
-    sessionCost: sessionCost ?? (() => undefined),
+    sessionUsage: sessionUsage ?? (() => undefined),
+    onUsage: (s, usage) => usages.push({ id: s.id, usage }),
   });
   const start = (id: number, extra: Partial<StartRecord> = {}): StartRecord => ({
     id,
@@ -31,25 +34,43 @@ function setup(sessionCost?: (file: string) => number | undefined) {
     taskMessageId: `m${id}`,
     ...extra,
   });
-  return { manager, children, results, start, changes: () => changes };
+  return { manager, children, results, usages, start, changes: () => changes };
 }
 
 const tick = () => new Promise((r) => setImmediate(r));
 
-test("a result records the cost of the child's session file; none when it is unknown", async () => {
-  const files: string[] = [];
-  const { manager, children, results, start } = setup((file) => (files.push(file), 0.0641));
-  manager.spawn(start(1));
+const modelUsage = (total: number): ModelUsage => ({
+  provider: "anthropic",
+  model: "opus",
+  usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total } },
+});
+
+test("a result records the cost of the child's session file and reports its usage once; none when it is unknown", async () => {
+  const files: Array<[string, string | undefined]> = [];
+  const { manager, children, results, usages, start } = setup((file, fallback) => (files.push([file, fallback]), { costUsd: 0.0641, byModel: [modelUsage(0.0641)] }));
+  manager.spawn(start(1, { model: "anthropic/opus" }));
   await tick();
   children.get(1)!.sendResult("ok", "done");
-  assert.deepEqual(files, ["/s/child.jsonl"]);
+  children.get(1)!.sendResult("ok", "again"); // a second result is ignored
+  assert.deepEqual(files, [["/s/child.jsonl", "anthropic/opus"]]);
   assert.equal(results[0]!.costUsd, 0.0641);
+  assert.deepEqual(usages, [{ id: 1, usage: [modelUsage(0.0641)] }]);
 
   const none = setup();
   none.manager.spawn(none.start(2));
   await tick();
   none.children.get(2)!.sendResult("ok", "done");
   assert.equal("costUsd" in none.results[0]!, false);
+  assert.deepEqual(none.usages, []);
+});
+
+test("shutdown reports the usage of children it aborts", async () => {
+  const { manager, usages, start } = setup(() => ({ costUsd: 0.01, byModel: [modelUsage(0.01)] }));
+  manager.spawn(start(1));
+  await tick();
+  const ended = await manager.shutdown("leader_exit");
+  assert.equal(ended[0]!.envelope.body.status, "aborted");
+  assert.deepEqual(usages.map((u) => u.id), [1]);
 });
 
 test("spawn sends the prompt, tracks progress from tool calls, and reports the child's result once", async () => {

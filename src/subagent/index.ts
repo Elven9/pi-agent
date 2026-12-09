@@ -25,7 +25,7 @@ import {
   userStartContent,
   widgetLines,
 } from "./format.ts";
-import { SubagentManager } from "./manager.ts";
+import { type ManagerDeps, SubagentManager } from "./manager.ts";
 import {
   agentId,
   ENTRY,
@@ -40,6 +40,7 @@ import {
   type ThinkingLevel,
   TOOL,
   UI_KEY,
+  USAGE_KIND,
 } from "./protocol.ts";
 import { type EntryLike, enteredWorktree, indexBranch, maxAgentId, pendingResults, type SubagentIndex } from "./records.ts";
 import { resultRenderer, userStartRenderer } from "./render.ts";
@@ -70,6 +71,8 @@ export interface SubagentOptions {
   /** SIGTERM → SIGKILL grace period (default 2 s). */
   graceMs?: number;
   now?: () => number;
+  /** Reads a child's session usage (tests inject fakes; default: its session file). */
+  sessionUsage?: ManagerDeps["sessionUsage"];
 }
 
 const GRACE_MS = 2000;
@@ -226,9 +229,16 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
       inbox.push({ result, wake: result.envelope.body.status !== "killed" });
       flush();
     },
+    // The leader's session totals (pi's footer, /session) include its subagents: one usage entry
+    // per model a child used. The child's own session file holds the same usage, so whoever sums
+    // sessions must not add a child to its leader.
+    onUsage: (start, usage) => {
+      for (const u of usage) pi.appendUsage({ kind: USAGE_KIND, provider: u.provider, model: u.model, usage: u.usage, note: agentId(start.id) });
+    },
     onChange: () => updateUI(),
     now,
     graceMs: options.graceMs ?? GRACE_MS,
+    ...(options.sessionUsage && { sessionUsage: options.sessionUsage }),
   });
 
   const index = (c: ExtensionContext): SubagentIndex => indexBranch(c.sessionManager.getBranch() as unknown as EntryLike[]);

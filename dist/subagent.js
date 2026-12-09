@@ -363,6 +363,7 @@ var ENTRY2 = {
   /** Custom message (in context): a subagent the user started, so the model knows about it. */
   userStart: "subagent-user-start"
 };
+var USAGE_KIND = "subagent";
 var UI_KEY = "subagents";
 var THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 var agentId = (n) => `a${n}`;
@@ -471,15 +472,23 @@ function inputSummary(ref) {
 
 // src/subagent/cost.ts
 import { readFileSync } from "node:fs";
-function sessionCost(file) {
+function sessionUsage(file, fallbackModel) {
   let text2;
   try {
     text2 = readFileSync(file, "utf8");
   } catch {
     return void 0;
   }
-  let total = 0;
+  const byKey = /* @__PURE__ */ new Map();
+  const unattributed = [];
+  let current;
+  let costUsd = 0;
   let seen = false;
+  const add = (to, usage) => {
+    const key = `${to.provider}/${to.model}`;
+    const prev = byKey.get(key);
+    byKey.set(key, { provider: to.provider, model: to.model, usage: prev ? combineUsage(prev.usage, usage) : usage });
+  };
   for (const line of text2.split("\n")) {
     if (!line.trim()) continue;
     let entry;
@@ -488,27 +497,99 @@ function sessionCost(file) {
     } catch {
       continue;
     }
-    const cost = costOf(entry);
-    if (cost !== void 0) {
-      total += cost;
-      seen = true;
-    }
+    const found = usageOf(entry);
+    if (!found) continue;
+    seen = true;
+    costUsd += found.usage.cost.total;
+    if (found.model) {
+      if (found.assistant) {
+        current = found.model;
+        for (const u of unattributed.splice(0)) add(current, u);
+      }
+      add(found.model, found.usage);
+    } else if (current) add(current, found.usage);
+    else unattributed.push(found.usage);
   }
-  return seen ? total : void 0;
+  if (!seen) return void 0;
+  const fallback = splitModel(fallbackModel);
+  if (fallback) for (const u of unattributed) add(fallback, u);
+  return { costUsd, byModel: [...byKey.values()] };
 }
-function costOf(entry) {
-  let usage;
+function usageOf(entry) {
   if (entry.type === "message") {
-    const message = entry.message;
-    if (message?.role !== "assistant") return void 0;
-    usage = message.usage;
-  } else if (entry.type === "usage" || entry.type === "compaction" || entry.type === "branch_summary") {
-    usage = entry.usage;
-  } else {
-    return void 0;
+    const m = entry.message;
+    const usage = validUsage(m?.usage);
+    if (!usage) return void 0;
+    if (m?.role === "assistant") {
+      const model = typeof m.responseModel === "string" ? m.responseModel : m.model;
+      if (typeof m.provider === "string" && typeof model === "string") return { usage, model: { provider: m.provider, model }, assistant: true };
+      return { usage };
+    }
+    return m?.role === "toolResult" ? { usage } : void 0;
   }
-  const total = usage?.cost?.total;
-  return typeof total === "number" && Number.isFinite(total) ? total : void 0;
+  if (entry.type === "usage") {
+    const usage = validUsage(entry.usage);
+    if (!usage) return void 0;
+    if (typeof entry.provider === "string" && typeof entry.model === "string") return { usage, model: { provider: entry.provider, model: entry.model } };
+    return { usage };
+  }
+  if (entry.type === "compaction" || entry.type === "branch_summary") {
+    const usage = validUsage(entry.usage);
+    return usage && { usage };
+  }
+  return void 0;
+}
+var num = (v) => typeof v === "number" && Number.isFinite(v) ? v : 0;
+function validUsage(raw) {
+  const u = raw;
+  const total = u?.cost?.total;
+  if (typeof total !== "number" || !Number.isFinite(total)) return void 0;
+  return {
+    input: num(u.input),
+    output: num(u.output),
+    cacheRead: num(u.cacheRead),
+    cacheWrite: num(u.cacheWrite),
+    ...u.cacheWrite1h !== void 0 && { cacheWrite1h: num(u.cacheWrite1h) },
+    ...u.reasoning !== void 0 && { reasoning: num(u.reasoning) },
+    ...u.imageOutput !== void 0 && { imageOutput: num(u.imageOutput) },
+    totalTokens: num(u.totalTokens),
+    cost: {
+      input: num(u.cost.input),
+      output: num(u.cost.output),
+      cacheRead: num(u.cost.cacheRead),
+      cacheWrite: num(u.cost.cacheWrite),
+      total,
+      ...u.cost.totalFromProvider === true && { totalFromProvider: true }
+    }
+  };
+}
+function combineUsage(a, b) {
+  const opt = (x, y) => x !== void 0 || y !== void 0 ? (x ?? 0) + (y ?? 0) : void 0;
+  const cacheWrite1h = opt(a.cacheWrite1h, b.cacheWrite1h);
+  const reasoning = opt(a.reasoning, b.reasoning);
+  const imageOutput = opt(a.imageOutput, b.imageOutput);
+  return {
+    input: a.input + b.input,
+    output: a.output + b.output,
+    cacheRead: a.cacheRead + b.cacheRead,
+    cacheWrite: a.cacheWrite + b.cacheWrite,
+    ...cacheWrite1h !== void 0 && { cacheWrite1h },
+    ...reasoning !== void 0 && { reasoning },
+    ...imageOutput !== void 0 && { imageOutput },
+    totalTokens: a.totalTokens + b.totalTokens,
+    cost: {
+      input: a.cost.input + b.cost.input,
+      output: a.cost.output + b.cost.output,
+      cacheRead: a.cost.cacheRead + b.cost.cacheRead,
+      cacheWrite: a.cost.cacheWrite + b.cost.cacheWrite,
+      total: a.cost.total + b.cost.total,
+      ...a.cost.totalFromProvider === true && b.cost.totalFromProvider === true && { totalFromProvider: true }
+    }
+  };
+}
+function splitModel(name) {
+  const i = name?.indexOf("/") ?? -1;
+  return name && i > 0 && i < name.length - 1 ? { provider: name.slice(0, i), model: name.slice(i + 1) } : void 0;
 }
 function formatCost(usd) {
   return usd > 0 && usd < 0.01 ? `$${usd.toFixed(3)}` : `$${usd.toFixed(2)}`;
@@ -1008,7 +1089,12 @@ ${tail}` : ""}` });
   }
   details(live, body) {
     const now = this.deps.now();
-    const cost = live.sessionFile ? (this.deps.sessionCost ?? sessionCost)(live.sessionFile) : void 0;
+    const usage = live.sessionFile ? (this.deps.sessionUsage ?? sessionUsage)(live.sessionFile, live.start.model) : void 0;
+    if (usage && !live.usageReported) {
+      live.usageReported = true;
+      if (usage.byModel.length) this.deps.onUsage?.(live.start, usage.byModel);
+    }
+    const cost = usage?.costUsd;
     return {
       ...baseDetails(live.start),
       endedAt: now,
@@ -1402,9 +1488,16 @@ function registerLeader(pi, options) {
       inbox.push({ result, wake: result.envelope.body.status !== "killed" });
       flush();
     },
+    // The leader's session totals (pi's footer, /session) include its subagents: one usage entry
+    // per model a child used. The child's own session file holds the same usage, so whoever sums
+    // sessions must not add a child to its leader.
+    onUsage: (start, usage) => {
+      for (const u of usage) pi.appendUsage({ kind: USAGE_KIND, provider: u.provider, model: u.model, usage: u.usage, note: agentId(start.id) });
+    },
     onChange: () => updateUI(),
     now,
-    graceMs: options.graceMs ?? GRACE_MS
+    graceMs: options.graceMs ?? GRACE_MS,
+    ...options.sessionUsage && { sessionUsage: options.sessionUsage }
   });
   const index = (c) => indexBranch(c.sessionManager.getBranch());
   const spawn2 = (c, spec, startedBy) => {

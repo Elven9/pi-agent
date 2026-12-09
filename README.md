@@ -249,6 +249,11 @@ session file, with an ID the leader chooses and records at spawn (`childSessionI
 `subagent-start`); each child records its leader as a `pi-agent.parent` entry
 (`{ sessionId, agentId }`). `PI_AGENT_SUBAGENT_COMMAND` (a JSON argv) overrides how a child pi is started.
 
+With its result, a child's model usage (summed from its session file as pi's session stats do) is
+added to the leader's session as `usage` entries (`pi.appendUsage`, `kind: "subagent"`, the
+agent ID as `note`), one per model, so the leader's totals include its subagents. A child's own
+session holds the same usage: when adding up sessions, count a leader and not its children.
+
 Never put
 `~/.pi/agent` itself under git: it mixes secrets (`auth.json`, `models.json` keys), state
 (`sessions/`, `trust.json`, `models-store.json`) and downloaded binaries (`bin/`).

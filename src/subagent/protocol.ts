@@ -33,6 +33,12 @@ export const ENTRY = {
   userStart: "subagent-user-start",
 } as const;
 
+/**
+ * `kind` of the leader's `usage` entries (`pi.appendUsage`) for a subagent's model usage, with
+ * the agent ID as `note`: one entry per model the child used, written with its result.
+ */
+export const USAGE_KIND = "subagent";
+
 /** Who started a subagent: the model (`subagent_spawn`/`subagent_restart`) or the user (`/agent restart`). */
 export type StartedBy = "model" | "user";
 

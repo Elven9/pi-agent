@@ -43,9 +43,14 @@ A subagent works in the background and reports once; its result lands in the lea
 ## Cost
 
 - A result records what the subagent's session cost in USD (`costUsd`), summed from its session
-  file when the result is made: model calls, cache warming, compaction and branch summaries. It is
-  shown in the result header, `/agent` and `subagent_get`. Not recorded when the leader has no
-  session file (`--no-session`, so the subagent has none either) or for older results.
+  file when the result is made: model calls, tool results with usage, cache warming, compaction and
+  branch summaries. It is shown in the result header, `/agent` and `subagent_get`. Not recorded
+  when the leader has no session file (`--no-session`, so the subagent has none either) or for
+  older results.
+- The same usage is added to the leader's session as `usage` entries (`kind: "subagent"`, the
+  agent ID as `note`), one per model the subagent used, so pi's footer and `/session` totals
+  include subagents. A subagent's own session holds the same usage: add up a leader and not its
+  subagents' sessions.
 
 ## Lifecycle
 

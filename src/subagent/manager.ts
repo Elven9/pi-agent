@@ -1,7 +1,7 @@
 import { exitText, type ChildExit, type ChildHandle, type RpcRecord } from "./rpc.ts";
 import { PROGRESS_KEEP, type LiveView, progressLine, scenarioLabel } from "./format.ts";
 import { abortedResult, baseDetails } from "./records.ts";
-import { sessionCost } from "./cost.ts";
+import { type ModelUsage, type SessionUsage, sessionUsage } from "./cost.ts";
 import { agentId, messageId, type ResultBody, type ResultDetails, SEND_TO_LEADER, type StartRecord } from "./protocol.ts";
 
 /** States of a live child (design: "States"). Finished children leave the manager. */
@@ -19,6 +19,8 @@ interface Live {
   sessionFile?: string;
   ending?: Ending;
   result?: ResultDetails;
+  /** The child's usage was read and reported (once, with its result). */
+  usageReported?: boolean;
   exited: boolean;
 }
 
@@ -34,8 +36,14 @@ export interface ManagerDeps {
   now(): number;
   /** SIGTERM → SIGKILL grace period. */
   graceMs: number;
-  /** USD a child's session file records (default: sessionCost). */
-  sessionCost?(file: string): number | undefined;
+  /** What a child's session file records (default: sessionUsage); `fallbackModel` is `provider/id`. */
+  sessionUsage?(file: string, fallbackModel?: string): SessionUsage | undefined;
+  /**
+   * A child's usage per model, read from its session file when its result is made: once per
+   * child, also for results made at shutdown. Not called when the child has no session file or
+   * it records no usage.
+   */
+  onUsage?(start: StartRecord, usage: ModelUsage[]): void;
 }
 
 /**
@@ -154,7 +162,12 @@ export class SubagentManager {
 
   private details(live: Live, body: ResultBody): ResultDetails {
     const now = this.deps.now();
-    const cost = live.sessionFile ? (this.deps.sessionCost ?? sessionCost)(live.sessionFile) : undefined;
+    const usage = live.sessionFile ? (this.deps.sessionUsage ?? sessionUsage)(live.sessionFile, live.start.model) : undefined;
+    if (usage && !live.usageReported) {
+      live.usageReported = true;
+      if (usage.byModel.length) this.deps.onUsage?.(live.start, usage.byModel);
+    }
+    const cost = usage?.costUsd;
     return {
       ...baseDetails(live.start),
       endedAt: now,

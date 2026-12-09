@@ -3,13 +3,13 @@ import assert from "node:assert/strict";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { makeSession as makeHarnessSession, type TestSessionOptions } from "../tool-ref/test-harness.ts";
-import subagent, { checkModel, childArgs, childCommand } from "./index.ts";
+import subagent, { checkModel, childArgs, childCommand, type SubagentOptions } from "./index.ts";
 import { ENTRY, SUBAGENT_COMMAND_ENV, type ResultDetails, type StartRecord } from "./protocol.ts";
 import { FakeChild } from "./test-child.ts";
 
 const TOOLS = ["subagent_spawn", "subagent_kill", "subagent_restart", "subagent_get", "subagent_grep"];
 
-function makeSession(opts: Partial<TestSessionOptions> = {}) {
+function makeSession(opts: Partial<TestSessionOptions> = {}, subagentOptions: SubagentOptions = {}) {
   const children = new Map<number, FakeChild>();
   const starts: StartRecord[] = [];
   const made = makeHarnessSession({
@@ -25,6 +25,7 @@ function makeSession(opts: Partial<TestSessionOptions> = {}) {
             children.set(start.id, c);
             return c;
           },
+          ...subagentOptions,
         }),
     ],
     ...opts,
@@ -38,6 +39,31 @@ const call = (name: string, args: object, id: string) =>
 /** Entries of the session as `type:customType` / `role`. */
 const kinds = (sm: SessionManager) =>
   sm.getBranch().map((e: any) => (e.customType ? `${e.type}:${e.customType}` : e.type === "message" ? `message:${e.message.role}` : e.type));
+
+const usage = (total: number) => ({ input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total } });
+
+test("a result adds the child's usage to the leader's session: one usage entry per model, noted with the agent ID", async () => {
+  const byModel = [
+    { provider: "anthropic", model: "opus", usage: usage(0.03) },
+    { provider: "openai", model: "gpt", usage: usage(0.01) },
+  ];
+  const { session, faux, sessionManager, children } = await makeSession({}, { sessionUsage: () => ({ costUsd: 0.04, byModel }) });
+  faux.setResponses([call("subagent_spawn", { scenario: "code-writer", task: "t" }, "s1"), fauxAssistantMessage(fauxText("waiting"))]);
+  await session.prompt("delegate it");
+  await new Promise((r) => setImmediate(r)); // get_state answered
+  faux.setResponses([fauxAssistantMessage(fauxText("thanks"))]);
+  children.get(1)!.sendResult("ok", "done");
+  await until(() => faux.getPendingResponseCount() === 0);
+  await session.agent.waitForIdle?.();
+  const entries = sessionManager.getEntries().filter((e: any) => e.type === "usage") as any[];
+  assert.deepEqual(
+    entries.map((e) => [e.kind, e.provider, e.model, e.note, e.usage.cost.total]),
+    [
+      ["subagent", "anthropic", "opus", "a1", 0.03],
+      ["subagent", "openai", "gpt", "a1", 0.01],
+    ],
+  );
+});
 
 async function until(check: () => boolean, ms = 2000) {
   const t0 = Date.now();
