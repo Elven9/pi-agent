@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.5.0](https://github.com/Elven9/pi-agent/compare/go/v0.4.0...go/v0.5.0) (2026-12-09)
+
+
+### ⚠ BREAKING CHANGES
+
+* **session-parser:** Metrics.Tokens and Metrics.CostUSD are pointers, nil for version 2 entries; MetricsVersion is 2 (MetricsVersionWithTotals is 1).
+
+### Features
+
+* **session-parser:** read thinking levels, labels, usage entries and every message role ([437ab20](https://github.com/Elven9/pi-agent/commit/437ab208fb224c3e85f686f5f0e5ace75a734a69))
+* **session-parser:** sum session usage like pi and read metrics version 2 ([be4fe4c](https://github.com/Elven9/pi-agent/commit/be4fe4c0cd4ad229c4efd391408f548f8c3d8ade))
+
 ## [0.4.0](https://github.com/Elven9/pi-agent/compare/go/v0.3.0...go/v0.4.0) (2026-12-01)
 
 
