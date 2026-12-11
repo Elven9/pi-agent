@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.0](https://github.com/Elven9/pi-agent/compare/v0.17.0...v0.18.0) (2026-12-11)
+
+
+### Features
+
+* **scenarios:** the-sculptor writes versioned design docs and component plans ([399d251](https://github.com/Elven9/pi-agent/commit/399d25178ce3796b57c5496c8b6c598cfc09e525))
+
 ## [0.17.0](https://github.com/Elven9/pi-agent/compare/v0.16.0...v0.17.0) (2026-12-09)
 
 
