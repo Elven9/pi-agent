@@ -56,7 +56,7 @@ any → failed | killed | aborted → reaped
 ## Display
 
 - Progress line for the idle state: `idle · waiting for task`.
-- Widget example: `○ a4 triage   idle  4m02s  idle · waiting for task`; footer
+- Widget example: `○ a4 review   idle  4m02s  idle · waiting for task`; footer
   `agents: 1 busy · 1 idle`.
 - `/agent` page header shows the kind; a herd page lists its results (`a4.1`, `a4.2`, …) and, if
   live, its state and progress.

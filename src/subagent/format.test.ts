@@ -107,9 +107,9 @@ const live = (id: string, state: string, scenario = "review"): LiveView => ({ id
 
 test("widgetLines and statusText", () => {
   assert.deepEqual(widgetLines([], 0), []);
-  assert.deepEqual(widgetLines([live("a3", "busy"), live("a5", "spawning", "triage")], 80_000), [
+  assert.deepEqual(widgetLines([live("a3", "busy"), live("a5", "spawning", "review")], 80_000), [
     "● a3 review  busy      1m20s  a3 line",
-    "◌ a5 triage  spawning  1m20s  a5 line",
+    "◌ a5 review  spawning  1m20s  a5 line",
   ]);
   const many = widgetLines(Array.from({ length: 7 }, (_, i) => live(`a${i + 1}`, "busy")), 0);
   assert.equal(many.length, 5);

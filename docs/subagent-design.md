@@ -295,7 +295,7 @@ script's `// intent:` comment (tool-ref's `scriptIntent()`); other tools show
 
 ```
 ● a3 review   busy  1m20s  check auth middleware for token reuse
-● a5 triage   busy  0m12s  starting triage…
+● a5 review   busy  0m12s  starting review…
 ```
 
 Plus a count at the right end of the footer's first line (cwd, branch, session name), dimmed
