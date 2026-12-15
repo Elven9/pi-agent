@@ -9,16 +9,20 @@ import { theSculptor } from "./the-sculptor.ts";
 
 const valid = {
   problem: "Cache invalidation across services",
-  solutions: [{ title: "TTL cache", summary: "Expire entries after 60s.", pros: ["simple"], cons: ["stale reads"], risks: [] }],
+  constraints: ["reads under 50 ms"],
+  options: [{ title: "TTL cache", summary: "Expire entries after 60s.", pros: ["simple"], cons: ["stale reads"], risks: [], effort: "1 day" }],
   recommended: "TTL cache",
+  decisions: [{ decision: "Accept 60s staleness", reason: "Prices change hourly" }],
+  assumptions: [],
   openQuestions: [],
   documentsWritten: [],
+  suggestedSkills: ["design-docs"],
 };
 
 test("the-sculptor is registered without edit", () => {
   assert.ok(scenarioNames().includes("the-sculptor"));
   assert.equal(getScenario("the-sculptor"), theSculptor);
-  assert.equal(theSculptor.detailKind, "the-sculptor/v1");
+  assert.equal(theSculptor.detailKind, "the-sculptor/v2");
   assert.deepEqual(theSculptor.tools, ["codemode", "read", "bash", "write"]);
   assert.match(theSculptor.rules ?? "", /^- Never write, edit or generate source code/);
   assert.equal(theSculptor.rules?.split("\n").length, 4);
@@ -38,6 +42,10 @@ test("the-sculptor's skills are manual-only and listed in its prompt", async () 
 
 test("the-sculptor validates detail", () => {
   assert.deepEqual(detailErrors(theSculptor, valid), []);
-  assert.notDeepEqual(detailErrors(theSculptor, { ...valid, solutions: [] }), []);
+  // Framing only: no options yet.
+  assert.deepEqual(detailErrors(theSculptor, { ...valid, options: [], recommended: undefined, suggestedSkills: undefined }), []);
+  assert.notDeepEqual(detailErrors(theSculptor, { ...valid, decisions: [{ decision: "x" }] }), []);
+  const { constraints: _, ...missing } = valid;
+  assert.notDeepEqual(detailErrors(theSculptor, missing), []);
   assert.notDeepEqual(detailErrors(theSculptor, { ...valid, extra: 1 }), []);
 });

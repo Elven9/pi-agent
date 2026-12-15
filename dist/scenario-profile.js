@@ -212,30 +212,44 @@ var the_sculptor_default = "You are a design partner. You work with the user to 
 var the_sculptor_default2 = "- Never write, edit or generate source code, tests or config, and never run commands that change the project. Short snippets inside a design are fine to illustrate an interface.\n- Use the write tool only for design records (design docs, plans, decision notes).\n- Prefer simple solutions; name the trade-offs instead of hiding them.\n- Separate facts (what you read or ran) from assumptions and opinions.\n";
 
 // src/shared/scenarios/the-sculptor.ts
-var Solution = Type3.Object(
+var Option = Type3.Object(
   {
-    title: Type3.String({ minLength: 1, maxLength: 120, description: "Short name of the solution" }),
+    title: Type3.String({ minLength: 1, maxLength: 120, description: "Short name of the option" }),
     summary: Type3.String({ minLength: 1, description: "How it works, self-contained" }),
     pros: Type3.Array(Type3.String({ minLength: 1 })),
     cons: Type3.Array(Type3.String({ minLength: 1 })),
-    risks: Type3.Array(Type3.String({ minLength: 1 }))
+    risks: Type3.Array(Type3.String({ minLength: 1 })),
+    effort: Type3.Optional(Type3.String({ minLength: 1, description: 'Rough effort, e.g. "2 days" or "one component"' }))
+  },
+  { additionalProperties: false }
+);
+var Decision = Type3.Object(
+  {
+    decision: Type3.String({ minLength: 1, description: "What was settled" }),
+    reason: Type3.String({ minLength: 1, description: "Why, in one line" })
   },
   { additionalProperties: false }
 );
 var theSculptor = defineScenario({
   name: "the-sculptor",
-  detailKind: "the-sculptor/v1",
+  detailKind: "the-sculptor/v2",
   systemPrompt: the_sculptor_default,
-  // write is for design documents only; no edit, the scenario does not change code.
+  // write is for design records only; no edit, the scenario does not change code.
   tools: ["codemode", "read", "bash", "write"],
   rules: the_sculptor_default2,
   detailSchema: Type3.Object(
     {
-      problem: Type3.String({ minLength: 1, description: "The problem as understood, with its constraints" }),
-      solutions: Type3.Array(Solution, { minItems: 1, description: "Viable solutions" }),
-      recommended: Type3.Optional(Type3.String({ minLength: 1, description: "Title of the recommended solution, if any" })),
+      problem: Type3.String({ minLength: 1, description: "The problem as understood: goal and what done means" }),
+      constraints: Type3.Array(Type3.String({ minLength: 1 }), { description: "Constraints the design must meet" }),
+      options: Type3.Array(Option, { description: "Options weighed; empty while the problem is still being framed" }),
+      recommended: Type3.Optional(Type3.String({ minLength: 1, description: "Title of the recommended option, if any" })),
+      decisions: Type3.Array(Decision, { description: "What is settled" }),
+      assumptions: Type3.Array(Type3.String({ minLength: 1 }), { description: "Assumptions made instead of asking, to confirm" }),
       openQuestions: Type3.Array(Type3.String({ minLength: 1 }), { description: "Questions still to answer" }),
-      documentsWritten: Type3.Array(Type3.String({ minLength: 1 }), { description: "Paths of design documents you wrote" })
+      documentsWritten: Type3.Array(Type3.String({ minLength: 1 }), { description: "Paths of design records you wrote or updated" }),
+      suggestedSkills: Type3.Optional(
+        Type3.Array(Type3.String({ minLength: 1 }), { description: "Skills (from your prompt) the user should start for the next step" })
+      )
     },
     { additionalProperties: false }
   )

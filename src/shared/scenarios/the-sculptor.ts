@@ -3,32 +3,47 @@ import systemPrompt from "./prompts/the-sculptor.md";
 import rules from "./rules/the-sculptor.md";
 import { defineScenario } from "./types.ts";
 
-const Solution = Type.Object(
+const Option = Type.Object(
   {
-    title: Type.String({ minLength: 1, maxLength: 120, description: "Short name of the solution" }),
+    title: Type.String({ minLength: 1, maxLength: 120, description: "Short name of the option" }),
     summary: Type.String({ minLength: 1, description: "How it works, self-contained" }),
     pros: Type.Array(Type.String({ minLength: 1 })),
     cons: Type.Array(Type.String({ minLength: 1 })),
     risks: Type.Array(Type.String({ minLength: 1 })),
+    effort: Type.Optional(Type.String({ minLength: 1, description: "Rough effort, e.g. \"2 days\" or \"one component\"" })),
   },
   { additionalProperties: false },
 );
 
-/** Discusses, designs and refines solutions with the user; reads and inspects, never writes code. */
+const Decision = Type.Object(
+  {
+    decision: Type.String({ minLength: 1, description: "What was settled" }),
+    reason: Type.String({ minLength: 1, description: "Why, in one line" }),
+  },
+  { additionalProperties: false },
+);
+
+/** Designs and refines solutions with the user in any area; reads and inspects, never writes code. */
 export const theSculptor = defineScenario({
   name: "the-sculptor",
-  detailKind: "the-sculptor/v1",
+  detailKind: "the-sculptor/v2",
   systemPrompt,
-  // write is for design documents only; no edit, the scenario does not change code.
+  // write is for design records only; no edit, the scenario does not change code.
   tools: ["codemode", "read", "bash", "write"],
   rules,
   detailSchema: Type.Object(
     {
-      problem: Type.String({ minLength: 1, description: "The problem as understood, with its constraints" }),
-      solutions: Type.Array(Solution, { minItems: 1, description: "Viable solutions" }),
-      recommended: Type.Optional(Type.String({ minLength: 1, description: "Title of the recommended solution, if any" })),
+      problem: Type.String({ minLength: 1, description: "The problem as understood: goal and what done means" }),
+      constraints: Type.Array(Type.String({ minLength: 1 }), { description: "Constraints the design must meet" }),
+      options: Type.Array(Option, { description: "Options weighed; empty while the problem is still being framed" }),
+      recommended: Type.Optional(Type.String({ minLength: 1, description: "Title of the recommended option, if any" })),
+      decisions: Type.Array(Decision, { description: "What is settled" }),
+      assumptions: Type.Array(Type.String({ minLength: 1 }), { description: "Assumptions made instead of asking, to confirm" }),
       openQuestions: Type.Array(Type.String({ minLength: 1 }), { description: "Questions still to answer" }),
-      documentsWritten: Type.Array(Type.String({ minLength: 1 }), { description: "Paths of design documents you wrote" }),
+      documentsWritten: Type.Array(Type.String({ minLength: 1 }), { description: "Paths of design records you wrote or updated" }),
+      suggestedSkills: Type.Optional(
+        Type.Array(Type.String({ minLength: 1 }), { description: "Skills (from your prompt) the user should start for the next step" }),
+      ),
     },
     { additionalProperties: false },
   ),
