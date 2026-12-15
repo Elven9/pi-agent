@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.18.0](https://github.com/Elven9/pi-agent/compare/v0.17.0...v0.18.0) (2026-12-15)
+
+
+### ⚠ BREAKING CHANGES
+
+* **scenarios:** --scenario work-request-triage and its subagent scenario no longer exist.
+* **scenarios:** the-sculptor results use detailKind the-sculptor/v2.
+
+### Features
+
+* **scenarios:** refocus the-sculptor on design method across areas ([9e20ddc](https://github.com/Elven9/pi-agent/commit/9e20ddc586e8389541b5dec4c24b61413a5e8e6a))
+* **scenarios:** remove the work-request-triage scenario ([8609330](https://github.com/Elven9/pi-agent/commit/8609330aa9761746b2a7d3587f0b24563ef21f13))
+* **scenarios:** the-sculptor detail schema v2 ([f375ec0](https://github.com/Elven9/pi-agent/commit/f375ec0900c67d70169ca1d5fa5b23d80148056e))
+* **scenarios:** the-sculptor writes versioned design docs and component plans ([399d251](https://github.com/Elven9/pi-agent/commit/399d25178ce3796b57c5496c8b6c598cfc09e525))
+* **skills:** add manual design-docs skill for the-sculptor ([d44910a](https://github.com/Elven9/pi-agent/commit/d44910aa30fd6dce9b4dd4b2cc17804073304065))
+
 ## [0.17.0](https://github.com/Elven9/pi-agent/compare/v0.16.0...v0.17.0) (2026-12-09)
 
 
