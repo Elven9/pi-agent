@@ -25,7 +25,7 @@ Print one with `pi --pi-agent-docs <topic>`:
 ```sh
 pi --pi-agent-docs scenario                                   # pick a scenario
 pi -p --scenario code-writer --project ./my-project "Add a /healthz endpoint"
-pi -p --scenario work-request-triage "$(cat request.txt)"
+pi -p --scenario the-sculptor "How should we cache session uploads?"
 ```
 
 - Use `-p` (print mode) when you call pi from a script or another agent.

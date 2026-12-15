@@ -42,7 +42,7 @@ and the scenario profile and subagents, loaded from `dist/scenario-profile.js` a
 after cloning and after changing a scenario.
 
 ```sh
-pi --scenario work-request-triage   # that scenario's system prompt, tools and skills
+pi --scenario debugger   # that scenario's system prompt, tools and skills
 ```
 
 The scenario's prompt replaces pi's default preamble (appended prompts, context files, skills

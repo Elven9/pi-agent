@@ -103,7 +103,7 @@ function fakePi(flags: Record<string, string | undefined>, externalRoots: string
   };
 }
 
-const ALL = ["shared", "synology-nas", "writer-only", "triage-only", "personal"];
+const ALL = ["shared", "synology-nas", "writer-only", "debugger-only", "personal"];
 
 function promptOptions() {
   return {
@@ -115,7 +115,7 @@ function promptOptions() {
       skill(join(SKILLS, "shared")),
       skill(join(SKILLS, "synology", "synology-nas")),
       skill(join(SKILLS, "code-writer", "writer-only")),
-      skill(join(SKILLS, "work-request-triage", "triage-only")),
+      skill(join(SKILLS, "debugger", "debugger-only")),
       skill("/Users/me/.agents/skills/personal"),
     ],
   };
@@ -146,7 +146,7 @@ test("global rules without --scenario: only a <global_rules> section, precedence
 });
 
 test("global rules with --scenario: <global_rules> after the scenario's <rules>, not in it", () => {
-  const pi = fakePi({ scenario: "work-request-triage" }, [], "- Global 1");
+  const pi = fakePi({ scenario: "debugger" }, [], "- Global 1");
   pi.emit("session_start");
   const options = promptOptions();
   pi.emit("before_agent_start", { systemPromptOptions: options });
@@ -160,7 +160,7 @@ test("globalRulesSection: precedence line only with rules", () => {
   assert.equal(globalRulesSection(" \n "), undefined);
   assert.equal(globalRulesSection("\n- a\n"), `${GLOBAL_RULES_PRECEDENCE}\n\n- a`);
   // Empty rules file: no <global_rules> section, even with a scenario.
-  const pi = fakePi({ scenario: "work-request-triage" }, [], " \n");
+  const pi = fakePi({ scenario: "debugger" }, [], " \n");
   pi.emit("session_start");
   const options = promptOptions();
   pi.emit("before_agent_start", { systemPromptOptions: options });
@@ -184,23 +184,23 @@ test("unknown scenario: records an error entry and shuts down", () => {
 });
 
 test("applies the scenario's prompt, tools and skills", () => {
-  const pi = fakePi({ scenario: "work-request-triage" });
+  const pi = fakePi({ scenario: "debugger" });
   pi.emit("session_start");
   assert.deepEqual(pi.announced, [
-    { channel: SCENARIO_CHANNEL, data: { name: "work-request-triage" } },
-    { channel: SKILLS_CHANNEL, data: { skills: ["shared", "synology-nas", "triage-only"], missing: [] } },
+    { channel: SCENARIO_CHANNEL, data: { name: "debugger" } },
+    { channel: SKILLS_CHANNEL, data: { skills: ["shared", "synology-nas", "debugger-only"], missing: [] } },
   ]);
-  assert.deepEqual(pi.active, ["codemode", "read", "my_tool"]);
+  assert.deepEqual(pi.active, ["codemode", "read", "bash", "my_tool"]);
 
   // Twice: pi rebuilds the options for every prompt.
   for (let i = 0; i < 2; i++) {
     const options = promptOptions();
     pi.emit("before_agent_start", { systemPromptOptions: options });
-    assert.equal(options.customPrompt, getScenario("work-request-triage").systemPrompt);
+    assert.equal(options.customPrompt, getScenario("debugger").systemPrompt);
     assert.deepEqual(
       options.skills.map((s) => s.name),
       // "personal" is an external skill the scenario does not include.
-      ["shared", "synology-nas", "triage-only"],
+      ["shared", "synology-nas", "debugger-only"],
     );
     // Only the extension tool's guideline; read's (built-in) stays out.
     assert.deepEqual(options.sections, { rules: "- Use my_tool for X" });
@@ -269,11 +269,11 @@ test("project skills with a scenario: added to the scenario's (also another scen
   const { ext } = await installed();
   const pi = fakePi({ scenario: "code-writer" }, [ext]);
   pi.emit("session_start");
-  pi.hear(PROJECT_CHANNEL, { project: { name: "p", dir: "/p" }, block: "", skills: ["triage-only", "personal"] });
-  assert.deepEqual(pi.skills, { skills: ["shared", "synology-nas", "writer-only", "triage-only", "personal"], missing: [] });
+  pi.hear(PROJECT_CHANNEL, { project: { name: "p", dir: "/p" }, block: "", skills: ["debugger-only", "personal"] });
+  assert.deepEqual(pi.skills, { skills: ["shared", "synology-nas", "writer-only", "debugger-only", "personal"], missing: [] });
   const options = promptOptions();
   pi.emit("before_agent_start", { systemPromptOptions: options });
-  assert.deepEqual(options.skills.map((s) => s.name), ["shared", "synology-nas", "writer-only", "triage-only", "personal"]);
+  assert.deepEqual(options.skills.map((s) => s.name), ["shared", "synology-nas", "writer-only", "debugger-only", "personal"]);
 });
 
 test("project skills: an empty include leaves no skills", () => {
@@ -284,13 +284,13 @@ test("project skills: an empty include leaves no skills", () => {
 });
 
 test("skillActive: scenario rules, project includes, union", () => {
-  const scenario = { name: "code-writer", known: ["code-writer", "work-request-triage"], include: new Set(["ext-in"]) };
+  const scenario = { name: "code-writer", known: ["code-writer", "debugger"], include: new Set(["ext-in"]) };
   const on = (rules: object, name: string, dir: string) => skillActive({ skillsDir: SKILLS, ...rules }, name, dir);
   assert.equal(on({}, "x", "/anywhere/x"), true);
-  assert.equal(on({ scenario }, "t", join(SKILLS, "work-request-triage", "t")), false);
+  assert.equal(on({ scenario }, "t", join(SKILLS, "debugger", "t")), false);
   assert.equal(on({ scenario }, "ext", "/ext/ext"), false);
   assert.equal(on({ scenario }, "ext-in", "/ext/ext-in"), true);
-  assert.equal(on({ scenario, project: new Set(["t"]) }, "t", join(SKILLS, "work-request-triage", "t")), true);
+  assert.equal(on({ scenario, project: new Set(["t"]) }, "t", join(SKILLS, "debugger", "t")), true);
   assert.equal(on({ project: new Set(["t"]) }, "shared", join(SKILLS, "shared")), false);
   assert.equal(on({ project: new Set(["t"]) }, "t", "/ext/t"), true);
 });
@@ -342,13 +342,13 @@ test("scenarioActiveTools: built-ins are the scenario's, extension tools stay", 
 });
 
 test("keepSkill drops only other scenarios' folders under the skills dir", () => {
-  const known = ["code-writer", "work-request-triage"];
+  const known = ["code-writer", "debugger"];
   const keep = (dir: string) => keepSkill(dir, SKILLS, "code-writer", known);
   assert.equal(keep(join(SKILLS, "shared")), true);
   assert.equal(keep(join(SKILLS, "synology", "x")), true);
   assert.equal(keep(join(SKILLS, "code-writer", "x")), true);
-  assert.equal(keep(join(SKILLS, "work-request-triage", "x")), false);
-  assert.equal(keep("/elsewhere/work-request-triage/x"), true);
+  assert.equal(keep(join(SKILLS, "debugger", "x")), false);
+  assert.equal(keep("/elsewhere/debugger/x"), true);
   assert.equal(keep(SKILLS), true);
 });
 
@@ -422,10 +422,10 @@ test("registerMcpServer failing (e.g. MCP replaced): a warning, not an error", a
 });
 
 test("pi-agent.scenario entry: once per scenario, none without one or for an unknown one", () => {
-  const pi = fakePi({ scenario: "work-request-triage" });
+  const pi = fakePi({ scenario: "debugger" });
   pi.emit("session_start");
   pi.emit("session_start", { reason: "resume" });
-  assert.deepEqual(pi.entries.filter((e) => e.customType === ENTRY.scenario).map((e) => e.data), [{ version: 1, name: "work-request-triage" }]);
+  assert.deepEqual(pi.entries.filter((e) => e.customType === ENTRY.scenario).map((e) => e.data), [{ version: 1, name: "debugger" }]);
   const none = fakePi({});
   none.emit("session_start");
   assert.equal(none.entries.length, 0);
@@ -452,7 +452,7 @@ test("setup rule: /resume switches to the recorded scenario; startup mismatch is
     }
   };
   // /resume into a code-writer session from a process started with another scenario.
-  const resumed = fakePi({ scenario: "work-request-triage" }, [], "", SKILLS, { hasUI: true });
+  const resumed = fakePi({ scenario: "debugger" }, [], "", SKILLS, { hasUI: true });
   resumed.entries.push(recorded);
   resumed.emit("session_start", { reason: "resume" });
   assert.deepEqual(resumed.announced[0], { channel: SCENARIO_CHANNEL, data: { name: "code-writer" } });
@@ -460,7 +460,7 @@ test("setup rule: /resume switches to the recorded scenario; startup mismatch is
   assert.equal(resumed.entries.length, 1);
 
   // startup (pi -c / --session) with another scenario, or none: error and exit.
-  for (const flags of [{ scenario: "work-request-triage" }, {}]) {
+  for (const flags of [{ scenario: "debugger" }, {}]) {
     const pi = fakePi(flags);
     pi.entries.push(recorded);
     quiet(() => pi.emit("session_start", { reason: "startup" }));
@@ -469,11 +469,11 @@ test("setup rule: /resume switches to the recorded scenario; startup mismatch is
   }
 
   // --allow-setup-change: switch, or drop it (recorded as none).
-  const switched = fakePi({ scenario: "work-request-triage", "allow-setup-change": true as unknown as string });
+  const switched = fakePi({ scenario: "debugger", "allow-setup-change": true as unknown as string });
   switched.entries.push(recorded);
   switched.emit("session_start", { reason: "startup" });
   assert.equal(switched.shutdown, false);
-  assert.deepEqual(switched.entries[1]!.data, { version: 1, name: "work-request-triage" });
+  assert.deepEqual(switched.entries[1]!.data, { version: 1, name: "debugger" });
   const dropped = fakePi({ "allow-setup-change": true as unknown as string });
   dropped.entries.push(recorded);
   dropped.emit("session_start", { reason: "startup" });

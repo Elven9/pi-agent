@@ -81,13 +81,13 @@ test("--allow-setup-change reaches the project extension too", async () => {
 });
 
 test("scenario-profile before project: no error", async () => {
-  const run = await startSession([scenario, project], { scenario: "work-request-triage" });
+  const run = await startSession([scenario, project], { scenario: "debugger" });
   assert.equal(run.shutdown, false);
   assert.deepEqual(run.entries.map((e) => e.customType), [ENTRY.scenario]);
 });
 
 test("project before scenario-profile under --scenario: error entry and shutdown", async () => {
-  const run = await startSession([project, scenario], { scenario: "work-request-triage" });
+  const run = await startSession([project, scenario], { scenario: "debugger" });
   assert.equal(run.shutdown, true);
   assert.equal(run.entries[0].customType, ENTRY.error);
   assert.match((run.entries[0].data as { message: string }).message, /must load before the project extension/);

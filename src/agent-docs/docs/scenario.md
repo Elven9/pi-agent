@@ -10,8 +10,6 @@ the skills. Run one with `--scenario <name>`. Without `--scenario`, pi behaves a
   process). It frames the problem, weighs options and records what is settled; it does not
   change code. Its skills are started by you only (`/skill:design-docs` for versioned design docs
   and component plans); it suggests one when it fits, e.g. when the cwd already has design docs.
-- `work-request-triage`: turn raw text (chat, email, ticket) into categorized tasks with
-  extracted fields and open questions. Read-only. Pass the text as the message.
 - `debugger`: investigate a bug: gather facts, or propose its potential root cause when asked.
   Reads the code, never changes it.
 

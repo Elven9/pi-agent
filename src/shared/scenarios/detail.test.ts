@@ -12,5 +12,5 @@ test("detailErrors reports paths under /detail", () => {
 });
 
 test("getScenario rejects unknown names", () => {
-  assert.throws(() => getScenario("nope"), /Unknown scenario "nope" \(known: work-request-triage, code-writer, the-sculptor, debugger\)/);
+  assert.throws(() => getScenario("nope"), /Unknown scenario "nope" \(known: code-writer, the-sculptor, debugger\)/);
 });
