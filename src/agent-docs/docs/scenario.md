@@ -6,9 +6,10 @@ the skills. Run one with `--scenario <name>`. Without `--scenario`, pi behaves a
 ## Pick a scenario
 
 - `code-writer`: write or change code and tests in the cwd. Use it for implementation tasks.
-- `the-sculptor`: design partner. It discusses a problem and proposes solutions, records what
-  is settled in design docs (`doc/<version>-design.md`, `doc/plan/<version>/<component>.md`) on
-  its own, and does not change code. Use it before you implement.
+- `the-sculptor`: design partner for any area (system design, interfaces, data, infra,
+  process). It frames the problem, weighs options and records what is settled; it does not
+  change code. Its skills are started by you only (`/skill:design-docs` for versioned design docs
+  and component plans); it suggests one when it fits, e.g. when the cwd already has design docs.
 - `work-request-triage`: turn raw text (chat, email, ticket) into categorized tasks with
   extracted fields and open questions. Read-only. Pass the text as the message.
 - `debugger`: investigate a bug: gather facts, or propose its potential root cause when asked.
