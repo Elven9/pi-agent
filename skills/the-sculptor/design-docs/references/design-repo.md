@@ -1,0 +1,32 @@
+# Layout: design repo
+
+The designs live in their own git repo, separate from the code they change. You run in that
+repo (the working directory); the target repo is only read.
+
+## Files
+
+One folder per design, at the repo root or under a subfolder the user gives
+(e.g. `fetch-engine/` to group designs by target):
+
+```
+[<subfolder>/]<codename>/
+  design.md            main design: header, goal, scope, architecture, plan table
+  plan/<module>.md     one plan per module
+```
+
+- Find existing designs by their `design.md` files (`fd -g design.md`) and read the header of
+  each to see codename, status and base.
+- The plan table in `design.md` links each plan with a relative path (`plan/<module>.md`).
+- Read the target at the commit in `Based on` (`git -C <target> show <sha>:<path>`, or its
+  current `HEAD` when you pin a new base).
+
+## Commits
+
+Commit after each settled change, so the history shows how the design evolved and other designs
+can pin it by commit:
+
+- Stage only files of the design you work on (`git add <codename>/`), never anything else.
+- Conventional commit messages scoped by codename, e.g.
+  `docs(2026-12-amber-falcon): add storage plan`, `docs(2026-12-amber-falcon): settle retry limits`.
+- Do not push, rebase or rewrite history unless the user asks.
+- Tell the user the commit sha after each commit.

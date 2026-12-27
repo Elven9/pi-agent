@@ -31,6 +31,8 @@ export const theSculptor = defineScenario({
   // write is for design records only; no edit, the scenario does not change code.
   tools: ["codemode", "read", "bash", "write"],
   rules,
+  // Work machines only: posts design comments to Synology WorkPlus issues (design-docs issue layout).
+  externalSkills: { include: ["synotool"] },
   detailSchema: Type.Object(
     {
       problem: Type.String({ minLength: 1, description: "The problem as understood: goal and what done means" }),

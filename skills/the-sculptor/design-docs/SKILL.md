@@ -36,7 +36,7 @@ Every main design opens with this header:
 
 ## Start or continue
 
-1. Look for existing designs (see Layout). If there are none, or the user asks for a new one,
+1. Pick the layout (see Layout) and look for existing designs in it. If there are none, or the user asks for a new one,
    pick a codename and fill in the header.
 2. If designs exist, read the main design and plans of the one in progress (the newest draft,
    unless the user names another) before you change anything. Summarize to the user where the
@@ -47,19 +47,26 @@ Every main design opens with this header:
 
 ## Layout
 
-One folder per design:
+Ask the user which layout to use when starting a design (suggest one if the context makes it
+clear), then read its reference and follow it:
 
-- `doc/<codename>/design.md`: the main design, kept high level. Header (above), goal, division
-  of responsibility, system boundary (in scope / out of scope), architecture (modules, how they
-  connect, the one question each answers), key behaviors and open questions. It has a table
-  linking every module plan (mark the ones not drafted yet).
-- `doc/<codename>/plan/<module>.md`: one plan per module. Sections: Responsibility (what it
-  does and does not do), Interface (exact type and function definitions), Behavior, Errors
-  (error, meaning, what the caller does), Implementation plan and Open Questions. Add sections
-  the module needs.
+| Layout      | Where the design lives                                          | Reference                  |
+| ----------- | --------------------------------------------------------------- | -------------------------- |
+| Design repo | A repo of its own; one folder per design, committed as it grows | `references/design-repo.md` |
+| Issue       | Comments of a GitHub or Synology WorkPlus issue                 | `references/issue.md`       |
 
-If the project already uses a different layout for its design docs (e.g. versioned
-`doc/<version>-design.md`), follow the project and tell the user where it differs from this one.
+Both hold the same content:
+
+- **Main design**: kept high level. Header (above), goal, division of responsibility, system
+  boundary (in scope / out of scope), architecture (modules, how they connect, the one question
+  each answers), key behaviors and open questions. It has a table linking every module plan
+  (mark the ones not drafted yet).
+- **Module plans**: one per module. Sections: Responsibility (what it does and does not do),
+  Interface (exact type and function definitions), Behavior, Errors (error, meaning, what the
+  caller does), Implementation plan and Open Questions. Add sections the module needs.
+
+If the working directory already has design docs in another layout (e.g. versioned
+`doc/<version>-design.md`), continue in that layout and tell the user where it differs.
 
 ## Do not write
 
