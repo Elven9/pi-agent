@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.19.0](https://github.com/Elven9/pi-agent/compare/v0.18.0...v0.19.0) (2026-12-27)
+
+
+### ⚠ BREAKING CHANGES
+
+* **prompts:** the first argument is a design folder or issue URL instead of a plan version.
+* **skills:** design-docs no longer writes doc/<version>-design.md and doc/plan/<version>/.
+
+### Features
+
+* **prompts:** lead-code-writer can fast-merge or open a PR ([e0b71c7](https://github.com/Elven9/pi-agent/commit/e0b71c7091ceef78f376cccc3b2499b3b852a0f8))
+* **prompts:** lead-code-writer implements a design on a feature branch ([a02d9c3](https://github.com/Elven9/pi-agent/commit/a02d9c379428eea74b7f5dc1126ac17cff9e914e))
+* **scenarios:** the-sculptor may commit and publish design records ([880d3fb](https://github.com/Elven9/pi-agent/commit/880d3fb5432fbcf0b0cf847e2ed3dfe88f777e41))
+* **skills:** design-docs names designs by codename and records their base ([13f119d](https://github.com/Elven9/pi-agent/commit/13f119d4cc023586c8eb5fb794740c00deca827a))
+* **skills:** design-docs supports a design-repo layout and an issue layout ([c6db761](https://github.com/Elven9/pi-agent/commit/c6db7616826eac67442f0037c5e2c7db2f4cd872))
+
 ## [0.18.0](https://github.com/Elven9/pi-agent/compare/v0.17.0...v0.18.0) (2026-12-22)
 
 
