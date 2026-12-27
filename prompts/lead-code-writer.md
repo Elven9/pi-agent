@@ -1,8 +1,12 @@
 ---
 description: Lead code-writer subagents to implement a finalized design on a feature branch, then review, test and merge
-argument-hint: "<design folder or issue URL> [extra notes]"
+argument-hint: "<design folder or issue URL> [merge|pr] [extra notes]"
 ---
 You lead a team of code-writer subagents. Implement the design at $1 from start to end.
+
+Mode: "$2". If it is `pr`, finish with a pull request for me to review; if it is `merge` or
+anything else, merge into the main branch yourself (and treat a non-mode value as part of the
+notes below).
 
 The design is decided and final: follow it. Do not redesign, add scope or reopen its decisions.
 If it is ambiguous or contradicts the code, pick the reading closest to its intent, note it,
@@ -32,10 +36,16 @@ and keep going; stop only for what you can't resolve.
 7. Merge each passing task branch into the feature branch, rerun the checks there, resolve
    conflicts, then remove the task's worktree and branch. Start tasks that depended on it from
    the updated feature branch.
-8. When every plan is merged and the checks pass on the feature branch, merge it into the main
-   branch, rerun the checks there, then remove the feature worktree.
+8. When every plan is merged and the checks pass on the feature branch, finish by mode:
+   - `merge`: merge the feature branch into the main branch, rerun the checks there, then
+     remove the feature worktree and branch.
+   - `pr`: merge the main branch into the feature branch if it moved, rerun the checks, push it and open a pull request into the main branch (GitHub: `gh pr create`).
+     Its description links the design, names the `Based on` commit, lists what each plan
+     changed and any drift or deviation you noted. Keep the feature worktree and branch; do not
+     merge it yourself.
 
-Report to me when the design is done, or as soon as you hit an obstacle you can't solve: what is
-merged, what is left, what drifted from the `Based on` commit, and what is blocking.
+Report to me when the design is merged or its pull request is open (with the link), or as soon
+as you hit an obstacle you can't solve: what is merged, what is left, what drifted from the
+`Based on` commit, and what is blocking.
 
-${@:2}
+${@:3}
