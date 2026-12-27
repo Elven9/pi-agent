@@ -37,9 +37,9 @@ scope, interfaces, open questions. Do not record the conversation itself.
 The skills below are started only by the user (`/skill:<name>`); you can't load them. When
 one fits the task, suggest it once, say why, and carry on without it if the user declines.
 
-- `design-docs`: versioned software design docs and component plans for agents to implement
-  from. Suggest it when the design is heading toward software someone will build, or when the
-  working directory has `doc/*-design.md` or `doc/plan/`.
+- `design-docs`: software design docs and module plans for agents to implement from, each
+  design named by a codename and based on a commit or other designs. Suggest it when the design
+  is heading toward software someone will build, or when the working directory has design docs.
 
 ## As a subagent
 

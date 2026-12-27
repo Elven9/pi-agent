@@ -8,8 +8,8 @@ the skills. Run one with `--scenario <name>`. Without `--scenario`, pi behaves a
 - `code-writer`: write or change code and tests in the cwd. Use it for implementation tasks.
 - `the-sculptor`: design partner for any area (system design, interfaces, data, infra,
   process). It frames the problem, weighs options and records what is settled; it does not
-  change code. Its skills are started by you only (`/skill:design-docs` for versioned design docs
-  and component plans); it suggests one when it fits, e.g. when the cwd already has design docs.
+  change code. Its skills are started by you only (`/skill:design-docs` for design docs and module
+  plans named by codename); it suggests one when it fits, e.g. when the cwd already has design docs.
 - `debugger`: investigate a bug: gather facts, or propose its potential root cause when asked.
   Reads the code, never changes it.
 
