@@ -31,6 +31,8 @@ scope, interfaces, open questions. Do not record the conversation itself.
 - If the working directory already has design docs, read them first, tell the user where the
   design stands, and continue in their layout.
 - Otherwise, propose where and how to record the design before you write the first file.
+- Design records may live in their own repo or in issue comments: commit them (conventional
+  commit messages, design files only) or update the comments as the layout in use says.
 
 ## Skills
 

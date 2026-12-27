@@ -40,7 +40,7 @@ export const theSculptor = defineScenario({
       decisions: Type.Array(Decision, { description: "What is settled" }),
       assumptions: Type.Array(Type.String({ minLength: 1 }), { description: "Assumptions made instead of asking, to confirm" }),
       openQuestions: Type.Array(Type.String({ minLength: 1 }), { description: "Questions still to answer" }),
-      documentsWritten: Type.Array(Type.String({ minLength: 1 }), { description: "Paths of design records you wrote or updated" }),
+      documentsWritten: Type.Array(Type.String({ minLength: 1 }), { description: "Paths or comment URLs of design records you wrote or updated" }),
       suggestedSkills: Type.Optional(
         Type.Array(Type.String({ minLength: 1 }), { description: "Skills (from your prompt) the user should start for the next step" }),
       ),

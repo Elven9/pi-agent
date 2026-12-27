@@ -26,6 +26,7 @@ test("the-sculptor is registered without edit", () => {
   assert.deepEqual(theSculptor.tools, ["codemode", "read", "bash", "write"]);
   assert.match(theSculptor.rules ?? "", /^- Never write, edit or generate source code/);
   assert.equal(theSculptor.rules?.split("\n").length, 4);
+  assert.match(theSculptor.rules ?? "", /committing design records/);
   assert.doesNotMatch(theSculptor.systemPrompt, /## Rules/);
 });
 
