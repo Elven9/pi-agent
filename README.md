@@ -67,6 +67,7 @@ it off).
 
 ```sh
 pi --project ~/path/to/project-folder   # project.yaml + AGENTS.md of cwd and parents; pi's context files off
+pi --project git@github.com:acme/mono.git@v1.2:projects/billing   # the same, from a repo pinned to a tag
 pi                                      # pi's own AGENTS.md handling, plus the cwd justfile's commands after them
 ```
 
@@ -329,7 +330,7 @@ The project extension (`src/project/`) adds a project's context to the end of th
 prompt, after the scenario's prompt and skills, as "block B". Design and reasons:
 `docs/project-context-design.md`. It has two sources, both read once at session start:
 
-- `project.yaml` in the `--project` folder. Only
+- `project.yaml` in the `--project` folder (or repository folder). Only
   what the manifest lists is used; nothing is discovered by scanning folders.
 - `AGENTS.md` in the workspace and in each of its parent folders, up to the filesystem root
   (no depth limit, like pi), outermost first so the workspace's own file comes last. No
@@ -423,7 +424,7 @@ project is, and each type has its own keys (any other key is an error):
 | `type` | Keys |
 |---|---|
 | `local` | `dir`: the folder with `project.yaml` |
-| `github`, `gitlab` | `repo` (URL), `tag`, optional `path` (folder in the repo with `project.yaml`) |
+| `github`, `gitlab` | `repo` (https or ssh URL), `tag`, optional `path` (folder in the repo with `project.yaml`) |
 
 ```json
 "project": { "type": "local", "dir": "/Users/me/projects/billing" }
@@ -456,6 +457,23 @@ listed workflow and doc at that commit, through the logged-in `gh` / `glab` CLI 
 `glab api` with `--hostname` from the URL, so GitHub Enterprise and self-hosted GitLab work).
 Nothing is cloned; auth is whatever `gh auth login` / `glab auth login` set up.
 
+`repo` may be an https URL or an SSH remote (`ssh://git@host/owner/repo`, `git@host:owner/repo.git`).
+An SSH remote is read through the same API as its https URL (`https://<host>/<path>`; the user
+and SSH port are dropped), so it is the same project as the https form.
+
+The same remote works as a flag, without settings: `--project [github:|gitlab:]<repo>@<tag>[:<path>]`.
+
+```sh
+pi --project https://github.com/acme/mono@v1.2:projects/billing
+pi --project git@gitlab.example.com:group/sub/billing.git@v1.4.0
+pi --project gitlab:git@git.corp.io:group/billing@v1.4.0   # host name has neither github nor gitlab
+```
+
+The tag (required) starts at the first `@` after the host, since repository paths have none, so a
+tag may contain `/` or `@`; `:<path>` starts at the first `:` after it (tag names can't have
+one). The provider is `github` / `gitlab` when the host name contains that word, else give the
+prefix. A remote from the flag has no `worktreeDir`; the worktree extension uses its default.
+
 The agent reads the workflows and docs with the `project_read` tool (path relative to the
 repo root, `offset`/`limit` for long files), registered by the extension and active only with
 a remote project. With a remote project it is registered with
@@ -468,7 +486,7 @@ The extension also splits the system prompt into two cached blocks, A (prompt, s
 B (project), so A's cache is shared across projects. On an OAuth account the `cpa` proxy
 rearranges the prompt and markers anyway (see the design doc).
 
-To try it, start pi with `--project <dir>`; `/project` shows the sections and sizes.
+To try it, start pi with `--project <dir>` (or `--project <repo>@<tag>`); `/project` shows the sections and sizes.
 
 ## Updating pi
 

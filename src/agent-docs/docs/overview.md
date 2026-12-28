@@ -16,6 +16,7 @@ Print one with `pi --pi-agent-docs <topic>`:
 | Flag | Use it to |
 |---|---|
 | `--project <dir>` | Load the `project.yaml` in `<dir>` into the system prompt. |
+| `--project <repo-url>@<tag>[:<path>]` | Same, from a GitHub/GitLab repo pinned to a tag (https or ssh URL). |
 | `--scenario <name>` | Use that scenario's system prompt, tools and skills. |
 | `--tags <a,b>` | Tag the session (metadata only; the model never sees it). |
 | `--pi-agent-docs [topic]` | Print these docs and exit. |

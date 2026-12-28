@@ -7,8 +7,17 @@ prompt. It reads a workflow or doc file only when the task matches.
 ## Use a project
 
 ```sh
-pi --project ./path/to/project-folder          # this run only
+pi --project ./path/to/project-folder                              # this run only
+pi --project https://github.com/org/repo@v1.2.0                    # a repo pinned to a tag
+pi --project git@github.com:org/repo.git@v1.2.0:projects/billing   # ssh remote, project in a subfolder
+pi --project gitlab:https://git.example.com/group/repo@v1.2.0      # host name says neither: give the provider
 ```
+
+- Remote form: `[github:|gitlab:]<repo-url>@<tag>[:<path>]`. `<repo-url>` is https,
+  `ssh://user@host/path` or `user@host:path`; the tag is required; `:<path>` is the folder with
+  `project.yaml` (default: the repo root).
+- The provider comes from the host name (`github` / `gitlab` in it); otherwise prefix
+  `github:` or `gitlab:`.
 
 Or set it once in `settings.json` (`~/.pi/agent/settings.json` or `.pi/settings.json`):
 
@@ -22,7 +31,8 @@ Or set it once in `settings.json` (`~/.pi/agent/settings.json` or `.pi/settings.
   `pi --pi-agent-docs worktree`.
 - A relative `dir` is resolved against the cwd pi runs in, not the settings file. `~` is not
   expanded.
-- `github` / `gitlab` read the repo at the tag through the logged-in `gh` / `glab` (nothing is
+- `repo` in settings may also be an ssh remote; it is read as its https URL.
+- A remote project (flag or `github` / `gitlab`) reads the repo at the tag through the logged-in `gh` / `glab` (nothing is
   cloned). The agent then reads workflows and docs with the `project_read` tool.
 - With a project, pi's own AGENTS.md/CLAUDE.md discovery is turned off. The `AGENTS.md` files
   of the cwd and every parent folder (up to `/`) are added instead, outermost first.

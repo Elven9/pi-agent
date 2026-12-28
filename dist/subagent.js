@@ -1625,7 +1625,7 @@ function registerLeader(pi, options) {
         Type5.Unsafe({ type: "string", enum: names, description: "Scenario the subagent runs; leave out for a general pi agent" })
       ),
       task: Type5.String({ description: "The complete task: goal, context, constraints, what to report" }),
-      project: Type5.Optional(Type5.String({ description: "Project folder (--project) for the subagent" })),
+      project: Type5.Optional(Type5.String({ description: "Project (--project) for the subagent: a folder, or <repo-url>@<tag>[:<path>] for a repository pinned to a tag" })),
       model: Type5.Optional(
         Type5.String({ description: "Exact provider/id of the model to run on, e.g. anthropic/claude-sonnet-4-5; default: your own model" })
       ),

@@ -438,7 +438,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
         Type.Unsafe<string>({ type: "string", enum: names, description: "Scenario the subagent runs; leave out for a general pi agent" }),
       ),
       task: Type.String({ description: "The complete task: goal, context, constraints, what to report" }),
-      project: Type.Optional(Type.String({ description: "Project folder (--project) for the subagent" })),
+      project: Type.Optional(Type.String({ description: "Project (--project) for the subagent: a folder, or <repo-url>@<tag>[:<path>] for a repository pinned to a tag" })),
       model: Type.Optional(
         Type.String({ description: "Exact provider/id of the model to run on, e.g. anthropic/claude-sonnet-4-5; default: your own model" }),
       ),

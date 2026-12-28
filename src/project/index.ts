@@ -16,6 +16,7 @@ import {
 import { loadJustCommands } from "../shared/just.ts";
 import {
   execCli,
+  parseProjectFlag,
   parseRepo,
   projectFolder,
   projectPath,
@@ -106,7 +107,9 @@ export function createProjectContext(options: ProjectContextOptions = {}) {
   return function projectContext(pi: ExtensionAPI) {
     pi.registerFlag(PROJECT_FLAG, {
       type: "string",
-      description: "Folder with project.yaml: adds its rules, commands, CLI tools, workflows and docs to the system prompt",
+      description:
+        "Project to load: a folder with project.yaml, or a repository pinned to a tag, [github:|gitlab:]<repo-url>@<tag>[:<path>] " +
+        "(https or ssh URL). Adds its rules, commands, CLI tools, workflows and docs to the system prompt",
     });
     /** --allow-setup-change, owned by the scenario-profile extension (sent before our session_start). */
     let allowSetupChange = false;
@@ -199,13 +202,14 @@ export function createProjectContext(options: ProjectContextOptions = {}) {
     pi.registerTool({ ...readTool, exposure });
 
     pi.on("session_start", async (event, ctx) => {
-      const dir = pi.getFlag(PROJECT_FLAG);
+      const flag = pi.getFlag(PROJECT_FLAG);
       worktreeDir = undefined;
       try {
-        // The process's project: the flag wins; otherwise the project entry in settings.json, if any.
-        const flagDir = typeof dir === "string" && dir !== "" ? resolve(ctx.cwd, dir) : undefined;
-        const setting = flagDir === undefined ? projectSetting(pi.getSettings()) : undefined;
-        const current: ProjectIdentity | undefined = flagDir !== undefined ? { kind: "local", dir: flagDir } : setting && settingIdentity(setting, ctx.cwd);
+        // The process's project: the flag (a folder or a remote) wins; otherwise the project entry in settings.json, if any.
+        const fromFlag = typeof flag === "string" && flag !== "" ? parseProjectFlag(flag) : undefined;
+        const setting = fromFlag === undefined ? projectSetting(pi.getSettings()) : undefined;
+        const chosen = fromFlag ?? setting;
+        const current: ProjectIdentity | undefined = chosen && settingIdentity(chosen, ctx.cwd);
         // The session's setup is fixed (shared/session-setup.ts): recorded project vs the process's.
         const recordedEntry = sessionProject(ctx.sessionManager.getEntries());
         const recorded = recordedEntry && sourceIdentity(recordedEntry.source);
@@ -225,10 +229,8 @@ export function createProjectContext(options: ProjectContextOptions = {}) {
           if (ctx.hasUI && (!current || projectKey(current) !== projectKey(recorded!))) {
             ctx.ui.notify(`[pi-agent] Project ${recordedEntry!.name} (${projectLabel(recorded!)}), as recorded in this session`, "info");
           }
-        } else if (flagDir !== undefined) {
-          project = await loadProject(flagDir);
         } else {
-          project = setting ? await loadProjectFrom(await settingSource(setting, ctx.cwd, run)) : undefined;
+          project = chosen ? await loadProjectFrom(await settingSource(chosen, ctx.cwd, run)) : undefined;
         }
         // Relative: against a local project's folder, else the cwd.
         if (usesSetting && setting?.worktreeDir) worktreeDir = resolveFrom(project?.dir ?? ctx.cwd, setting.worktreeDir);

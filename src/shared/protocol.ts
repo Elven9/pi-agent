@@ -21,8 +21,9 @@ export interface ScenarioSelected {
 }
 
 /**
- * Project extension CLI flag: folder with `project.yaml` (`pi --project <dir>`). Wins over the
- * remote project in settings.json (`project`, see project-source.ts).
+ * Project extension CLI flag: folder with `project.yaml` (`pi --project <dir>`) or a repository
+ * pinned to a tag (`pi --project <repo-url>@<tag>[:<path>]`, see `parseProjectFlag` in
+ * project-source.ts). Wins over the project entry in settings.json (`project`).
  */
 export const PROJECT_FLAG = "project";
 

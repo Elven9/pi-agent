@@ -4,7 +4,7 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import {
-  CliError, parseRepo, projectFolder, projectPath, projectSetting, remoteSource, settingSource, type CliRunner,
+  CliError, hostProvider, parseProjectFlag, parseRepo, projectFolder, projectPath, projectSetting, remoteSource, settingSource, type CliRunner,
 } from "./project-source.ts";
 import { loadProjectFrom, renderProjectSections } from "./project.ts";
 
@@ -37,7 +37,8 @@ test("projectSetting: absent, valid, and every kind of invalid", () => {
   // Keys of another type are unknown, not a confusing union error.
   assert.throws(() => projectSetting({ project: { ...ok, dir: "x" } }), /:\n\/dir is not a known key$/);
   assert.throws(() => projectSetting({ project: { ...ok, repo: "acme/proj" } }), /\/repo must be a repository URL/);
-  assert.throws(() => projectSetting({ project: { ...ok, repo: "ssh://git@github.com/acme/proj" } }), /http\(s\) URL/);
+  assert.throws(() => projectSetting({ project: { ...ok, repo: "git://github.com/acme/proj" } }), /\/repo must be an http\(s\) or ssh URL/);
+  assert.throws(() => projectSetting({ project: { ...ok, repo: "ssh://git:pw@github.com/acme/proj" } }), /credentials/);
   assert.throws(() => projectSetting({ project: { ...ok, repo: "https://github.com/acme" } }), /<owner>\/<repo> for GitHub/);
   assert.throws(() => projectSetting({ project: { ...ok, repo: "https://x:y@github.com/acme/proj" } }), /credentials/);
 });
@@ -63,6 +64,57 @@ test("settingSource: a relative local dir is resolved against cwd", async () => 
   assert.equal(await source.read("project.yaml"), "version: 1\nname: here\n");
   const absolute = await settingSource({ type: "local", dir }, "/somewhere/else");
   assert.equal(absolute.dir, dir);
+});
+
+test("parseRepo: ssh and scp-like remotes read as their https URL (user and SSH port dropped)", () => {
+  const gh = { repo: "https://github.com/acme/proj", host: "github.com", repoPath: "acme/proj" };
+  for (const repo of ["git@github.com:acme/proj.git", "git@github.com:/acme/proj", "ssh://git@github.com/acme/proj.git", "git+ssh://git@github.com:22/acme/proj"]) {
+    assert.deepEqual(parseRepo({ repo, type: "github", tag: "v1" }), gh, repo);
+  }
+  assert.deepEqual(parseRepo({ repo: "ssh://git@gitlab.example.com:2222/g/sub/proj.git", type: "gitlab", tag: "v1" }), {
+    repo: "https://gitlab.example.com/g/sub/proj",
+    host: "gitlab.example.com",
+    repoPath: "g/sub/proj",
+  });
+  assert.throws(() => parseRepo({ repo: "git@github.com:acme", type: "github", tag: "v1" }), /<owner>\/<repo> for GitHub/);
+  assert.throws(() => parseRepo({ repo: "git@github.com:", type: "github", tag: "v1" }), /has no repository path/);
+});
+
+test("hostProvider: by host name", () => {
+  assert.equal(hostProvider("github.com"), "github");
+  assert.equal(hostProvider("github.acme.com"), "github");
+  assert.equal(hostProvider("gitlab.example.com:8443"), "gitlab");
+  assert.equal(hostProvider("git.example.com"), undefined);
+  assert.equal(hostProvider("github-gitlab.example.com"), undefined);
+});
+
+test("parseProjectFlag: a folder, or <repo>@<tag>[:<path>] with an https, ssh or scp-like repo", () => {
+  assert.deepEqual(parseProjectFlag("./proj"), { type: "local", dir: "./proj" });
+  assert.deepEqual(parseProjectFlag("/abs/me@home"), { type: "local", dir: "/abs/me@home" });
+  assert.deepEqual(parseProjectFlag("github:folder"), { type: "local", dir: "github:folder" });
+  const gh = { type: "github", repo: "https://github.com/acme/mono", tag: "v1.2" };
+  assert.deepEqual(parseProjectFlag("https://github.com/acme/mono@v1.2"), gh);
+  assert.deepEqual(parseProjectFlag("https://github.com/acme/mono@v1.2:projects/billing"), { ...gh, path: "projects/billing" });
+  // A tag with slashes and an @; the path starts at the first ":" after the tag.
+  assert.deepEqual(parseProjectFlag("https://github.com/acme/mono@release/1@x:p"), { ...gh, tag: "release/1@x", path: "p" });
+  // SSH remotes: the @ of the user is before the repository path, so it is not the tag's.
+  assert.deepEqual(parseProjectFlag("git@github.com:acme/mono.git@v1.2"), { ...gh, repo: "git@github.com:acme/mono.git" });
+  assert.deepEqual(parseProjectFlag("ssh://git@github.com:22/acme/mono@v1.2:a/b"), { ...gh, repo: "ssh://git@github.com:22/acme/mono", path: "a/b" });
+  assert.deepEqual(parseProjectFlag("https://gitlab.example.com/g/sub/p@v1"), { type: "gitlab", repo: "https://gitlab.example.com/g/sub/p", tag: "v1" });
+  // An explicit provider for a host whose name says neither.
+  assert.deepEqual(parseProjectFlag("gitlab:git@git.corp.io:g/p@v1"), { type: "gitlab", repo: "git@git.corp.io:g/p", tag: "v1" });
+  assert.deepEqual(parseProjectFlag("github:https://code.corp.io/o/r@v1"), { type: "github", repo: "https://code.corp.io/o/r", tag: "v1" });
+
+  assert.throws(() => parseProjectFlag("https://git.corp.io/o/r@v1"), /^Error: Invalid --project "https:\/\/git\.corp\.io\/o\/r@v1": repo host git\.corp\.io is neither GitHub nor GitLab by name: prefix github: or gitlab:$/);
+  assert.throws(() => parseProjectFlag("https://github.com/acme/mono"), /tag is missing: use <repo>@<tag>\[:<path>\]/);
+  assert.throws(() => parseProjectFlag("git@github.com:acme/mono"), /tag is missing/);
+  assert.throws(() => parseProjectFlag("https://github.com/acme/mono@"), /tag is empty/);
+  assert.throws(() => parseProjectFlag("https://github.com/acme/mono@:p"), /tag is empty/);
+  assert.throws(() => parseProjectFlag("https://github.com/acme/mono@v1:"), /path is empty/);
+  assert.throws(() => parseProjectFlag("https://github.com/acme/mono@v1:../x"), /path \.\.\/x must be a folder inside the repository/);
+  assert.throws(() => parseProjectFlag("https://github.com/acme@v1"), /repo must be <host>\/<owner>\/<repo> for GitHub/);
+  assert.throws(() => parseProjectFlag("https://github.com"), /repo has no repository path/);
+  assert.throws(() => parseProjectFlag("ftp://github.com/acme/mono@v1"), /repo must be an http\(s\) or ssh URL/);
 });
 
 test("parseRepo: host and path; GitLab allows subgroups", () => {

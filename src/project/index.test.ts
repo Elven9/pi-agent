@@ -320,6 +320,53 @@ test("--project wins over settings.json project (not even read)", async () => {
   await assert.rejects(pi.tool(PROJECT_READ, { path: "x" }), /no remote project/);
 });
 
+test("--project <repo>@<tag>: a remote project from the flag, over settings.json; ssh is the same project as https", async () => {
+  for (const flag of ["https://github.com/acme/proj@v1.0.0", "git@github.com:acme/proj.git@v1.0.0", "github:ssh://git@github.com/acme/proj@v1.0.0"]) {
+    const calls: string[][] = [];
+    const pi = fakePi({ project: flag }, await tmp({}), [], { settings: { project: { bogus: true } }, run: fakeGh(REMOTE_FILES, calls) });
+    await pi.emit("session_start");
+    assert.equal(pi.shutdown, false, flag);
+    assert.equal(promptSections(pi).project, "name: remote-demo");
+    assert.equal(pi.exposure(PROJECT_READ), "codemode");
+    assert.ok(pi.active.includes(PROJECT_READ));
+    assert.ok(calls.length > 0 && calls.every((c) => c[0] === "gh" && c[3] === "github.com"));
+    assert.deepEqual(pi.entries.map((e) => e.data), [
+      { version: 1, name: "remote-demo", source: { kind: "remote", provider: "github", repo: "https://github.com/acme/proj", tag: "v1.0.0", commit: COMMIT } },
+    ]);
+    // No worktreeDir from the flag: the worktree extension uses its default.
+    assert.equal((pi.announced[0] as { worktreeDir?: string }).worktreeDir, undefined);
+  }
+
+  // A session recorded with the https repo at another tag: the ssh flag is the same project.
+  const resumed = fakePi({ project: "git@github.com:acme/proj@v1.0.0" }, await tmp({}), [], { run: fakeGh(REMOTE_FILES) });
+  resumed.entries.push({
+    customType: ENTRY.project,
+    data: { version: 1, name: "remote-demo", source: { kind: "remote", provider: "github", repo: "https://github.com/acme/proj", tag: "v0.9.0", commit: COMMIT } },
+  });
+  await resumed.emit("session_start", { reason: "startup" });
+  assert.equal(resumed.shutdown, false);
+  assert.equal((resumed.entries[1]!.data as { source: { tag: string } }).source.tag, "v1.0.0");
+});
+
+test("--project <repo> without a tag, or an unknown host: error entry and shutdown, nothing fetched", async () => {
+  const run: CliRunner = async () => assert.fail("gh must not run");
+  const error = console.error;
+  console.error = () => {};
+  try {
+    for (const [flag, message] of [
+      ["https://github.com/acme/proj", /^Invalid --project "https:\/\/github\.com\/acme\/proj": tag is missing/],
+      ["git@git.corp.io:o/r@v1", /host git\.corp\.io is neither GitHub nor GitLab by name: prefix github: or gitlab:/],
+    ] as const) {
+      const pi = fakePi({ project: flag }, await tmp({}), [], { run });
+      await pi.emit("session_start");
+      assert.equal(pi.shutdown, true);
+      assert.match((pi.entries[0]!.data as { message: string }).message, message);
+    }
+  } finally {
+    console.error = error;
+  }
+});
+
 test("invalid settings.json project or a missing tag: error entry and shutdown", async () => {
   const bad = fakePi({}, await tmp({}), [], { settings: { project: { repo: "x", type: "github" } }, run: fakeGh({}) });
   await bad.emit("session_start");

@@ -270,7 +270,7 @@ TypeBox schema, strict:
 
 ### Wiring
 
-- Order: `--project <dir>`, then the `project` entry in settings.json (see "Project source").
+- Order: `--project <dir | repo@tag[:path]>`, then the `project` entry in settings.json (see "Project source").
 - A missing or invalid manifest is an error entry, and pi shuts down.
 - `src/shared/project.ts`: schema, loading and rendering, used by the project extension. YAML
   via the `yaml` package.
@@ -287,6 +287,17 @@ first and decides the allowed keys (errors name only that type's keys):
 - `github` / `gitlab`: a repository pinned to a tag: `repo` URL, `tag`, and optionally
   `path` (the folder with `project.yaml`, so a repository can hold several projects sharing
   its tags; every read is under it and all project paths stay relative to it).
+
+`--project` takes either form: a folder, or `[github:|gitlab:]<repo>@<tag>[:<path>]`
+(`parseProjectFlag`), turned into the same setting as an entry (without `worktreeDir`). A value
+with a URL scheme (`https://`, `ssh://`, …) or the scp-like `user@host:` start is a remote;
+anything else is a folder. The tag starts at the first `@` after the host (repository paths
+have none), the path at the first `:` after the tag (git tag names can't contain `:`). The
+provider comes from the host name (`github` / `gitlab` in it) unless prefixed.
+
+`repo` (entry or flag) may be https or an SSH remote (`ssh://user@host[:port]/path`,
+`user@host:path`). Reads go through the host's API, so an SSH remote is normalized to
+`https://<host>/<path>` (user and SSH port dropped): the same project identity as the https URL.
 
 `--project` wins over the entry. Every project file is read through one
 `ProjectSource` (`src/shared/project-source.ts`): a local folder, or the logged-in `gh` /

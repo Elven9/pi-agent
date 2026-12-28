@@ -7,8 +7,8 @@ import { Value } from "typebox/value";
 /**
  * Where a project's files come from (docs/project-context-design.md, "Project source"): a local
  * folder (`--project <dir>`, or a `local` `project` entry in pi's
- * settings.json) or a GitHub/GitLab repository pinned to a tag (a `github` / `gitlab` entry),
- * read through the logged-in `gh` / `glab` CLI. Every project file is read through
+ * settings.json) or a GitHub/GitLab repository pinned to a tag (`--project <repo>@<tag>[:<path>]`,
+ * or a `github` / `gitlab` entry), read through the logged-in `gh` / `glab` CLI. Every project file is read through
  * `ProjectSource.read`: `project.yaml`, the path checks, and the `project_read` tool.
  */
 
@@ -21,7 +21,10 @@ const remoteSchema = <T extends "github" | "gitlab">(type: T) =>
   Type.Object(
     {
       type: Type.Literal(type),
-      /** Repository URL, e.g. https://github.com/owner/repo or https://gitlab.example.com/group/sub/repo. */
+      /**
+       * Repository URL, e.g. https://github.com/owner/repo or https://gitlab.example.com/group/sub/repo;
+       * an SSH remote (ssh://git@host/owner/repo, git@host:owner/repo.git) is read as https://host/owner/repo.
+       */
       repo: Line,
       /** Tag the project is pinned to. Resolved to a commit once per session. */
       tag: Line,
@@ -114,6 +117,15 @@ export function localSource(dir: string): ProjectSource {
  * The `project` entry from pi's merged settings; undefined without one. Throws when invalid.
  * `type` is checked first, so the errors are about the keys of that type only.
  */
+/** Where a project setting came from, for its error messages: `invalid("/repo", "must ...")`. */
+export interface SettingOrigin {
+  invalid(key: string, why: string): Error;
+}
+
+const SETTINGS_ORIGIN: SettingOrigin = {
+  invalid: (key, why) => new Error(`Invalid "${PROJECT_SETTING}" in settings.json: ${key} ${why}`),
+};
+
 export function projectSetting(settings: unknown): ProjectSetting | undefined {
   const raw = (settings as Record<string, unknown> | undefined)?.[PROJECT_SETTING];
   if (raw === undefined) return undefined;
@@ -148,33 +160,104 @@ export async function settingSource(setting: ProjectSetting, cwd: string, run: C
 }
 
 /** The setting's project folder, normalized; undefined for the repository root. */
-export function projectFolder(setting: RemoteSetting): string | undefined {
+export function projectFolder(setting: RemoteSetting, origin: SettingOrigin = SETTINGS_ORIGIN): string | undefined {
   if (setting.path === undefined) return undefined;
   const path = setting.path.trim();
   if (path === "." || path === "/") return undefined;
   const folder = projectPath(path);
-  if (folder === undefined) {
-    throw new Error(`Invalid "${PROJECT_SETTING}" in settings.json: /path ${setting.path} must be a folder inside the repository`);
-  }
+  if (folder === undefined) throw origin.invalid("/path", `${setting.path} must be a folder inside the repository`);
   return folder;
 }
 
-/** Host and repository path from the setting's URL. */
-export function parseRepo(setting: RemoteSetting): { repo: string; host: string; repoPath: string } {
-  const bad = (why: string) => new Error(`Invalid "${PROJECT_SETTING}" in settings.json: /repo ${why}`);
-  let url: URL;
-  try {
-    url = new URL(setting.repo);
-  } catch {
-    throw bad(`must be a repository URL (https://<host>/<path>), got ${JSON.stringify(setting.repo)}`);
+/** scp-like SSH remote: `user@host:path` (git's short form; the user is required here). */
+const SCP_REMOTE = /^[^@/:\s]+@([^@/:\s]+):(.*)$/;
+
+/**
+ * Host and repository path from the setting's URL: http(s), `ssh://[user@]host[:port]/path` or
+ * scp-like `user@host:path`. An SSH remote is read through the host's API like its https URL,
+ * so its user and port are dropped (the SSH port is not the API's).
+ */
+export function parseRepo(setting: RemoteSetting, origin: SettingOrigin = SETTINGS_ORIGIN): { repo: string; host: string; repoPath: string } {
+  const bad = (why: string) => origin.invalid("/repo", why);
+  const forms = "https://<host>/<path>, ssh://<user>@<host>/<path> or <user>@<host>:<path>";
+  let host: string;
+  let rawPath: string;
+  const scp = SCP_REMOTE.exec(setting.repo);
+  if (scp && !/^[a-z][a-z0-9+.-]*:\/\//i.test(setting.repo)) {
+    [, host, rawPath] = scp as unknown as [string, string, string];
+  } else {
+    let url: URL;
+    try {
+      url = new URL(setting.repo);
+    } catch {
+      throw bad(`must be a repository URL (${forms}), got ${JSON.stringify(setting.repo)}`);
+    }
+    const ssh = url.protocol === "ssh:" || url.protocol === "git+ssh:";
+    if (!ssh && url.protocol !== "https:" && url.protocol !== "http:") throw bad(`must be an http(s) or ssh URL (${forms})`);
+    if (url.search || url.hash || url.password || (url.username && !ssh)) throw bad("must not have a query, fragment or credentials");
+    host = ssh ? url.hostname : url.host;
+    rawPath = url.pathname;
   }
-  if (url.protocol !== "https:" && url.protocol !== "http:") throw bad("must be an http(s) URL");
-  if (url.search || url.hash || url.username || url.password) throw bad("must not have a query, fragment or credentials");
-  const path = url.pathname.replace(/^\/+|\/+$/g, "").replace(/\.git$/, "");
+  if (host === "") throw bad("has no host");
+  const path = rawPath.replace(/^\/+|\/+$/g, "").replace(/\.git$/, "");
   const segments = path.split("/");
   if (path === "" || segments.some((s) => s === "")) throw bad("has no repository path");
-  if (setting.type === "github" && segments.length !== 2) throw bad("must be https://<host>/<owner>/<repo> for GitHub");
-  return { repo: `https://${url.host}/${path}`, host: url.host, repoPath: path };
+  if (setting.type === "github" && segments.length !== 2) throw bad("must be <host>/<owner>/<repo> for GitHub");
+  return { repo: `https://${host}/${path}`, host, repoPath: path };
+}
+
+/** Provider a repository host belongs to: github or gitlab by name; undefined when the name says neither (or both). */
+export function hostProvider(host: string): Provider | undefined {
+  const github = /github/i.test(host);
+  const gitlab = /gitlab/i.test(host);
+  return github === gitlab ? undefined : github ? "github" : "gitlab";
+}
+
+/** Remote forms of `--project`: a URL with a scheme, or scp-like `user@host:`. */
+const URL_REMOTE = /^[a-z][a-z0-9+.-]*:\/\//i;
+
+/**
+ * The project the `--project` flag selects, as a setting: a folder (`local`), or a repository
+ * pinned to a tag, `[github:|gitlab:]<repo>@<tag>[:<path>]` where `<repo>` is an https, ssh
+ * or scp-like (`git@host:owner/repo`) remote. The tag starts at the first `@` after the host
+ * (repository paths have none), the path at the first `:` after it (tags can't have one).
+ * Without a `github:`/`gitlab:` prefix the provider comes from the host name. Throws when invalid.
+ */
+export function parseProjectFlag(value: string): ProjectSetting {
+  const origin: SettingOrigin = {
+    invalid: (key, why) => new Error(`Invalid --project ${JSON.stringify(value)}: ${key.replace(/^\//, "")} ${why}`),
+  };
+  const prefix = /^(github|gitlab):(.*)$/.exec(value);
+  const rest = prefix && (URL_REMOTE.test(prefix[2]!) || SCP_REMOTE.test(prefix[2]!)) ? prefix[2]! : value;
+  const given = rest === value ? undefined : (prefix![1] as Provider);
+  // Where the repository path starts: after a URL's authority, or after scp-like `user@host:`.
+  let start: number;
+  if (URL_REMOTE.test(rest)) {
+    const authority = rest.indexOf("//") + 2;
+    const slash = rest.indexOf("/", authority);
+    if (slash === -1) throw origin.invalid("/repo", "has no repository path");
+    start = slash;
+  } else if (SCP_REMOTE.test(rest)) {
+    start = rest.indexOf(":") + 1;
+  } else {
+    return { type: "local", dir: value };
+  }
+  const at = rest.indexOf("@", start);
+  if (at === -1) throw origin.invalid("/tag", "is missing: use <repo>@<tag>[:<path>]");
+  const colon = rest.indexOf(":", at);
+  const repo = rest.slice(0, at);
+  const tag = colon === -1 ? rest.slice(at + 1) : rest.slice(at + 1, colon);
+  const path = colon === -1 ? undefined : rest.slice(colon + 1);
+  if (tag.trim() === "") throw origin.invalid("/tag", "is empty: use <repo>@<tag>[:<path>]");
+  if (path !== undefined && path.trim() === "") throw origin.invalid("/path", "is empty: leave out the \":\" for the repository root");
+  // The host only, to pick the provider; parseRepo checks the whole URL.
+  const host = parseRepo({ type: "gitlab", repo, tag }, origin).host;
+  const type = given ?? hostProvider(host);
+  if (!type) throw origin.invalid("/repo", `host ${host} is neither GitHub nor GitLab by name: prefix github: or gitlab:`);
+  const setting: RemoteSetting = { type, repo, tag, ...(path !== undefined && { path }) };
+  parseRepo(setting, origin);
+  projectFolder(setting, origin);
+  return setting;
 }
 
 /** Runs a CLI and returns its stdout; rejects with `CliError` when it fails. */

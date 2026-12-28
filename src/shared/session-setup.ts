@@ -48,7 +48,7 @@ export interface ScenarioEntry {
 export type ProjectEntrySource =
   /** A local folder (`--project`, or settings.json `type: local`): its absolute path. */
   | { kind: "local"; dir: string }
-  /** A repository pinned to a tag (settings.json `github` / `gitlab`), at the commit the tag had. */
+  /** A repository pinned to a tag (`--project <repo>@<tag>`, or settings.json `github` / `gitlab`), at the commit the tag had. */
   | { kind: "remote"; provider: "github" | "gitlab"; repo: string; path?: string; tag: string; commit: string };
 
 /** `pi-agent.project`: the project (project.yaml) the session runs with; `name: null`: none (after --allow-setup-change). */
