@@ -151,6 +151,9 @@ One envelope for both directions:
 - Delivery uses `pi.sendMessage(..., { deliverAs: "followUp", triggerTurn: true })`: an idle
   leader starts a turn; a busy leader gets it after the current turn. Results pending at the
   same time are delivered together.
+- A result waiting in the inbox (the child is gone, the leader still busy, e.g. retrying a
+  request while its API restarts) is not lost from view: `subagent_get`, `subagent_grep` and
+  `/agent` show it, marked `not delivered yet`, and the widget keeps a `waiting` row for it.
 
 ## Kill and failure
 
@@ -299,7 +302,9 @@ script's `// intent:` comment (tool-ref's `scriptIntent()`); other tools show
 ```
 
 Plus a count at the right end of the footer's first line (cwd, branch, session name), dimmed
-like it: `🤖 2 busy · 1 starting`. Both cleared when no child is alive. pi has one footer, so the
+like it: `🤖 2 busy · 1 starting`. A result waiting for a busy leader keeps a row
+(`✓ a3 review  waiting  …  failed · delivered when the leader is idle`) and counts as `waiting`.
+Both cleared when no child is alive and no result is waiting. pi has one footer, so the
 footer is shared with the tags extension (tags left of the cwd) through `src/shared/footer.ts`;
 outside the TUI the count is a `setStatus` status.
 

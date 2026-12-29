@@ -188,12 +188,12 @@ export function liveHeader(c: LiveView, now: number): string {
   return `${c.id} · ${c.scenario} · ${c.state} · running ${formatDuration(now - c.startedAt)}`;
 }
 
-/** Widget rows, one per live child, capped at WIDGET_ROWS with a `+k more` row. */
+/** Widget rows, one per live child (and per result waiting for delivery, state `waiting`), capped at WIDGET_ROWS with a `+k more` row. */
 export function widgetLines(children: readonly LiveView[], now: number): string[] {
   if (children.length === 0) return [];
   const width = Math.max(...children.map((c) => c.scenario.length));
   const rows = children.map((c) => {
-    const mark = c.state === "busy" ? "●" : "◌";
+    const mark = c.state === "busy" ? "●" : c.state === "waiting" ? "✓" : "◌";
     return `${mark} ${c.id} ${c.scenario.padEnd(width)}  ${c.state.padEnd(8)} ${formatDuration(now - c.startedAt).padStart(6)}  ${c.line}`;
   });
   if (rows.length <= WIDGET_ROWS) return rows;

@@ -15,6 +15,7 @@ import {
   grepResults,
   liveHeader,
   livePage,
+  type LiveView,
   noResultPage,
   MAX_IDS,
   resultContent,
@@ -203,7 +204,30 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
     const items = inbox.splice(0);
     const wake = items.some((i) => i.wake);
     items.forEach((item, i) => pi.sendMessage(message(item.result), i === items.length - 1 && wake ? { triggerTurn: true } : undefined));
+    updateUI();
   };
+
+  /**
+   * A result in the inbox: the child is gone but its result is not a message yet (the leader is
+   * busy, e.g. retrying a failed request). Lookups and the display show it meanwhile.
+   */
+  const waiting = (n: number): ResultDetails | undefined => inbox.find((i) => i.result.agentId === agentId(n))?.result;
+
+  /** Inbox results as display rows (state `waiting`). */
+  const waitingViews = (): LiveView[] =>
+    inbox.map(({ result: r }) => ({
+      id: r.agentId,
+      scenario: scenarioLabel(r.scenario),
+      state: "waiting",
+      task: r.task,
+      startedAt: r.startedAt,
+      line: `${statusLabel(r)} · delivered when the leader is idle`,
+      progress: [],
+    }));
+
+  /** A recorded result, else one waiting in the inbox. */
+  const resultOf = (n: number, r: { result?: ResultDetails; end?: ResultDetails } | undefined): ResultDetails | undefined =>
+    r?.result ?? r?.end ?? waiting(n);
 
   /** The count at the right end of the footer's cwd line (TUI), else a status. */
   const setStatus = (c: ExtensionContext, text: string | undefined) => {
@@ -213,7 +237,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
 
   const updateUI = () => {
     if (closing || !ctx?.hasUI) return;
-    const views = manager.views();
+    const views = [...manager.views(), ...waitingViews()];
     try {
       // Grey like the footer.
       const dim = (l: string) => ctx!.ui.theme.fg("dim", l);
@@ -518,9 +542,10 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
         if (live) return `${liveHeader(live, now())} (no result yet)`;
         const r = idx.get(n);
         if (!r) return `${agentId(n)}: no such subagent on this branch`;
-        const result = r.result ?? r.end;
-        if (!result) return `${agentId(n)} (${r.start.scenario}): no result recorded`;
-        return formatGet(result, params);
+        const result = resultOf(n, r);
+        if (!result) return `${agentId(n)} (${scenarioLabel(r.start.scenario)}): no result recorded`;
+        const text = formatGet(result, params);
+        return r.result || r.end ? text : `${text}\n(not delivered yet: it also arrives as a [subagent ${agentId(n)}] message when you are idle)`;
       });
       return text(out.join("\n\n"));
     },
@@ -546,7 +571,10 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
         throw new Error(`Invalid pattern: ${(err as Error).message}`);
       }
       const only = params.ids && new Set(params.ids.map(parseAgentId).filter((n) => n !== undefined));
-      const results = [...index(c)].filter(([n, r]) => r.result && (!only || only.has(n))).map(([, r]) => r.result!);
+      const results = [...index(c)].flatMap(([n, r]) => {
+        const result = r.result ?? waiting(n);
+        return result && (!only || only.has(n)) ? [result] : [];
+      });
       return text(formatGrep(grepResults(results, re, params.context ?? 0)));
     },
   } as ToolDefinition<TSchema>);
@@ -557,8 +585,11 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
     const live = manager.view(id);
     if (live) return { title: liveHeader(live, now()), ...livePage(live, now()), live: true };
     const r = index(c).get(id);
-    const result = r?.result ?? r?.end;
-    if (result) return { title: resultHeader(result), ...resultPage(result), live: false };
+    const result = resultOf(id, r);
+    if (result) {
+      const title = r?.result || r?.end ? resultHeader(result) : `${resultHeader(result)} · not delivered yet`;
+      return { title, ...resultPage(result), live: false };
+    }
     if (r) return { title: `${agentId(id)} · ${scenarioLabel(r.start.scenario)}`, ...noResultPage(r.start.task), live: false };
     return { title: agentId(id), lines: ["no such subagent on this branch"], live: false };
   };
@@ -600,7 +631,10 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
         } catch (err) {
           return notifyError(new Error(`Invalid pattern: ${(err as Error).message}`));
         }
-        const results = [...index(c).values()].flatMap((r) => (r.result ? [r.result] : []));
+        const results = [...index(c)].flatMap(([n, r]) => {
+          const result = r.result ?? waiting(n);
+          return result ? [result] : [];
+        });
         ids = grepResults(results, re).hits.map((h) => parseAgentId(h.resultId)!).reverse();
         title = `/agent grep ${arg}`;
         start = ids.length - 1;

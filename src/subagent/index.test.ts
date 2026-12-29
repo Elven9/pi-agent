@@ -274,6 +274,32 @@ test("a result that arrives while the leader is busy waits for the run to settle
   session.dispose();
 });
 
+test("a result waiting for a busy leader shows in subagent_get and subagent_grep before it is delivered", async () => {
+  const { session, faux, sessionManager, children } = await makeSession();
+  faux.setResponses([call("subagent_spawn", { task: "flaky api job" }, "s1"), fauxAssistantMessage(fauxText("ok"))]);
+  await session.prompt("go");
+  faux.setResponses([
+    // The child dies mid-turn (e.g. its API went away): its result waits in the inbox.
+    () => {
+      children.get(1)!.exitNow({ code: 1, signal: null });
+      return call("subagent_get", { ids: ["a1"] }, "g1");
+    },
+    call("subagent_grep", { pattern: "flaky" }, "g2"),
+    fauxAssistantMessage(fauxText("checked")),
+    fauxAssistantMessage(fauxText("got it")),
+  ]);
+  await session.prompt("status?");
+  await until(() => faux.getPendingResponseCount() === 0);
+  await new Promise((r) => setTimeout(r, 50));
+  const results = session.messages.filter((m: any) => m.role === "toolResult").map((m: any) => m.content[0].text);
+  assert.match(results.at(-2)!, /^──── a1 · general · failed · /);
+  assert.match(results.at(-2)!, /not delivered yet: it also arrives as a \[subagent a1\] message when you are idle/);
+  assert.match(results.at(-1)!, /^a1 · general · failed/);
+  // Delivered once the run settled.
+  assert.equal(sessionManager.getBranch().filter((e: any) => e.customType === ENTRY.result).length, 1);
+  session.dispose();
+});
+
 test("session end: children are stopped, results go to subagent-end entries, the next start turns them into messages", async () => {
   const first = await makeSession();
   first.faux.setResponses([

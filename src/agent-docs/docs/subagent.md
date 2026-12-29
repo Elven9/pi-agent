@@ -17,7 +17,8 @@ A subagent works in the background and reports once; its result lands in the lea
 | `subagent_grep(pattern, ids?, context?)` | Finds results by regex, newest first. |
 
 - Results arrive by themselves as `[subagent a3] <scenario> · <status> · <duration> · <cost>` messages and
-  start a new turn when the leader is idle. Do not poll or wait for them.
+  start a new turn when the leader is idle. Do not poll or wait for them. While you are busy, a
+  finished subagent's result is already shown by `subagent_get` (marked `not delivered yet`).
 - Statuses: `ok` and `error` from the subagent; `failed` (crashed or stopped without a result),
   `killed` and `aborted` (the leader session ended) written by the leader. The header adds
   `· restart of a2` and `· started by user` when they apply; a subagent the user starts is announced
@@ -32,7 +33,8 @@ A subagent works in the background and reports once; its result lands in the lea
 
 - A widget above the editor shows each running subagent's state and what it is doing (the
   `// intent:` line of its codemode scripts, else the tool and its input); the end of the footer's
-  cwd line shows a count (`🤖 2 busy`).
+  cwd line shows a count (`🤖 2 busy`). A finished subagent whose result waits for the leader
+  to be idle stays listed as `waiting`.
 - A result row shows the task (cut with `...` when long); `/agent a3` (or a click on the row in
   fullscreen mode) opens the whole result.
   Display only: never in the model's context or the session.

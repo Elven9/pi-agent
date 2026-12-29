@@ -116,6 +116,9 @@ test("widgetLines and statusText", () => {
   assert.equal(many[4], "+3 more (/agent)");
   assert.equal(statusText([]), undefined);
   assert.equal(statusText([live("a1", "busy"), live("a2", "busy"), live("a3", "spawning")]), "🤖 2 busy · 1 starting");
+  // A result waiting for a busy leader.
+  assert.deepEqual(widgetLines([live("a4", "waiting")], 5_000), ["✓ a4 review  waiting      5s  a4 line"]);
+  assert.equal(statusText([live("a1", "busy"), live("a4", "waiting")]), "🤖 1 busy · 1 waiting");
 });
 
 test("formatGet: numbered lines, ranges and the character cap", () => {
