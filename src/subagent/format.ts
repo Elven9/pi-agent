@@ -79,6 +79,21 @@ export function userStartContent(start: { id: string; scenario?: string; task: s
   ].join("\n");
 }
 
+/**
+ * How to fill `send_to_leader`'s `detail`: with a scenario its JSON Schema, else any object. Shared
+ * by the task prompt and the resident system prompt section, so both show the schema the same way.
+ */
+export function detailLines(scenario: Scenario | undefined): string[] {
+  if (!scenario) return ["- detail: optional structured result (an object)"];
+  return [
+    `- detail: optional structured result; when given it must match this JSON Schema (${scenario.detailKind}):`,
+    "",
+    "```json",
+    JSON.stringify(scenario.detailSchema, null, 2),
+    "```",
+  ];
+}
+
 /** The prompt a child gets: the task, then how to report back. */
 export function taskPrompt(agent: string, task: string, scenario: Scenario | undefined): string {
   const lines = [
@@ -89,18 +104,8 @@ export function taskPrompt(agent: string, task: string, scenario: Scenario | und
     `When you are done, call the ${SEND_TO_LEADER} tool exactly once:`,
     '- status: "ok" when the task is done, "error" when you could not do it',
     "- summary: the outcome in a few sentences; it is what the leader reads first",
+    ...detailLines(scenario),
   ];
-  if (scenario) {
-    lines.push(
-      `- detail: optional structured result; when given it must match this JSON Schema (${scenario.detailKind}):`,
-      "",
-      "```json",
-      JSON.stringify(scenario.detailSchema, null, 2),
-      "```",
-    );
-  } else {
-    lines.push("- detail: optional structured result (an object)");
-  }
   lines.push("", "You cannot ask the leader questions: decide yourself and state your assumptions in the summary.");
   return lines.join("\n");
 }
