@@ -1,6 +1,6 @@
-import { join } from "node:path";
 import { ENTRY as SHARED_ENTRY } from "../shared/protocol.ts";
 import { ENTRY, type EndRecord, type ResultDetails, type StartRecord, agentId, messageId } from "./protocol.ts";
+import { findChildSessionFile, residentStartId, residentStartOf } from "./resident-records.ts";
 
 /** The parts of a session entry the index reads (pi's `SessionEntry` is structurally wider). */
 export interface EntryLike {
@@ -54,14 +54,16 @@ export function indexBranch(entries: readonly EntryLike[]): SubagentIndex {
  * number: the `childSessionFile` of a result or end record when it exists, else the file named
  * after the recorded `childSessionId` in `subagentsDir` (`<timestamp>_<id>.jsonl`, the child may have
  * ended before the leader learnt its path). `exists`/`list` are the file system (tests inject).
- * Subagents without a file that exists are left out.
+ * Residents (`subagent-resident-start`, any leader session id) are found by their
+ * `childSessionId` and listed in agent order with the tasks. Subagents without a file that
+ * exists are left out.
  */
 export function childSessionFiles(
   entries: readonly EntryLike[],
   subagentsDir: string | undefined,
   fs: { exists(path: string): boolean; list(dir: string): string[] },
 ): Array<{ agentId: string; file: string }> {
-  const starts = new Map<number, StartRecord>();
+  const starts = new Map<number, { childSessionId?: string }>();
   const files = new Map<number, string>();
   const note = (r: ResultDetails) => {
     if (r.childSessionFile) files.set(numberOf(r.agentId), r.childSessionFile);
@@ -70,6 +72,10 @@ export function childSessionFiles(
     if (isStart(e)) starts.set(e.data.id, e.data);
     else if (isEnd(e)) note(e.data.result);
     else if (isResult(e)) note(e.details);
+    else {
+      const resident = residentStartOf(e);
+      if (resident && !starts.has(resident.id)) starts.set(resident.id, resident);
+    }
   }
   let listed: string[] | undefined;
   const out: Array<{ agentId: string; file: string }> = [];
@@ -78,18 +84,23 @@ export function childSessionFiles(
     if (file && !fs.exists(file)) file = undefined;
     if (!file && start.childSessionId && subagentsDir) {
       listed ??= fs.list(subagentsDir);
-      const name = listed.find((n) => n.endsWith(`_${start.childSessionId}.jsonl`));
-      if (name && fs.exists(join(subagentsDir, name))) file = join(subagentsDir, name);
+      file = findChildSessionFile(start.childSessionId, subagentsDir, listed, fs);
     }
     if (file) out.push({ agentId: agentId(id), file });
   }
   return out;
 }
 
-/** Highest agent number in the whole session file (all branches), so IDs are never reused. */
+/**
+ * Highest agent number in the whole session file (all branches), tasks and residents alike (any
+ * leader session id), so IDs are never reused.
+ */
 export function maxAgentId(entries: readonly EntryLike[]): number {
   let max = 0;
-  for (const e of entries) if (isStart(e)) max = Math.max(max, e.data.id);
+  for (const e of entries) {
+    if (isStart(e)) max = Math.max(max, e.data.id);
+    else max = Math.max(max, residentStartId(e) ?? 0);
+  }
   return max;
 }
 

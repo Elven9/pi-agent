@@ -292,100 +292,6 @@ function detailErrors(scenario, detail) {
   return schemaErrors(scenario.detailSchema, detail).map((e) => `/detail${e.startsWith("/ ") ? e.slice(1) : e}`);
 }
 
-// src/subagent/protocol.ts
-var SUBAGENT_ENV = "PI_AGENT_SUBAGENT";
-var SUBAGENT_COMMAND_ENV = "PI_AGENT_SUBAGENT_COMMAND";
-var SEND_TO_LEADER = "send_to_leader";
-var TOOL = {
-  spawn: "subagent_spawn",
-  kill: "subagent_kill",
-  restart: "subagent_restart",
-  get: "subagent_get",
-  grep: "subagent_grep"
-};
-var ENTRY2 = {
-  start: "subagent-start",
-  end: "subagent-end",
-  result: "subagent-result",
-  /** Custom message (in context): a subagent the user started, so the model knows about it. */
-  userStart: "subagent-user-start"
-};
-var USAGE_KIND = "subagent";
-var UI_KEY = "subagents";
-var THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
-var agentId = (n) => `a${n}`;
-function parseAgentId(text2) {
-  const m = /^\s*a?(\d+)\s*$/i.exec(text2);
-  if (!m) return void 0;
-  const n = Number(m[1]);
-  return n > 0 ? n : void 0;
-}
-var seq = 0;
-function messageId(now = Date.now()) {
-  return `msg_${now.toString(36)}_${(++seq).toString(36)}`;
-}
-
-// src/subagent/child.ts
-var PARAMETERS = Type4.Object({
-  status: Type4.Unsafe({
-    type: "string",
-    enum: ["ok", "error"],
-    description: '"ok" when the task is done, "error" when you could not do it'
-  }),
-  summary: Type4.String({ description: "The outcome in a few sentences; the leader reads it first" }),
-  detail: Type4.Optional(
-    Type4.Object(
-      {},
-      { additionalProperties: true, description: "Structured result; must follow the result format given in the task" }
-    )
-  )
-});
-function registerChild(pi, env = process.env) {
-  createCodemodeExtension({ mode: "only" })(pi);
-  const link = parentLinkFromEnv(env);
-  if (link) {
-    pi.on("session_start", (_event, ctx) => {
-      if (!sessionParentLink(ctx.sessionManager.getEntries())) pi.appendEntry(ENTRY.parent, link);
-    });
-  }
-  let scenario;
-  pi.events.on(SCENARIO_CHANNEL, (data) => {
-    try {
-      scenario = getScenario(data.name);
-    } catch {
-      scenario = void 0;
-    }
-  });
-  pi.registerTool({
-    name: SEND_TO_LEADER,
-    label: "Send to leader",
-    description: "Send the result of your task to the leader that started you. Call it exactly once, when you are done; the leader cannot answer questions.",
-    parameters: PARAMETERS,
-    exposure: "model-only",
-    async execute(_id, params) {
-      if (params.detail !== void 0 && scenario) {
-        const errors = detailErrors(scenario, params.detail);
-        if (errors.length) {
-          throw new Error(`Invalid detail:
-${errors.join("\n")}
-Fix detail to match the result format and call ${SEND_TO_LEADER} again.`);
-        }
-      }
-      const body = {
-        status: params.status,
-        summary: params.summary,
-        ...params.detail !== void 0 && { detail: params.detail, ...scenario && { detailKind: scenario.detailKind } }
-      };
-      return {
-        content: [{ type: "text", text: "Sent to the leader." }],
-        details: { body },
-        // Done: no further model request after this tool batch.
-        terminate: true
-      };
-    }
-  });
-}
-
 // src/tool-ref/format.ts
 var SUMMARY_CHARS = 100;
 var PATH_TOOLS = /* @__PURE__ */ new Set(["read", "edit", "write"]);
@@ -415,6 +321,73 @@ function inputSummary(ref) {
   if (ref.toolName === CODEMODE && typeof input.code === "string") return oneLine(scriptStart(input.code));
   if (PATH_TOOLS.has(ref.toolName) && typeof input.path === "string") return oneLine(input.path);
   return oneLine(JSON.stringify(input));
+}
+
+// src/subagent/protocol.ts
+var SUBAGENT_ENV = "PI_AGENT_SUBAGENT";
+var SUBAGENT_COMMAND_ENV = "PI_AGENT_SUBAGENT_COMMAND";
+var SUBAGENT_KIND_ENV = "PI_AGENT_SUBAGENT_KIND";
+var SUBAGENT_ID_ENV = "PI_AGENT_SUBAGENT_ID";
+var SUBAGENT_LABEL_ENV = "PI_AGENT_SUBAGENT_LABEL";
+var SEND_TO_LEADER = "send_to_leader";
+var TOOL = {
+  spawn: "subagent_spawn",
+  kill: "subagent_kill",
+  restart: "subagent_restart",
+  get: "subagent_get",
+  grep: "subagent_grep",
+  /** Residents: a leader message to a resident. */
+  send: "subagent_send",
+  /** Residents: stop the current turn, keep the agent. */
+  abort: "subagent_abort",
+  /** Residents and running tasks, for finding them again after compaction. */
+  list: "subagent_list"
+};
+var ENTRY2 = {
+  start: "subagent-start",
+  end: "subagent-end",
+  result: "subagent-result",
+  /** Custom message (in context): a subagent the user started, so the model knows about it. */
+  userStart: "subagent-user-start"
+};
+var USAGE_KIND = "subagent";
+var UI_KEY = "subagents";
+var THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+var agentId = (n) => `a${n}`;
+function parseAgentId(text2) {
+  const m = /^\s*a?(\d+)\s*$/i.exec(text2);
+  if (!m) return void 0;
+  const n = Number(m[1]);
+  return n > 0 ? n : void 0;
+}
+var seq = 0;
+function messageId(now = Date.now()) {
+  return `msg_${now.toString(36)}_${(++seq).toString(36)}`;
+}
+var RESIDENT_ENTRY = {
+  /** custom entry (out of context): a resident was spawned */
+  start: "subagent-resident-start",
+  /** custom entry: a leader message was handed to the resident */
+  send: "subagent-resident-send",
+  /** custom entry: the resident ended for good (killed | failed) */
+  end: "subagent-resident-end",
+  /** custom entry: an agent message not delivered at session end; becomes a message at next start */
+  pending: "subagent-resident-pending",
+  /** custom message (in context): one message from a resident, or a notice about it */
+  message: "subagent-message"
+};
+var MAX_RESIDENTS = 30;
+var RESIDENT_IDLE_MS = 3e5;
+var LABEL_MAX = 32;
+var residentMessageId = (id, n) => `a${id}.${n}`;
+function parseMessageRef(text2) {
+  const m = /^\s*a?(\d+)(?:\.(\d+))?\s*$/i.exec(text2);
+  if (!m) return void 0;
+  const id = Number(m[1]);
+  if (!(id > 0)) return void 0;
+  if (m[2] === void 0) return { id };
+  const n = Number(m[2]);
+  return n > 0 ? { id, n } : void 0;
 }
 
 // src/subagent/cost.ts
@@ -590,6 +563,16 @@ function userStartContent(start) {
     "Its result arrives later as a message like the subagents you start."
   ].join("\n");
 }
+function detailLines(scenario) {
+  if (!scenario) return ["- detail: optional structured result (an object)"];
+  return [
+    `- detail: optional structured result; when given it must match this JSON Schema (${scenario.detailKind}):`,
+    "",
+    "```json",
+    JSON.stringify(scenario.detailSchema, null, 2),
+    "```"
+  ];
+}
 function taskPrompt(agent, task, scenario) {
   const lines = [
     `Task from your leader (you are subagent ${agent}${scenario ? `, scenario ${scenario.name}` : ""}):`,
@@ -598,19 +581,9 @@ function taskPrompt(agent, task, scenario) {
     "",
     `When you are done, call the ${SEND_TO_LEADER} tool exactly once:`,
     '- status: "ok" when the task is done, "error" when you could not do it',
-    "- summary: the outcome in a few sentences; it is what the leader reads first"
+    "- summary: the outcome in a few sentences; it is what the leader reads first",
+    ...detailLines(scenario)
   ];
-  if (scenario) {
-    lines.push(
-      `- detail: optional structured result; when given it must match this JSON Schema (${scenario.detailKind}):`,
-      "",
-      "```json",
-      JSON.stringify(scenario.detailSchema, null, 2),
-      "```"
-    );
-  } else {
-    lines.push("- detail: optional structured result (an object)");
-  }
   lines.push("", "You cannot ask the leader questions: decide yourself and state your assumptions in the summary.");
   return lines.join("\n");
 }
@@ -660,23 +633,14 @@ function noResultPage(task) {
 function liveHeader(c, now) {
   return `${c.id} \xB7 ${c.scenario} \xB7 ${c.state} \xB7 running ${formatDuration(now - c.startedAt)}`;
 }
-function widgetLines(children, now) {
-  if (children.length === 0) return [];
-  const width = Math.max(...children.map((c) => c.scenario.length));
-  const rows = children.map((c) => {
-    const mark = c.state === "busy" ? "\u25CF" : c.state === "waiting" ? "\u2713" : "\u25CC";
-    return `${mark} ${c.id} ${c.scenario.padEnd(width)}  ${c.state.padEnd(8)} ${formatDuration(now - c.startedAt).padStart(6)}  ${c.line}`;
-  });
-  if (rows.length <= WIDGET_ROWS) return rows;
-  return [...rows.slice(0, WIDGET_ROWS - 1), `+${rows.length - WIDGET_ROWS + 1} more (/agent)`];
-}
-function statusText(children) {
-  if (children.length === 0) return void 0;
+function statusText(children, residents = []) {
   const counts = /* @__PURE__ */ new Map();
   for (const c of children) {
     const word = c.state === "spawning" ? "starting" : c.state;
     counts.set(word, (counts.get(word) ?? 0) + 1);
   }
+  addResidentCounts(counts, residents);
+  if (counts.size === 0) return void 0;
   return `\u{1F916} ${[...counts].map(([w, n]) => `${n} ${w}`).join(" \xB7 ")}`;
 }
 function livePage(c, now) {
@@ -714,39 +678,357 @@ ${text2}${note}`;
 function compilePattern(pattern) {
   return new RegExp(pattern, /[A-Z]/.test(pattern) ? "" : "i");
 }
-function grepResults(results, re, context = 0) {
-  const hits = [];
-  let total = 0;
-  let omitted = 0;
-  for (const d of [...results].reverse()) {
-    const lines = resultLines(d);
-    const matched = lines.flatMap((l, i) => re.test(l) ? [i] : []);
-    if (matched.length === 0) continue;
-    const keep = /* @__PURE__ */ new Set();
-    let shown = 0;
-    for (const i of matched) {
-      if (shown >= GREP_PER_AGENT || total >= GREP_TOTAL) {
-        omitted++;
-        continue;
-      }
-      shown++;
-      total++;
-      for (let j = Math.max(0, i - context); j <= Math.min(lines.length - 1, i + context); j++) keep.add(j);
-    }
-    if (keep.size === 0) continue;
-    hits.push({
-      resultId: d.resultId,
-      header: resultHeader(d),
-      matches: [...keep].sort((a, b) => a - b).map((i) => ({ line: i + 1, text: oneLine(lines[i], GREP_LINE_CHARS) }))
-    });
-  }
-  return { hits, omitted };
-}
 function formatGrep(r) {
   if (r.hits.length === 0) return "No matches.";
   const out = r.hits.flatMap((h) => [h.header, ...h.matches.map((m) => `  ${m.line}: ${m.text}`)]);
   if (r.omitted) out.push(`(${r.omitted} more matches left out; narrow the pattern or pass ids)`);
   return out.join("\n");
+}
+var RESIDENT_ROW_STATES = /* @__PURE__ */ new Set(["spawning", "waking", "busy", "idle", "stopping"]);
+function residentWord(state) {
+  if (state === "spawning" || state === "waking") return "starting";
+  if (state === "hibernated") return "asleep";
+  if (state === "killed" || state === "failed") return void 0;
+  return state;
+}
+var RESIDENT_WORDS = ["busy", "starting", "idle", "stopping", "asleep"];
+function addResidentCounts(counts, residents) {
+  const by = /* @__PURE__ */ new Map();
+  for (const r of residents) {
+    const word = residentWord(r.state);
+    if (word) by.set(word, (by.get(word) ?? 0) + 1);
+  }
+  for (const word of RESIDENT_WORDS) {
+    const n = by.get(word);
+    if (n) counts.set(word, (counts.get(word) ?? 0) + n);
+  }
+}
+var residentRowName = (r) => r.label ?? `(${r.scenario})`;
+function roughDuration(ms) {
+  const s = Math.max(0, Math.round(ms / 1e3));
+  return s < 60 ? `${s}s` : formatDuration(Math.round(s / 60) * 6e4).replace(/m00s$/, "m");
+}
+function taskRow(c, now) {
+  const mark = c.state === "busy" ? "\u25CF" : c.state === "waiting" ? "\u2713" : "\u25CC";
+  return { mark, id: c.id, name: c.scenario, state: c.state, time: formatDuration(now - c.startedAt), line: c.line };
+}
+function residentRow(r, now) {
+  const since = now - r.stateSince;
+  if (r.state === "idle") {
+    return { mark: "\u25CB", id: r.id, name: residentRowName(r), state: "idle", time: roughDuration(since), line: `idle \xB7 hibernates in ${roughDuration(RESIDENT_IDLE_MS - since)}` };
+  }
+  const mark = r.state === "busy" ? "\u25CF" : "\u25CC";
+  return { mark, id: r.id, name: residentRowName(r), state: r.state, time: formatDuration(since), line: r.line };
+}
+function alignRows(rows) {
+  if (rows.length === 0) return [];
+  const width = Math.max(...rows.map((r) => r.name.length));
+  return rows.map((r) => `${r.mark} ${r.id} ${r.name.padEnd(width)}  ${r.state.padEnd(8)} ${r.time.padStart(6)}  ${r.line}`);
+}
+function hibernatedRow(residents) {
+  const n = residents.filter((r) => r.state === "hibernated").length;
+  return n ? [`\u{1F4A4} ${n} hibernated resident${n === 1 ? "" : "s"}`] : [];
+}
+function combinedWidgetLines(tasks, residents, now) {
+  const running = residents.filter((r) => RESIDENT_ROW_STATES.has(r.state));
+  const rows = alignRows([...tasks.map((c) => taskRow(c, now)), ...running.map((r) => residentRow(r, now))]);
+  const capped = rows.length <= WIDGET_ROWS ? rows : [...rows.slice(0, WIDGET_ROWS - 1), `+${rows.length - WIDGET_ROWS + 1} more (/agent)`];
+  return [...capped, ...hibernatedRow(residents)];
+}
+function clockTime(ts) {
+  const d = new Date(ts);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+var kindLabel = (kind) => kind === "implicit" ? "reply (implicit)" : kind;
+function residentStatePart(r, live, now) {
+  if (r.end) return r.end.status === "killed" ? `killed by ${r.end.reason}` : "failed";
+  if (!live) return "hibernated";
+  if (live.state === "killed" || live.state === "failed" || live.state === "hibernated") return live.state;
+  return `${live.state} ${roughDuration(now - live.stateSince)}`;
+}
+function residentHeader(r, live, now) {
+  const model = [live?.model ?? r.start.model, live?.thinking ?? r.start.thinking].filter(Boolean).join(" ");
+  const cost = r.messages.findLast((m) => m.costUsd !== void 0)?.costUsd;
+  return [
+    `a${r.start.id}`,
+    ...r.start.label ? [r.start.label] : [],
+    scenarioLabel(r.start.scenario),
+    residentStatePart(r, live, now),
+    ...model ? [model] : [],
+    ...cost !== void 0 ? [formatCost(cost)] : []
+  ].join(" \xB7 ");
+}
+function residentPage(r, live, now) {
+  const t = { lines: [residentHeader(r, live, now)], headings: [], messages: {} };
+  const entries = [...r.sends.map((send) => ({ ts: send.ts, send })), ...r.messages.map((message) => ({ ts: message.ts, message }))];
+  entries.sort((a, b) => a.ts - b.ts);
+  for (const e of entries) {
+    if (e.send) {
+      addSection(t, `\u2192 leader #${e.send.seq} (${e.send.deliver}) ${clockTime(e.ts)}`, e.send.text.split("\n"));
+      continue;
+    }
+    const m = e.message;
+    addSection(t, `\u2190 ${m.messageId} ${kindLabel(m.kind)} ${clockTime(m.ts)}`, m.text.split("\n"));
+    t.messages[m.messageId] = t.headings.at(-1);
+    if (m.detail !== void 0) t.lines.push(`detail${m.detailKind ? ` (${m.detailKind})` : ""}:`, ...JSON.stringify(m.detail, null, 2).split("\n"));
+  }
+  if (entries.length === 0) t.lines.push("", "no messages yet");
+  if (live && !r.end && RESIDENT_ROW_STATES.has(live.state)) {
+    addSection(t, "progress:", live.progress.length === 0 ? [`  ${live.line}`] : live.progress.map((p) => `  ${p}`));
+  }
+  return t;
+}
+var residentName = (d) => d.label ?? scenarioLabel(d.scenario);
+var firstLine = (s) => s.split("\n")[0];
+function messageKindLabel(d) {
+  switch (d.kind) {
+    case "implicit":
+      return "reply (implicit)";
+    case "interrupted":
+      return `interrupted (${firstLine(d.reason ?? "unknown")})`;
+    case "failed":
+      return `failed: ${d.text}`;
+    case "killed":
+      return `killed by ${d.reason ?? "user"}`;
+    default:
+      return d.kind;
+  }
+}
+function residentMessageContent(d) {
+  const head = `[subagent ${d.messageId}] ${residentName(d)} \xB7 `;
+  switch (d.kind) {
+    case "reply":
+    case "implicit": {
+      const lines = [head + messageKindLabel(d), d.text];
+      if (d.detail !== void 0) lines.push(`(detail: ${TOOL.get} ${d.messageId})`);
+      return lines.join("\n");
+    }
+    case "question":
+      return [`${head}question \xB7 answer with ${TOOL.send} ${d.agentId}`, d.text].join("\n");
+    case "interrupted": {
+      const tail = (d.reason ?? "").split("\n").slice(1).join("\n");
+      return [`${head}${messageKindLabel(d)} \xB7 send it a message to continue`, ...tail ? [tail] : []].join("\n");
+    }
+    case "failed":
+      return `${head}${messageKindLabel(d)}; spawn a new resident`;
+    case "killed":
+      return head + messageKindLabel(d);
+  }
+}
+function residentStartedText(id, label, scenario) {
+  return `Started resident ${id} (${label ? `${label}, ` : ""}${scenarioLabel(scenario)}). It stays alive; its replies arrive as [subagent ${id}.N] messages. Message it with ${TOOL.send}; do not poll.`;
+}
+var DELIVERED = {
+  prompt: "prompt",
+  steer: "steered into its current turn",
+  followUp: "queued as follow-up"
+};
+function sentText(id, outcome) {
+  return `Sent to ${id} (${DELIVERED[outcome.deliver]}${outcome.woke ? ", woke it from hibernation" : ""}).`;
+}
+function shortDuration(ms) {
+  return formatDuration(ms).replace(/([mh])00[sm]$/, "$1");
+}
+function listText(items, residents, cap, now) {
+  const rows = items.map((i) => {
+    if (i.kind === "task") return `${i.id} task (${i.scenario}) \xB7 ${i.state} ${shortDuration(now - i.since)}`;
+    const cost = i.costUsd !== void 0 ? ` \xB7 ${formatCost(i.costUsd)}` : "";
+    const plural = i.messages === 1 ? "message" : "messages";
+    return `${i.id} resident ${i.label ? `${i.label} ` : ""}(${i.scenario}) \xB7 ${i.state} ${shortDuration(now - i.since)} \xB7 ${i.messages} ${plural}${cost}`;
+  });
+  return [...rows.length ? rows : ["No residents or running tasks."], `residents: ${residents}/${cap}`].join("\n");
+}
+function numbered(header, all, opts) {
+  const { from, to, lines } = selectLines(all, opts.lines);
+  const width = String(to).length;
+  let text2 = lines.map((l, i) => `${String(from + i).padStart(width)}  ${l}`).join("\n");
+  const max = opts.maxChars ?? DEFAULT_MAX_CHARS;
+  let note = "";
+  if (text2.length > max) {
+    text2 = text2.slice(0, max);
+    note = `
+\u2026 cut at ${max} chars; use lines or maxChars to see more`;
+  }
+  const range = from === 1 && to === all.length ? `${all.length} lines` : `lines ${from}-${to} of ${all.length}`;
+  return `\u2500\u2500\u2500\u2500 ${header} (${range}) \u2500\u2500\u2500\u2500
+${text2}${note}`;
+}
+var NOT_DELIVERED = " (not delivered yet)";
+function messageLines(d) {
+  const lines = d.text.split("\n");
+  if (d.detail !== void 0) lines.push(`detail${d.detailKind ? ` (${d.detailKind})` : ""}:`, ...JSON.stringify(d.detail, null, 2).split("\n"));
+  return lines;
+}
+var messageHeader = (d) => `${d.messageId} \xB7 ${residentName(d)} \xB7 ${messageKindLabel(d)}`;
+function formatResidentGet(r, sends, messages, opts = {}) {
+  const items = [
+    ...sends.map((s) => {
+      const [first = "", ...rest] = s.text.split("\n");
+      return { ts: s.ts, lines: [`\u2192 #${s.seq} (${s.deliver}) ${first}`, ...rest] };
+    }),
+    ...messages.map(({ message: m, undelivered }) => {
+      const [first = "", ...rest] = messageLines(m);
+      return { ts: m.ts, lines: [`\u2190 ${m.messageId} ${messageKindLabel(m)}${undelivered ? NOT_DELIVERED : ""} ${first}`, ...rest] };
+    })
+  ];
+  items.sort((a, b) => a.ts - b.ts);
+  const all = items.flatMap((i) => i.lines);
+  const header = [
+    r.id,
+    ...r.label ? [r.label] : [],
+    scenarioLabel(r.scenario),
+    r.state,
+    ...modelParts(r),
+    ...r.costUsd !== void 0 ? [formatCost(r.costUsd)] : []
+  ].join(" \xB7 ");
+  return numbered(header, all.length ? all : ["(no messages yet)"], opts);
+}
+function formatMessageGet(shown, opts = {}) {
+  const m = shown.message;
+  const header = [messageHeader(m) + (shown.undelivered ? NOT_DELIVERED : ""), new Date(m.ts).toISOString(), ...m.costUsd !== void 0 ? [formatCost(m.costUsd)] : []].join(" \xB7 ");
+  return numbered(header, messageLines(m), opts);
+}
+function grepDocs(docs, re, context = 0) {
+  const hits = [];
+  const perAgent = /* @__PURE__ */ new Map();
+  let total = 0;
+  let omitted = 0;
+  for (const d of [...docs].reverse()) {
+    const matched = d.lines.flatMap((l, i) => re.test(l) ? [i] : []);
+    if (matched.length === 0) continue;
+    const keep = /* @__PURE__ */ new Set();
+    for (const i of matched) {
+      const shown = perAgent.get(d.agent) ?? 0;
+      if (shown >= GREP_PER_AGENT || total >= GREP_TOTAL) {
+        omitted++;
+        continue;
+      }
+      perAgent.set(d.agent, shown + 1);
+      total++;
+      for (let j = Math.max(0, i - context); j <= Math.min(d.lines.length - 1, i + context); j++) keep.add(j);
+    }
+    if (keep.size === 0) continue;
+    hits.push({
+      resultId: d.id,
+      header: d.header,
+      matches: [...keep].sort((a, b) => a - b).map((i) => ({ line: i + 1, text: oneLine(d.lines[i], GREP_LINE_CHARS) }))
+    });
+  }
+  return { hits, omitted };
+}
+
+// src/subagent/child.ts
+var PARAMETERS = Type4.Object({
+  status: Type4.Unsafe({
+    type: "string",
+    enum: ["ok", "error"],
+    description: '"ok" when the task is done, "error" when you could not do it'
+  }),
+  summary: Type4.String({ description: "The outcome in a few sentences; the leader reads it first" }),
+  detail: Type4.Optional(
+    Type4.Object(
+      {},
+      { additionalProperties: true, description: "Structured result; must follow the result format given in the task" }
+    )
+  )
+});
+var RESIDENT_PARAMETERS = Type4.Object({
+  kind: Type4.Unsafe({
+    type: "string",
+    enum: ["reply", "question"],
+    description: `"reply" when you have handled the message, "question" when you need the leader's answer to continue`
+  }),
+  text: Type4.String({ description: "What the leader reads; keep it short" }),
+  detail: Type4.Optional(
+    Type4.Object(
+      {},
+      { additionalProperties: true, description: "Structured result; must follow the result format given in your instructions" }
+    )
+  )
+});
+var RESIDENT_SECTION = "pi-agent-resident";
+function residentSection(who) {
+  const parts2 = [...who.label ? [who.label] : [], ...who.scenario ? [`scenario ${who.scenario.name}`] : []];
+  const name = [who.id ? `resident subagent ${who.id}` : "a resident subagent", ...parts2.length ? [`(${parts2.join(", ")})`] : []].join(" ");
+  const lines = [
+    `You are ${name} working for a leader agent. You stay alive across many messages; your conversation is kept between them.`,
+    "- Every user message comes from the leader.",
+    `- End every turn by calling ${SEND_TO_LEADER} once: kind "reply" when you have handled the message, kind "question" when you need the leader's answer to continue. The answer arrives as the next message.`,
+    "- Keep text short; put structured results in detail.",
+    "- You cannot reach the user."
+  ];
+  if (who.scenario) lines.push(...detailLines(who.scenario));
+  return lines.join("\n");
+}
+function checkDetail(scenario, detail) {
+  if (detail === void 0 || !scenario) return;
+  const errors = detailErrors(scenario, detail);
+  if (errors.length) {
+    throw new Error(`Invalid detail:
+${errors.join("\n")}
+Fix detail to match the result format and call ${SEND_TO_LEADER} again.`);
+  }
+}
+var detailPart = (scenario, detail) => detail !== void 0 ? { detail, ...scenario && { detailKind: scenario.detailKind } } : {};
+var sent = (body) => ({
+  content: [{ type: "text", text: "Sent to the leader." }],
+  details: { body },
+  // Done: no further model request after this tool batch.
+  terminate: true
+});
+function registerChild(pi, env = process.env) {
+  createCodemodeExtension({ mode: "only" })(pi);
+  const link = parentLinkFromEnv(env);
+  if (link) {
+    pi.on("session_start", (_event, ctx) => {
+      if (!sessionParentLink(ctx.sessionManager.getEntries())) pi.appendEntry(ENTRY.parent, link);
+    });
+  }
+  let scenario;
+  pi.events.on(SCENARIO_CHANNEL, (data) => {
+    try {
+      scenario = getScenario(data.name);
+    } catch {
+      scenario = void 0;
+    }
+  });
+  if (env[SUBAGENT_KIND_ENV] === "resident") registerResident(pi, env, () => scenario);
+  else registerTask(pi, () => scenario);
+}
+function registerTask(pi, scenario) {
+  pi.registerTool({
+    name: SEND_TO_LEADER,
+    label: "Send to leader",
+    description: "Send the result of your task to the leader that started you. Call it exactly once, when you are done; the leader cannot answer questions.",
+    parameters: PARAMETERS,
+    exposure: "model-only",
+    async execute(_id, params) {
+      checkDetail(scenario(), params.detail);
+      const body = { status: params.status, summary: params.summary, ...detailPart(scenario(), params.detail) };
+      return sent(body);
+    }
+  });
+}
+function registerResident(pi, env, scenario) {
+  pi.on("before_agent_start", (event) => {
+    event.systemPromptOptions.sections[RESIDENT_SECTION] = residentSection({
+      id: env[SUBAGENT_ID_ENV] || void 0,
+      label: env[SUBAGENT_LABEL_ENV] || void 0,
+      scenario: scenario()
+    });
+  });
+  pi.registerTool({
+    name: SEND_TO_LEADER,
+    label: "Send to leader",
+    description: 'Send a message to the leader: kind "reply" when you have handled its message, kind "question" when you need its answer to continue (it arrives as the next message). Call it at the end of every turn.',
+    parameters: RESIDENT_PARAMETERS,
+    exposure: "model-only",
+    async execute(_id, params) {
+      checkDetail(scenario(), params.detail);
+      const body = { kind: params.kind, text: params.text, ...detailPart(scenario(), params.detail) };
+      return sent(body);
+    }
+  });
 }
 
 // src/subagent/rpc.ts
@@ -856,8 +1138,164 @@ function exitText(exit) {
   return `exited with code ${exit.code}`;
 }
 
-// src/subagent/records.ts
+// src/subagent/resident-records.ts
 import { join } from "node:path";
+var DELIVER = ["prompt", "steer", "followUp"];
+var MESSAGE_KINDS = ["reply", "question", "implicit", "interrupted", "failed", "killed"];
+var isObject = (v) => typeof v === "object" && v !== null;
+var isAgentNumber = (v) => typeof v === "number" && Number.isInteger(v) && v > 0;
+var isCustom = (e, customType) => e.type === "custom" && e.customType === customType;
+function asStart(e) {
+  if (!isCustom(e, RESIDENT_ENTRY.start)) return void 0;
+  const d = e.data;
+  if (!isObject(d) || !isAgentNumber(d.id) || d.kind !== "resident" || typeof d.startedAt !== "number") return void 0;
+  if (typeof d.childSessionId !== "string" || d.childSessionId === "") return void 0;
+  if (typeof d.leaderSessionId !== "string" || typeof d.cwd !== "string") return void 0;
+  return d;
+}
+function residentStartId(e) {
+  if (!isCustom(e, RESIDENT_ENTRY.start) || !isObject(e.data)) return void 0;
+  return isAgentNumber(e.data.id) ? e.data.id : void 0;
+}
+function residentStartOf(e) {
+  return asStart(e);
+}
+function asSend(e) {
+  if (!isCustom(e, RESIDENT_ENTRY.send)) return void 0;
+  const d = e.data;
+  if (!isObject(d) || !isAgentNumber(d.id) || !isAgentNumber(d.seq) || typeof d.text !== "string") return void 0;
+  if (!DELIVER.includes(d.deliver) || typeof d.woke !== "boolean" || typeof d.ts !== "number") return void 0;
+  return d;
+}
+function asEnd(e) {
+  if (!isCustom(e, RESIDENT_ENTRY.end)) return void 0;
+  const d = e.data;
+  if (!isObject(d) || !isAgentNumber(d.id) || d.status !== "killed" && d.status !== "failed") return void 0;
+  if (typeof d.reason !== "string" || typeof d.ts !== "number") return void 0;
+  return d;
+}
+function messageOwner(m) {
+  if (!isObject(m) || typeof m.agentId !== "string" || typeof m.messageId !== "string" || !isAgentNumber(m.n)) return void 0;
+  if (!MESSAGE_KINDS.includes(m.kind) || typeof m.text !== "string" || typeof m.ts !== "number") return void 0;
+  const match = /^a([1-9]\d*)$/.exec(m.agentId);
+  return match ? Number(match[1]) : void 0;
+}
+function asMessage(e) {
+  if (e.type !== "custom_message" || e.customType !== RESIDENT_ENTRY.message) return void 0;
+  const id = messageOwner(e.details);
+  return id === void 0 ? void 0 : [id, e.details];
+}
+function asPending(e) {
+  if (!isCustom(e, RESIDENT_ENTRY.pending) || !isObject(e.data)) return void 0;
+  const m = e.data.message;
+  const id = messageOwner(m);
+  return id === void 0 ? void 0 : [id, m];
+}
+var lastPositions = /* @__PURE__ */ new WeakMap();
+function indexResidents(entries, leaderSessionId2) {
+  const index = /* @__PURE__ */ new Map();
+  const pendingAll = [];
+  const seenMessages = /* @__PURE__ */ new Set();
+  const seenPending = /* @__PURE__ */ new Set();
+  entries.forEach((e, pos) => {
+    const start = asStart(e);
+    if (start) {
+      if (start.leaderSessionId === leaderSessionId2 && !index.has(start.id)) {
+        const r = { start, sends: [], messages: [], pending: [] };
+        index.set(start.id, r);
+        lastPositions.set(r, { send: -1, agent: -1 });
+      }
+      return;
+    }
+    const send = asSend(e);
+    if (send) {
+      const r = index.get(send.id);
+      if (r) {
+        r.sends.push(send);
+        lastPositions.get(r).send = pos;
+      }
+      return;
+    }
+    const end = asEnd(e);
+    if (end) {
+      const r = index.get(end.id);
+      if (r && !r.end) r.end = end;
+      return;
+    }
+    const message = asMessage(e);
+    if (message) {
+      const [id, m] = message;
+      const r = index.get(id);
+      if (r && !seenMessages.has(m.messageId)) {
+        seenMessages.add(m.messageId);
+        r.messages.push(m);
+        lastPositions.get(r).agent = pos;
+      }
+      return;
+    }
+    const pending = asPending(e);
+    if (pending) {
+      const [id, m] = pending;
+      const r = index.get(id);
+      if (r && !seenPending.has(m.messageId)) {
+        seenPending.add(m.messageId);
+        pendingAll.push([r, m]);
+        lastPositions.get(r).agent = pos;
+      }
+    }
+  });
+  for (const [r, m] of pendingAll) if (!seenMessages.has(m.messageId)) r.pending.push(m);
+  return index;
+}
+var isAlive = (r) => !r.end;
+function nextMessageN(r) {
+  let max = 0;
+  for (const m of r.messages) max = Math.max(max, m.n);
+  for (const m of r.pending) max = Math.max(max, m.n);
+  return max + 1;
+}
+function nextSendSeq(r) {
+  let max = 0;
+  for (const s of r.sends) max = Math.max(max, s.seq);
+  return max + 1;
+}
+function busyAtEnd(r) {
+  const pos = lastPositions.get(r);
+  if (pos) return pos.send > pos.agent;
+  const lastSend = r.sends.at(-1);
+  if (!lastSend) return false;
+  return [...r.messages, ...r.pending].every((m) => m.ts < lastSend.ts);
+}
+var INTERRUPTED_LEADER_EXIT = "interrupted at leader exit";
+function residentReconcile(index, now) {
+  const out = [];
+  for (const r of index.values()) out.push(...r.pending);
+  for (const [id, r] of index) {
+    if (!isAlive(r) || !busyAtEnd(r)) continue;
+    const n = nextMessageN(r);
+    out.push({
+      agentId: agentId(id),
+      messageId: residentMessageId(id, n),
+      n,
+      kind: "interrupted",
+      text: INTERRUPTED_LEADER_EXIT,
+      ...r.start.scenario !== void 0 && { scenario: r.start.scenario },
+      ...r.start.label !== void 0 && { label: r.start.label },
+      reason: "leader_exit",
+      ts: now
+    });
+  }
+  return out;
+}
+function findChildSessionFile(childSessionId, dir, listed, fs) {
+  const name = listed.find((n) => n.endsWith(`_${childSessionId}.jsonl`));
+  return name && fs.exists(join(dir, name)) ? join(dir, name) : void 0;
+}
+function residentSessionFile(start, subagentsDir, fs) {
+  return findChildSessionFile(start.childSessionId, subagentsDir, fs.list(subagentsDir), fs);
+}
+
+// src/subagent/records.ts
 var isStart = (e) => e.type === "custom" && e.customType === ENTRY2.start && typeof e.data?.id === "number";
 var isEnd = (e) => e.type === "custom" && e.customType === ENTRY2.end && typeof e.data?.result?.agentId === "string";
 var isResult = (e) => e.type === "custom_message" && e.customType === ENTRY2.result && typeof e.details?.agentId === "string";
@@ -886,6 +1324,10 @@ function childSessionFiles(entries, subagentsDir, fs) {
     if (isStart(e)) starts.set(e.data.id, e.data);
     else if (isEnd(e)) note(e.data.result);
     else if (isResult(e)) note(e.details);
+    else {
+      const resident = residentStartOf(e);
+      if (resident && !starts.has(resident.id)) starts.set(resident.id, resident);
+    }
   }
   let listed;
   const out = [];
@@ -894,8 +1336,7 @@ function childSessionFiles(entries, subagentsDir, fs) {
     if (file && !fs.exists(file)) file = void 0;
     if (!file && start.childSessionId && subagentsDir) {
       listed ??= fs.list(subagentsDir);
-      const name = listed.find((n) => n.endsWith(`_${start.childSessionId}.jsonl`));
-      if (name && fs.exists(join(subagentsDir, name))) file = join(subagentsDir, name);
+      file = findChildSessionFile(start.childSessionId, subagentsDir, listed, fs);
     }
     if (file) out.push({ agentId: agentId(id), file });
   }
@@ -903,7 +1344,10 @@ function childSessionFiles(entries, subagentsDir, fs) {
 }
 function maxAgentId(entries) {
   let max = 0;
-  for (const e of entries) if (isStart(e)) max = Math.max(max, e.data.id);
+  for (const e of entries) {
+    if (isStart(e)) max = Math.max(max, e.data.id);
+    else max = Math.max(max, residentStartId(e) ?? 0);
+  }
   return max;
 }
 function enteredWorktree(entries) {
@@ -1140,6 +1584,431 @@ ${tail}` : ""}` });
   }
 };
 
+// src/subagent/resident.ts
+var NO_TEXT = "(the agent ended its turn without text)";
+var TRANSIENT = /* @__PURE__ */ new Set(["spawning", "waking", "stopping"]);
+var IN_TURN = /* @__PURE__ */ new Set(["spawning", "waking", "busy"]);
+function stderrLines(child) {
+  return child.stderrTail().trim().split("\n").slice(-5).join("\n");
+}
+var withTail = (text2, tail) => tail ? `${text2}
+${tail}` : text2;
+function usageDelta(now, before) {
+  const opt = (x, y) => x !== void 0 || y !== void 0 ? (x ?? 0) - (y ?? 0) : void 0;
+  const cacheWrite1h = opt(now.cacheWrite1h, before.cacheWrite1h);
+  const reasoning = opt(now.reasoning, before.reasoning);
+  const imageOutput = opt(now.imageOutput, before.imageOutput);
+  return {
+    input: now.input - before.input,
+    output: now.output - before.output,
+    cacheRead: now.cacheRead - before.cacheRead,
+    cacheWrite: now.cacheWrite - before.cacheWrite,
+    ...cacheWrite1h !== void 0 && { cacheWrite1h },
+    ...reasoning !== void 0 && { reasoning },
+    ...imageOutput !== void 0 && { imageOutput },
+    totalTokens: now.totalTokens - before.totalTokens,
+    cost: {
+      input: now.cost.input - before.cost.input,
+      output: now.cost.output - before.cost.output,
+      cacheRead: now.cost.cacheRead - before.cost.cacheRead,
+      cacheWrite: now.cost.cacheWrite - before.cost.cacheWrite,
+      total: now.cost.total - before.cost.total,
+      ...now.cost.totalFromProvider === true && before.cost.totalFromProvider === true && { totalFromProvider: true }
+    }
+  };
+}
+var usageKey = (m) => `${m.provider}/${m.model}`;
+var ResidentManager = class {
+  residents = /* @__PURE__ */ new Map();
+  deps;
+  constructor(deps) {
+    this.deps = deps;
+  }
+  /**
+   * session_start: the alive residents of the index enter as hibernated; usage already reported
+   * is the baseline of later deltas. Replaces the table (the previous session was shut down).
+   */
+  load(residents) {
+    for (const r of this.residents.values()) this.clearIdle(r);
+    this.residents.clear();
+    for (const { start, reportedUsage: reportedUsage2 } of residents) {
+      const r = this.make(start, "hibernated");
+      for (const m of reportedUsage2) r.reported.set(usageKey(m), m.usage);
+      this.residents.set(start.id, r);
+    }
+    this.deps.onChange();
+  }
+  /** Number of residents not killed/failed (cap check). */
+  count() {
+    return this.alive().length;
+  }
+  /** Whether `id` is a resident of this session, ended ones included. */
+  has(id) {
+    return this.residents.has(id);
+  }
+  state(id) {
+    return this.residents.get(id)?.state;
+  }
+  /** Residents not killed/failed, in spawn order. */
+  views() {
+    return this.alive().map((r) => ({
+      id: agentId(r.start.id),
+      ...r.start.label !== void 0 && { label: r.start.label },
+      scenario: scenarioLabel(r.start.scenario),
+      state: r.state,
+      startedAt: r.start.startedAt,
+      stateSince: r.stateSince,
+      line: r.line,
+      progress: r.progress,
+      ...r.start.model !== void 0 && { model: r.start.model },
+      ...r.start.thinking !== void 0 && { thinking: r.start.thinking }
+    }));
+  }
+  /** Starts the child and sends the first message (prompt). Throws at the cap. */
+  spawn(start, firstMessage) {
+    if (this.count() >= MAX_RESIDENTS) throw new Error(`resident cap reached (${MAX_RESIDENTS}): kill a resident first`);
+    const child = this.deps.startChild(start);
+    const r = this.make(start, "spawning");
+    r.child = child;
+    this.residents.set(start.id, r);
+    this.attach(r, child);
+    child.request("prompt", { message: firstMessage }).then(
+      (data) => {
+        if (r.child !== child || r.state !== "spawning") return;
+        if (data?.disposition === "handled") this.toIdle(r);
+        else this.setState(r, "busy");
+      },
+      (err) => {
+        if (r.child !== child || r.state !== "spawning") return;
+        r.notAccepted = err.message;
+        void child.stop(this.deps.graceMs);
+      }
+    );
+    child.request("get_state").then(
+      (data) => {
+        const file = data?.sessionFile;
+        if (typeof file === "string" && r.child === child) r.sessionFile = file;
+      },
+      () => {
+      }
+    );
+    this.deps.onChange();
+  }
+  /**
+   * Delivers one leader message; resolves once RPC accepted it. Sends to one resident run one at
+   * a time, so two sends never race a wake.
+   */
+  send(id, text2, busyDeliver) {
+    const r = this.get(id);
+    const run = r.chain.then(() => this.deliver(r, text2, busyDeliver));
+    r.chain = run.catch(() => {
+    });
+    return run;
+  }
+  /** Aborts the current turn (RPC abort); the agent stays. Resolves false when it was not busy. */
+  async abort(id) {
+    const r = this.get(id);
+    this.ensureAlive(r);
+    if (r.state !== "busy" || !r.child) return false;
+    r.aborting = true;
+    await r.child.request("abort");
+    return true;
+  }
+  /** Ends the resident for good: stops its process (if any), then reports the end. */
+  async kill(id, by) {
+    const r = this.get(id);
+    this.ensureAlive(r);
+    if (r.killing) throw new Error(`${agentId(id)} is being killed`);
+    r.killing = by;
+    this.clearIdle(r);
+    const child = r.child;
+    if (child) {
+      this.setState(r, "stopping", `killed by ${by}`);
+      await child.stop(this.deps.graceMs);
+    }
+    r.child = void 0;
+    this.setState(r, "killed", `killed by ${by}`);
+    this.deps.onEnd(r.start, { status: "killed", reason: by });
+    if (by === "user") this.deps.onMessage(r.start, { kind: "killed", text: "killed by user", reason: "user" });
+  }
+  /**
+   * Session end: stops every running child in parallel (stdin close + SIGTERM, SIGKILL after
+   * graceMs); all residents end hibernated. Returns the residents whose turn was cut: spawning,
+   * waking or busy at the call, unless their run settled during the stop. Messages arriving
+   * during the stop still go to onMessage.
+   */
+  async shutdown(_reason) {
+    const running = this.alive().filter((r) => r.child && !r.killing);
+    const cut = running.filter((r) => IN_TURN.has(r.state)).map((r) => ({ r, settles: r.settles }));
+    const stops = running.map((r) => {
+      this.clearIdle(r);
+      const child = r.child;
+      this.setState(r, "stopping");
+      return child.stop(this.deps.graceMs);
+    });
+    await Promise.all(stops);
+    return cut.filter(({ r, settles }) => r.settles === settles).map(({ r }) => r.start.id);
+  }
+  // --- internals -------------------------------------------------------------------------------
+  make(start, state) {
+    return {
+      start,
+      state,
+      stateSince: this.deps.now(),
+      line: this.stateLine(start, state),
+      progress: [],
+      replied: false,
+      aborting: false,
+      settles: 0,
+      reported: /* @__PURE__ */ new Map(),
+      chain: Promise.resolve(),
+      waiters: /* @__PURE__ */ new Set()
+    };
+  }
+  alive() {
+    return [...this.residents.values()].filter((r) => r.state !== "killed" && r.state !== "failed");
+  }
+  get(id) {
+    const r = this.residents.get(id);
+    if (!r) throw new Error(`no resident ${agentId(id)}`);
+    return r;
+  }
+  ensureAlive(r) {
+    if (r.state === "killed") throw new Error(`${agentId(r.start.id)} was killed`);
+    if (r.state === "failed") throw new Error(`${agentId(r.start.id)} failed`);
+  }
+  stateLine(start, state) {
+    switch (state) {
+      case "spawning":
+        return `starting ${scenarioLabel(start.scenario)}\u2026`;
+      case "busy":
+        return "thinking\u2026";
+      case "waking":
+        return "waking\u2026";
+      case "stopping":
+        return "stopping\u2026";
+      default:
+        return state;
+    }
+  }
+  setState(r, state, line) {
+    r.state = state;
+    r.stateSince = this.deps.now();
+    r.line = line ?? this.stateLine(r.start, state);
+    for (const w of [...r.waiters]) w();
+    this.deps.onChange();
+  }
+  toIdle(r) {
+    this.setState(r, "idle");
+    this.clearIdle(r);
+    const timer = setTimeout(() => {
+      if (r.idleTimer !== timer) return;
+      r.idleTimer = void 0;
+      if (r.state !== "idle" || !r.child) return;
+      this.setState(r, "stopping");
+      void r.child.stop(this.deps.graceMs);
+    }, this.deps.idleMs);
+    timer.unref?.();
+    r.idleTimer = timer;
+  }
+  clearIdle(r) {
+    if (r.idleTimer !== void 0) clearTimeout(r.idleTimer);
+    r.idleTimer = void 0;
+  }
+  startTurn(r) {
+    r.replied = false;
+    r.aborting = false;
+    r.notAccepted = void 0;
+    this.clearIdle(r);
+  }
+  attach(r, child) {
+    child.onEvent((event) => {
+      if (r.child === child) this.event(r, event);
+    });
+    child.onExit((exit) => this.exited(r, child, exit));
+  }
+  event(r, event) {
+    if (event.type === "tool_execution_start") {
+      if (event.toolName === SEND_TO_LEADER) return;
+      const line = progressLine(String(event.toolName), event.args);
+      r.progress.push(line);
+      if (r.progress.length > PROGRESS_KEEP) r.progress.shift();
+      if (r.state === "spawning" || r.state === "waking") this.setState(r, "busy", line);
+      else {
+        r.line = line;
+        this.deps.onChange();
+      }
+    } else if (event.type === "tool_execution_end" && event.toolName === SEND_TO_LEADER && event.isError !== true) {
+      const body = event.result?.details?.body;
+      if (!body || body.kind !== "reply" && body.kind !== "question") return;
+      r.replied = true;
+      this.deps.onMessage(r.start, this.withSession(r, {
+        kind: body.kind,
+        text: typeof body.text === "string" ? body.text : "",
+        ...body.detail !== void 0 && { detail: body.detail },
+        ...typeof body.detailKind === "string" && { detailKind: body.detailKind }
+      }));
+    } else if (event.type === "agent_settled") {
+      this.settled(r);
+    } else if (event.type === "turn_start" || event.type === "message_start") {
+      if (r.state === "spawning" || r.state === "waking") this.setState(r, "busy");
+      else if (r.state === "idle" && event.type === "turn_start") {
+        this.startTurn(r);
+        this.setState(r, "busy");
+      }
+    }
+  }
+  /** A run ended: implicit reply when needed, usage delta, idle with the timer running. */
+  settled(r) {
+    if (!IN_TURN.has(r.state) && r.state !== "stopping") return;
+    r.settles++;
+    const implicit = !r.replied && !r.aborting;
+    r.replied = false;
+    r.aborting = false;
+    const child = r.child;
+    if (implicit && child) {
+      child.request("get_last_assistant_text").then(
+        (data) => data?.text,
+        () => void 0
+      ).then((text2) => {
+        this.deps.onMessage(r.start, this.withSession(r, { kind: "implicit", text: typeof text2 === "string" && text2.trim() ? text2 : NO_TEXT }));
+      });
+    }
+    this.reportUsage(r);
+    if (IN_TURN.has(r.state)) this.toIdle(r);
+  }
+  exited(r, child, exit) {
+    if (r.child !== child) return;
+    r.child = void 0;
+    this.clearIdle(r);
+    this.reportUsage(r);
+    if (r.killing) return;
+    const was = r.state;
+    if (was === "waking") {
+      r.wakeExit = exit;
+      this.setState(r, "hibernated");
+      return;
+    }
+    this.setState(r, "hibernated");
+    if (was === "spawning" || was === "busy") {
+      const why = r.notAccepted !== void 0 ? `the first message was not accepted: ${r.notAccepted}` : exitText(exit);
+      const reason = withTail(`crashed: ${why}`, stderrLines(child));
+      this.deps.onMessage(r.start, this.withSession(r, { kind: "interrupted", text: `the process ${exitText(exit)} during the turn`, reason }));
+    }
+  }
+  async deliver(r, text2, busyDeliver) {
+    this.ensureAlive(r);
+    await this.ready(r);
+    this.ensureAlive(r);
+    const name = agentId(r.start.id);
+    if (r.state === "busy" && r.child) {
+      try {
+        await r.child.request(busyDeliver === "steer" ? "steer" : "follow_up", { message: text2 });
+      } catch (err) {
+        throw new Error(`could not send to ${name}: ${err.message}`);
+      }
+      return { deliver: busyDeliver, woke: false };
+    }
+    if (r.state === "idle" && r.child) {
+      const child = r.child;
+      this.startTurn(r);
+      this.setState(r, "busy");
+      try {
+        const data = await child.request("prompt", { message: text2 });
+        if (data?.disposition === "handled" && this.runs(r, child, "busy")) this.toIdle(r);
+      } catch (err) {
+        if (this.runs(r, child, "busy")) this.toIdle(r);
+        throw new Error(`could not send to ${name}: ${err.message}`);
+      }
+      return { deliver: "prompt", woke: false };
+    }
+    return this.wake(r, text2);
+  }
+  /** `child` still runs `r` in `state` (after an await: the state may have moved on). */
+  runs(r, child, state) {
+    return r.child === child && r.state === state;
+  }
+  /** Waits (at most readyTimeoutMs) until the resident is not spawning, waking or stopping. */
+  ready(r) {
+    if (!TRANSIENT.has(r.state)) return Promise.resolve();
+    const ms = this.deps.readyTimeoutMs;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        r.waiters.delete(check);
+        reject(new Error(`${agentId(r.start.id)} did not become ready in ${Math.round(ms / 1e3)} s`));
+      }, ms);
+      const check = () => {
+        if (TRANSIENT.has(r.state)) return;
+        clearTimeout(timer);
+        r.waiters.delete(check);
+        resolve();
+      };
+      r.waiters.add(check);
+    });
+  }
+  /** hibernated → waking → busy: revive the child from its session file and prompt it. */
+  async wake(r, text2) {
+    const name = agentId(r.start.id);
+    const file = this.deps.sessionFile(r.start);
+    if (!file) {
+      this.setState(r, "failed");
+      this.deps.onEnd(r.start, { status: "failed", reason: "session_missing" });
+      this.deps.onMessage(r.start, { kind: "failed", text: "its session file is gone", reason: "session_missing" });
+      throw new Error(`${name} failed: its session file is gone`);
+    }
+    let child;
+    try {
+      child = this.deps.startChild(r.start, { file });
+    } catch (err) {
+      throw new Error(`could not wake ${name}: ${err.message}`);
+    }
+    r.child = child;
+    r.sessionFile = file;
+    r.wakeExit = void 0;
+    r.progress = [];
+    this.startTurn(r);
+    this.attach(r, child);
+    this.setState(r, "waking");
+    try {
+      await child.request("prompt", { message: text2 });
+    } catch (err) {
+      const gone = r.wakeExit;
+      if (r.child === child) await child.stop(this.deps.graceMs);
+      throw new Error(withTail(`could not wake ${name}: ${gone ? exitText(gone) : err.message}`, stderrLines(child)));
+    }
+    if (r.state === "waking") this.setState(r, "busy");
+    else if (r.state === "hibernated" && r.wakeExit) {
+      throw new Error(withTail(`could not wake ${name}: ${exitText(r.wakeExit)}`, stderrLines(child)));
+    }
+    return { deliver: "prompt", woke: true };
+  }
+  /** Adds the child session file and its total cost when known. */
+  withSession(r, msg) {
+    const file = r.sessionFile ?? this.deps.sessionFile(r.start);
+    if (!file) return msg;
+    const cost = (this.deps.sessionUsage ?? sessionUsage)(file, r.start.model)?.costUsd;
+    return { ...msg, childSessionFile: file, ...cost !== void 0 && { costUsd: cost } };
+  }
+  /** Reports what the child session used since the last report (positive deltas only). */
+  reportUsage(r) {
+    if (!this.deps.onUsage) return;
+    const file = r.sessionFile ?? this.deps.sessionFile(r.start);
+    if (!file) return;
+    const usage = (this.deps.sessionUsage ?? sessionUsage)(file, r.start.model);
+    if (!usage) return;
+    const deltas = [];
+    for (const m of usage.byModel) {
+      const key = usageKey(m);
+      const before = r.reported.get(key);
+      const delta = before ? usageDelta(m.usage, before) : m.usage;
+      if (delta.cost.total <= 0 && delta.totalTokens <= 0) continue;
+      r.reported.set(key, m.usage);
+      deltas.push({ provider: m.provider, model: m.model, usage: delta });
+    }
+    if (deltas.length) this.deps.onUsage(r.start, deltas);
+  }
+};
+
 // src/subagent/render.ts
 import { DynamicBorder } from "@earendil-works/pi-coding-agent";
 import { Container, Text } from "@earendil-works/pi-tui";
@@ -1188,6 +2057,38 @@ var userStartRenderer = (message, options, theme) => {
   const restart = d.start.restartOf !== void 0 ? ` \xB7 \u21BB a${d.start.restartOf}` : "";
   return new Text(`${theme.fg("accent", theme.bold("[subagent]"))} ${theme.fg("dim", `${d.agentId} started by user${restart} \xB7 ${scenarioLabel(d.start.scenario)}`)}`, options.outputPad, 0);
 };
+function messageKindColor(kind) {
+  if (kind === "reply" || kind === "implicit") return "success";
+  if (kind === "question") return "warning";
+  return "error";
+}
+function messageHeaderLine(d, th) {
+  return [
+    th.fg("accent", th.bold("[subagent]")),
+    th.bold(d.messageId),
+    th.fg("muted", "\xB7"),
+    d.label ?? scenarioLabel(d.scenario),
+    th.fg("muted", "\xB7"),
+    th.fg(messageKindColor(d.kind), kindLabel(d.kind))
+  ].join(" ");
+}
+function messageRowLines(d, th) {
+  return [messageHeaderLine(d, th), firstLine2(d.text, TASK_CHARS), "", th.fg("dim", `/agent ${d.agentId} for the conversation`)];
+}
+function firstLine2(text2, max) {
+  const lines = text2.split("\n").filter((l) => l.trim() !== "");
+  const first = capText(lines[0] ?? "", max);
+  if (lines.length <= 1 || first.endsWith("...")) return first;
+  return first.length + 3 <= max ? `${first}...` : capText(`${first} ${lines[1]}`, max);
+}
+function messageRenderer(open) {
+  return (message, options, theme) => {
+    const d = message.details;
+    if (!d?.messageId || !d.kind) return new Text(typeof message.content === "string" ? message.content : "[subagent]", options.outputPad, 0);
+    const rule = (t) => theme.fg("warning", t);
+    return new ResultRow(messageRowLines(d, theme).join("\n"), options.outputPad, rule, () => open(d.messageId));
+  };
+}
 function resultRenderer(open) {
   return (message, options, theme) => {
     const d = message.details;
@@ -1221,7 +2122,9 @@ var AgentViewer = class {
   tops = /* @__PURE__ */ new Map();
   built = /* @__PURE__ */ new Map();
   innerWidth = 80;
-  confirming = false;
+  confirming;
+  /** Line of the start page to scroll to on the first draw (`/agent a4.3`). */
+  anchor;
   status;
   timer;
   tui;
@@ -1240,6 +2143,7 @@ var AgentViewer = class {
     this.kill = kill;
     this.done = done;
     this.page = Math.max(0, Math.min(ids.length - 1, options.start ?? 0));
+    this.anchor = options.line;
     this.timer = setInterval(() => {
       if (this.current.live) this.tui.requestRender();
     }, REFRESH_MS);
@@ -1256,10 +2160,22 @@ var AgentViewer = class {
   viewHeight() {
     return Math.max(3, Math.floor(this.tui.terminal.rows * VIEWER_HEIGHT) - CHROME_ROWS);
   }
-  wrapped(width) {
+  /** Display rows of each page line. */
+  wrappedByLine(width) {
     const page = this.current;
     const headings = new Set(page.headings ?? []);
-    return page.lines.flatMap((l, i) => headings.has(i) ? [headingRow(l, width, this.theme)] : l === "" ? [""] : wrapTextWithAnsi2(l, width));
+    return page.lines.map((l, i) => headings.has(i) ? [headingRow(l, width, this.theme)] : l === "" ? [""] : wrapTextWithAnsi2(l, width));
+  }
+  wrapped(width) {
+    return this.wrappedByLine(width).flat();
+  }
+  /** The page's actions, else v1's: `x` kill on a live page. */
+  actions() {
+    const page = this.current;
+    if (page.actions) return page.actions;
+    if (!page.live) return [];
+    const id = this.ids[this.page];
+    return [{ key: "x", label: "kill", confirm: `kill a${id}?`, running: `killing a${id}\u2026`, run: () => this.kill(id) }];
   }
   maxTop() {
     return Math.max(0, this.wrapped(this.innerWidth).length - this.viewHeight());
@@ -1270,6 +2186,10 @@ var AgentViewer = class {
     const page = this.current;
     const lines = this.wrapped(inner);
     const height = this.viewHeight();
+    if (this.anchor !== void 0) {
+      this.tops.set(this.page, this.wrappedByLine(inner).slice(0, this.anchor).reduce((n, rows) => n + rows.length, 0));
+      this.anchor = void 0;
+    }
     const top = Math.min(this.tops.get(this.page) ?? 0, Math.max(0, lines.length - height));
     this.tops.set(this.page, top);
     const end = Math.min(lines.length, top + height);
@@ -1283,23 +2203,17 @@ var AgentViewer = class {
     for (let i = top; i < end; i++) out.push(row(lines[i]));
     for (let i = end - top; i < height; i++) out.push(row(""));
     let footer;
-    if (this.confirming) footer = th.fg("warning", ` kill a${this.ids[this.page]}? y/n`);
+    if (this.confirming) footer = th.fg("warning", ` ${this.confirming.confirm} y/n`);
     else if (this.status) footer = th.fg(this.status.error ? "error" : "success", ` ${this.status.text}`);
-    else footer = th.fg("dim", (page.live ? " x kill \xB7" : "") + (many ? " \u2190\u2192/h l agent \xB7 \u21E7\u2190\u2192 first/last \xB7" : "") + HINT);
+    else footer = th.fg("dim", this.actions().map((a) => ` ${a.key} ${a.label} \xB7`).join("") + (many ? " \u2190\u2192/h l agent \xB7 \u21E7\u2190\u2192 first/last \xB7" : "") + HINT);
     out.push(row(footer), border(`\u2570${"\u2500".repeat(inner)}\u256F`));
     return out;
   }
   handleInput(data) {
     if (this.confirming) {
-      this.confirming = false;
-      if (data === "y" || data === "Y") {
-        const id = this.ids[this.page];
-        this.status = { text: `killing a${id}\u2026`, error: false };
-        this.kill(id).then(
-          (text2) => this.setStatus(text2, false),
-          (err) => this.setStatus(err.message, true)
-        );
-      }
+      const action2 = this.confirming;
+      this.confirming = void 0;
+      if (data === "y" || data === "Y") this.runAction(action2);
       this.tui.requestRender();
       return;
     }
@@ -1309,8 +2223,10 @@ var AgentViewer = class {
       this.done();
       return;
     }
-    if (data === "x" && this.current.live) {
-      this.confirming = true;
+    const action = this.actions().find((a) => a.key === data);
+    if (action) {
+      if (action.confirm) this.confirming = action;
+      else this.runAction(action);
       this.tui.requestRender();
       return;
     }
@@ -1337,9 +2253,17 @@ var AgentViewer = class {
     this.tops.set(this.page, top);
     this.tui.requestRender();
   }
-  setStatus(text2, error) {
+  runAction(action) {
+    this.status = { text: action.running ?? `${action.label}\u2026`, error: false };
+    const page = this.page;
+    action.run().then(
+      (text2) => this.setStatus(text2, false, page),
+      (err) => this.setStatus(err.message, true, page)
+    );
+  }
+  setStatus(text2, error, page = this.page) {
     this.status = { text: text2, error };
-    this.built.delete(this.page);
+    this.built.delete(page);
     this.tui.requestRender();
   }
   invalidate() {
@@ -1352,6 +2276,7 @@ var AgentViewer = class {
 };
 
 // src/subagent/index.ts
+var READY_TIMEOUT_MS = 3e4;
 var GRACE_MS = 2e3;
 function subagent(pi, options = {}) {
   if (options.child ?? process.env[SUBAGENT_ENV] === "1") {
@@ -1383,6 +2308,72 @@ function childArgs(start, leader, leaderSessionFile) {
   return args;
 }
 var modelName = (m) => `${m.provider}/${m.id}`;
+function residentChildArgs(start, leader, subagentsDir, revive) {
+  const name = `subagent ${agentId(start.id)} (${scenarioLabel(start.scenario)}${start.label ? `, ${start.label}` : ""})`;
+  const args = ["--mode", "rpc", ...start.scenario !== void 0 ? ["--scenario", start.scenario] : ["--tools", "+codemode"], "--name", name];
+  if (start.project) args.push("--project", start.project);
+  const model = start.model ?? (leader.model && modelName(leader.model));
+  if (model) args.push("--model", model);
+  const thinking = start.thinking ?? leader.thinking;
+  if (thinking) args.push("--thinking", thinking);
+  if (revive) args.push("--session", revive.file);
+  else args.push("--session-dir", subagentsDir, "--session-id", start.childSessionId);
+  return args;
+}
+function residentChildEnv(start, base = process.env) {
+  const id = agentId(start.id);
+  const env = {
+    ...base,
+    [SUBAGENT_ENV]: "1",
+    [SUBAGENT_KIND_ENV]: "resident",
+    [SUBAGENT_ID_ENV]: id,
+    ...parentLinkEnv({ sessionId: start.leaderSessionId, agentId: id })
+  };
+  if (start.label) env[SUBAGENT_LABEL_ENV] = start.label;
+  else delete env[SUBAGENT_LABEL_ENV];
+  return env;
+}
+function checkLabel(label) {
+  if (label === void 0) return void 0;
+  const trimmed = label.trim();
+  if (trimmed.length > LABEL_MAX || /[\r\n]/.test(trimmed)) throw new Error(`label must be at most ${LABEL_MAX} characters on one line`);
+  return trimmed || void 0;
+}
+function addUsage(a, b) {
+  const opt = (x, y) => x !== void 0 || y !== void 0 ? (x ?? 0) + (y ?? 0) : void 0;
+  const cacheWrite1h = opt(a.cacheWrite1h, b.cacheWrite1h);
+  const reasoning = opt(a.reasoning, b.reasoning);
+  const imageOutput = opt(a.imageOutput, b.imageOutput);
+  return {
+    input: a.input + b.input,
+    output: a.output + b.output,
+    cacheRead: a.cacheRead + b.cacheRead,
+    cacheWrite: a.cacheWrite + b.cacheWrite,
+    ...cacheWrite1h !== void 0 && { cacheWrite1h },
+    ...reasoning !== void 0 && { reasoning },
+    ...imageOutput !== void 0 && { imageOutput },
+    totalTokens: a.totalTokens + b.totalTokens,
+    cost: {
+      input: a.cost.input + b.cost.input,
+      output: a.cost.output + b.cost.output,
+      cacheRead: a.cost.cacheRead + b.cost.cacheRead,
+      cacheWrite: a.cost.cacheWrite + b.cost.cacheWrite,
+      total: a.cost.total + b.cost.total,
+      ...a.cost.totalFromProvider === true && b.cost.totalFromProvider === true && { totalFromProvider: true }
+    }
+  };
+}
+function reportedUsage(entries, id) {
+  const byModel = /* @__PURE__ */ new Map();
+  for (const e of entries) {
+    if (e.type !== "usage" || e.kind !== USAGE_KIND || e.note !== agentId(id) || !e.usage) continue;
+    if (typeof e.provider !== "string" || typeof e.model !== "string") continue;
+    const key = `${e.provider}/${e.model}`;
+    const before = byModel.get(key);
+    byModel.set(key, { provider: e.provider, model: e.model, usage: before ? addUsage(before.usage, e.usage) : e.usage });
+  }
+  return [...byModel.values()];
+}
 var MODELS_LISTED = 40;
 function checkModel(name, available) {
   const names = [...new Set(available.map(modelName))];
@@ -1397,6 +2388,13 @@ function defaultStartChild(start, ctx) {
   const link = start.childSessionId !== void 0 && { ...parentLinkEnv({ sessionId: leaderSessionId(ctx), agentId: agentId(start.id) }) };
   return new RpcChild(command, args, { cwd, env: { ...process.env, [SUBAGENT_ENV]: "1", ...link } });
 }
+function defaultStartResident(start, revive, ctx) {
+  const leaderFile = ctx.sessionManager.getSessionFile();
+  if (!leaderFile) throw new Error("residents need a leader session file");
+  const [command, ...prefix] = childCommand();
+  const args = [...prefix, ...residentChildArgs(start, { model: ctx.model, thinking: ctx.thinkingLevel }, join2(dirname(leaderFile), "subagents"), revive)];
+  return new RpcChild(command, args, { cwd: start.cwd, env: residentChildEnv(start) });
+}
 function leaderSessionId(ctx) {
   return ctx.sessionManager.getHeader()?.id ?? ctx.sessionManager.getSessionId();
 }
@@ -1410,6 +2408,19 @@ function scenarioOf(name) {
   }
 }
 var ID = Type5.String({ description: "Agent ID, e.g. a3" });
+var dirFs = {
+  exists: existsSync,
+  list: (dir) => {
+    try {
+      return readdirSync(dir);
+    } catch {
+      return [];
+    }
+  }
+};
+var WORKING = /* @__PURE__ */ new Set(["spawning", "waking", "busy"]);
+var RUNNING = /* @__PURE__ */ new Set(["spawning", "waking", "busy", "idle", "stopping"]);
+var AGENT_USAGE = "Usage: /agent [a3 a4.3 ...] \xB7 grep <regex> \xB7 kill <id> \xB7 abort <id> \xB7 restart <id>";
 function registerLeader(pi, options) {
   const now = options.now ?? (() => Date.now());
   const startChild = options.startChild ?? defaultStartChild;
@@ -1419,6 +2430,8 @@ function registerLeader(pi, options) {
   const inbox = [];
   let ticker;
   const message = (r) => ({ customType: ENTRY2.result, content: resultContent(r), display: true, details: r });
+  const residentMessage = (m) => ({ customType: RESIDENT_ENTRY.message, content: residentMessageContent(m), display: true, details: m });
+  const inboxMessage = (item) => "result" in item ? message(item.result) : residentMessage(item.message);
   const flush = () => {
     if (closing || !ctx || inbox.length === 0) return;
     let idle;
@@ -1430,11 +2443,14 @@ function registerLeader(pi, options) {
     if (!idle) return;
     const items = inbox.splice(0);
     const wake = items.some((i) => i.wake);
-    items.forEach((item, i) => pi.sendMessage(message(item.result), i === items.length - 1 && wake ? { triggerTurn: true } : void 0));
+    items.forEach((item, i) => pi.sendMessage(inboxMessage(item), i === items.length - 1 && wake ? { triggerTurn: true } : void 0));
     updateUI();
   };
-  const waiting = (n) => inbox.find((i) => i.result.agentId === agentId(n))?.result;
-  const waitingViews = () => inbox.map(({ result: r }) => ({
+  const waiting = (n) => {
+    for (const i of inbox) if ("result" in i && i.result.agentId === agentId(n)) return i.result;
+    return void 0;
+  };
+  const waitingViews = () => inbox.flatMap((i) => "result" in i ? [i.result] : []).map((r) => ({
     id: r.agentId,
     scenario: scenarioLabel(r.scenario),
     state: "waiting",
@@ -1448,23 +2464,34 @@ function registerLeader(pi, options) {
     if (c.mode === "tui") setFooterPart(pi, c, UI_KEY, "right", text2);
     else c.ui.setStatus(UI_KEY, text2);
   };
+  const stopTicker = () => {
+    if (ticker) clearInterval(ticker);
+    ticker = void 0;
+  };
   const updateUI = () => {
-    if (closing || !ctx?.hasUI) return;
-    const views = [...manager.views(), ...waitingViews()];
+    let hasUI;
     try {
-      const dim = (l) => ctx.ui.theme.fg("dim", l);
-      ctx.ui.setWidget(UI_KEY, views.length ? widgetLines(views, now()).map(dim) : void 0);
-      setStatus(ctx, statusText(views));
+      hasUI = !!ctx?.hasUI;
+    } catch {
+      return stopTicker();
+    }
+    const c = ctx;
+    if (closing || !c || !hasUI) return;
+    const views = [...manager.views(), ...waitingViews()];
+    const residentViews = residents.views();
+    const running = views.length > 0 || residentViews.some((v) => RUNNING.has(v.state));
+    try {
+      const dim = (l) => c.ui.theme.fg("dim", l);
+      const lines = combinedWidgetLines(views, residentViews, now());
+      c.ui.setWidget(UI_KEY, lines.length ? lines.map(dim) : void 0);
+      setStatus(c, statusText(views, residentViews));
     } catch {
       return;
     }
-    if (views.length && !ticker) {
+    if (running && !ticker) {
       ticker = setInterval(updateUI, 1e3);
       ticker.unref?.();
-    } else if (!views.length && ticker) {
-      clearInterval(ticker);
-      ticker = void 0;
-    }
+    } else if (!running) stopTicker();
   };
   const manager = new SubagentManager({
     startChild: (start) => startChild(start, ctx),
@@ -1485,6 +2512,146 @@ function registerLeader(pi, options) {
     ...options.sessionUsage && { sessionUsage: options.sessionUsage }
   });
   const index = (c) => indexBranch(c.sessionManager.getBranch());
+  const residentIndex = (c) => indexResidents(c.sessionManager.getBranch(), leaderSessionId(c));
+  const known = /* @__PURE__ */ new Map();
+  let loadedAt = 0;
+  const subagentsDir = (c) => {
+    const leaderFile = c?.sessionManager.getSessionFile();
+    return leaderFile && join2(dirname(leaderFile), "subagents");
+  };
+  const details = (start, n, msg) => ({
+    ...msg,
+    agentId: agentId(start.id),
+    messageId: residentMessageId(start.id, n),
+    n,
+    ...start.scenario !== void 0 && { scenario: start.scenario },
+    ...start.label !== void 0 && { label: start.label },
+    ts: now()
+  });
+  const nextN = (start) => {
+    let k = known.get(start.id);
+    if (!k) known.set(start.id, k = { start, n: 1, seq: 1 });
+    return k.n++;
+  };
+  const residents = new ResidentManager({
+    startChild: (start, revive) => (options.startResident ?? defaultStartResident)(start, revive, ctx),
+    sessionFile: (start) => {
+      if (options.residentSessionFile) return options.residentSessionFile(start);
+      const dir = subagentsDir(ctx);
+      return dir && residentSessionFile(start, dir, dirFs);
+    },
+    // Delivered like a task result (idle leader, the last one starts a turn); a kill by the user
+    // is known to the user already and starts no turn. While the session ends, the inbox is
+    // written as pending entries instead (closeSession).
+    onMessage: (start, msg) => {
+      inbox.push({ message: details(start, nextN(start), msg), wake: msg.kind !== "killed" });
+      flush();
+    },
+    onEnd: (start, end) => pi.appendEntry(RESIDENT_ENTRY.end, { id: start.id, status: end.status, reason: end.reason, ts: now() }),
+    // As for tasks: the leader's session totals include its residents, one entry per model.
+    onUsage: (start, usage) => {
+      for (const u of usage) pi.appendUsage({ kind: USAGE_KIND, provider: u.provider, model: u.model, usage: u.usage, note: agentId(start.id) });
+    },
+    onChange: () => updateUI(),
+    now,
+    graceMs: options.graceMs ?? GRACE_MS,
+    idleMs: options.residentIdleMs ?? RESIDENT_IDLE_MS,
+    readyTimeoutMs: options.readyTimeoutMs ?? READY_TIMEOUT_MS,
+    ...options.sessionUsage && { sessionUsage: options.sessionUsage }
+  });
+  const spawnResident = (c, spec) => {
+    ctx = c;
+    const id = nextId++;
+    const model = spec.model ?? (c.model ? modelName(c.model) : void 0);
+    const thinking = spec.thinking ?? c.thinkingLevel;
+    const start = {
+      id,
+      kind: "resident",
+      ...spec.scenario !== void 0 && { scenario: spec.scenario },
+      ...spec.label !== void 0 && { label: spec.label },
+      ...spec.project && { project: spec.project },
+      ...model && { model },
+      ...thinking && { thinking },
+      startedAt: now(),
+      childSessionId: newSessionId(now()),
+      leaderSessionId: leaderSessionId(c),
+      cwd: enteredWorktree(c.sessionManager.getBranch()) ?? c.cwd
+    };
+    pi.appendEntry(RESIDENT_ENTRY.start, start);
+    const send = { id, seq: 1, text: spec.task, deliver: "prompt", woke: false, ts: now() };
+    pi.appendEntry(RESIDENT_ENTRY.send, send);
+    known.set(id, { start, n: 1, seq: 2 });
+    residents.spawn(start, spec.task);
+    return id;
+  };
+  const endedError = (n, r) => r?.end ? new Error(`${agentId(n)} ${r.end.status === "killed" ? "was killed" : "failed"}`) : void 0;
+  const residentId = (raw, c, tool) => {
+    const n = parseAgentId(raw);
+    if (n === void 0) throw new Error(`Not an agent ID: ${raw}`);
+    if (residents.has(n)) return n;
+    const ended = endedError(n, residentIndex(c).get(n));
+    if (ended) throw ended;
+    if (manager.has(n) || index(c).has(n)) throw new Error(`${agentId(n)} is a task; ${tool} is for residents`);
+    throw new Error(`no resident ${agentId(n)}`);
+  };
+  const shownMessages = (r) => [
+    ...r.messages.map((message2) => ({ message: message2 })),
+    ...r.pending.map((message2) => ({ message: message2, undelivered: true })),
+    ...inbox.flatMap((i) => "message" in i && i.message.agentId === agentId(r.start.id) ? [{ message: i.message, undelivered: true }] : [])
+  ];
+  const lastCost = (shown) => shown.findLast((s) => s.message.costUsd !== void 0)?.message.costUsd;
+  const stateSince = (v, r) => {
+    if (v.state !== "hibernated" || v.stateSince > loadedAt || !r) return v.stateSince;
+    const last = Math.max(0, ...r.sends.map((s) => s.ts), ...shownMessages(r).map((s) => s.message.ts));
+    return last > 0 ? last : v.stateSince;
+  };
+  const residentStateText = (n, r) => {
+    const v = residents.views().find((view) => view.id === agentId(n));
+    if (v) return `${v.state} ${shortDuration(now() - stateSince(v, r))}`;
+    return r.end?.status ?? residents.state(n) ?? "hibernated";
+  };
+  const getResident = (n, msgN, r, opts) => {
+    const shown = shownMessages(r);
+    if (msgN !== void 0) {
+      const one = shown.find((s2) => s2.message.n === msgN);
+      return one ? formatMessageGet(one, opts) : `${residentMessageId(n, msgN)}: no such message`;
+    }
+    const s = r.start;
+    return formatResidentGet(
+      {
+        id: agentId(n),
+        ...s.label !== void 0 && { label: s.label },
+        ...s.scenario !== void 0 && { scenario: s.scenario },
+        state: residentStateText(n, r),
+        ...s.model !== void 0 && { model: s.model },
+        ...s.thinking !== void 0 && { thinking: s.thinking },
+        ...lastCost(shown) !== void 0 && { costUsd: lastCost(shown) }
+      },
+      r.sends,
+      shown,
+      opts
+    );
+  };
+  const searchDocs = (c, only) => {
+    const docs = [];
+    for (const [n, r] of index(c)) {
+      const result = r.result ?? waiting(n);
+      if (result && (!only || only.has(n))) {
+        docs.push({ id: result.resultId, agent: result.agentId, header: resultHeader(result), lines: resultLines(result), ts: result.startedAt });
+      }
+    }
+    for (const [n, r] of residentIndex(c)) {
+      if (only && !only.has(n)) continue;
+      for (const { message: m, undelivered } of shownMessages(r)) {
+        docs.push({ id: m.messageId, agent: m.agentId, header: messageHeader(m) + (undelivered ? " (not delivered yet)" : ""), lines: messageLines(m), ts: m.ts });
+      }
+    }
+    return docs.sort((a, b) => a.ts - b.ts);
+  };
+  const abortResident = async (n) => {
+    if (await residents.abort(n)) return `Aborted ${agentId(n)}'s turn.`;
+    throw new Error(`${agentId(n)} is not busy`);
+  };
   const spawn2 = (c, spec, startedBy) => {
     ctx = c;
     const id = nextId++;
@@ -1519,6 +2686,7 @@ function registerLeader(pi, options) {
     return id;
   };
   const restart = (c, id, by) => {
+    if (residents.has(id) || residentIndex(c).has(id)) throw new Error(by === "user" ? "residents cannot be restarted" : "residents cannot be restarted; send them a message");
     if (manager.has(id)) throw new Error(`${agentId(id)} is still running; kill it first`);
     const recorded = index(c).get(id);
     if (!recorded) throw new Error(`${agentId(id)}: no such subagent on this branch`);
@@ -1538,6 +2706,12 @@ function registerLeader(pi, options) {
     return `Restarted ${agentId(id)} as ${agentId(next)} (${scenarioLabel(s.scenario)}).`;
   };
   const kill = async (id, by, c) => {
+    if (residents.has(id)) {
+      await residents.kill(id, by);
+      return `Killed resident ${agentId(id)}.`;
+    }
+    const ended = endedError(id, residentIndex(c).get(id));
+    if (ended) throw ended;
     if (!manager.has(id)) {
       const r = index(c).get(id);
       if (r?.result) return `${agentId(id)} already finished (${statusLabel(r.result)}).`;
@@ -1553,9 +2727,18 @@ function registerLeader(pi, options) {
     if (ticker) clearInterval(ticker);
     ticker = void 0;
     const reason = shutdownReason === "quit" ? "leader_exit" : shutdownReason;
-    const ended = await manager.shutdown(reason);
-    for (const { result } of inbox.splice(0)) pi.appendEntry(ENTRY2.end, { result });
+    const [ended, cut] = await Promise.all([manager.shutdown(reason), residents.shutdown(reason)]);
+    for (const item of inbox.splice(0)) {
+      if ("result" in item) pi.appendEntry(ENTRY2.end, { result: item.result });
+      else pi.appendEntry(RESIDENT_ENTRY.pending, { message: item.message });
+    }
     for (const result of ended) pi.appendEntry(ENTRY2.end, { result });
+    for (const id of cut) {
+      const k = known.get(id);
+      if (!k) continue;
+      const m = details(k.start, nextN(k.start), { kind: "interrupted", text: INTERRUPTED_LEADER_EXIT, reason });
+      pi.appendEntry(RESIDENT_ENTRY.pending, { message: m });
+    }
     try {
       ctx?.ui.setWidget(UI_KEY, void 0);
       if (ctx) setStatus(ctx, void 0);
@@ -1564,16 +2747,7 @@ function registerLeader(pi, options) {
   };
   const sessions = (c) => {
     const leaderFile = c.sessionManager.getSessionFile();
-    return childSessionFiles(c.sessionManager.getEntries(), leaderFile && join2(dirname(leaderFile), "subagents"), {
-      exists: existsSync,
-      list: (dir) => {
-        try {
-          return readdirSync(dir);
-        } catch {
-          return [];
-        }
-      }
-    });
+    return childSessionFiles(c.sessionManager.getEntries(), leaderFile && join2(dirname(leaderFile), "subagents"), dirFs);
   };
   let unsubscribe;
   pi.on("session_start", (_event, c) => {
@@ -1598,13 +2772,30 @@ function registerLeader(pi, options) {
     if (pending.length && c.hasUI) {
       c.ui.notify(`Subagent results from the last session end: ${pending.map((r) => `${r.agentId} ${statusLabel(r)}`).join(", ")}`, "info");
     }
+    loadResidents(c);
     updateUI();
   });
+  const loadResidents = (c) => {
+    const idx = residentIndex(c);
+    const reconciled = residentReconcile(idx, now());
+    for (const m of reconciled) pi.sendMessage(residentMessage(m));
+    const interrupted = [...new Set(reconciled.filter((m) => m.kind === "interrupted").map((m) => m.agentId))];
+    if (interrupted.length && c.hasUI) c.ui.notify(`Residents interrupted at the last exit: ${interrupted.join(", ")}`, "info");
+    known.clear();
+    for (const [id, r] of idx) known.set(id, { start: r.start, n: nextMessageN(r), seq: nextSendSeq(r) });
+    for (const m of reconciled) {
+      const k = known.get(parseAgentId(m.agentId));
+      if (k) k.n = Math.max(k.n, m.n + 1);
+    }
+    loadedAt = now();
+    const branch = c.sessionManager.getBranch();
+    residents.load([...idx.values()].filter(isAlive).map((r) => ({ start: r.start, reportedUsage: reportedUsage(branch, r.start.id) })));
+  };
   pi.on("session_before_switch", async (event, c) => {
-    if (manager.size === 0 || !c.hasUI) return;
-    const ids = manager.views().map((v) => v.id).join(", ");
+    const working = [...residents.views().filter((v) => WORKING.has(v.state)), ...manager.views()].map((v) => v.id).sort((a, b) => parseAgentId(a) - parseAgentId(b));
+    if (working.length === 0 || !c.hasUI) return;
     const action = event.reason === "new" ? "start a new session" : "switch sessions";
-    const ok = await c.ui.confirm("Subagents running", `${manager.size} subagent(s) running (${ids}). Kill them and ${action}?`);
+    const ok = await c.ui.confirm("Subagents working", `${working.length} agent(s) working (${working.join(", ")}). Interrupt them and ${action}?`);
     if (!ok) return { cancel: true };
   });
   pi.on("session_shutdown", async (event) => {
@@ -1622,20 +2813,37 @@ function registerLeader(pi, options) {
       void openPanel(ctx, [n], `/agent ${resultId}`, 0);
     })
   );
+  pi.registerMessageRenderer(
+    RESIDENT_ENTRY.message,
+    messageRenderer((ref) => {
+      if (!ctx || ctx.mode !== "tui") return;
+      void openRefs(ctx, [ref], `/agent ${ref}`);
+    })
+  );
   const names = scenarioNames();
   pi.registerTool({
     name: TOOL.spawn,
     label: "Subagent: spawn",
-    description: `Start a subagent: a separate pi agent that runs one task in the background, with a scenario's prompt and tools, or without a scenario as a general pi agent (pi's own prompt, tools and docs). Returns its ID (a3) at once; its result arrives later as a \`[subagent a3]\` message that starts a new turn. Scenarios: ${names.join(", ")}. Runs on your model and thinking level unless \`model\` (exact provider/id) or \`thinking\` is given.`,
+    description: `Start a subagent: a separate pi agent that runs one task in the background, with a scenario's prompt and tools, or without a scenario as a general pi agent (pi's own prompt, tools and docs). Returns its ID (a3) at once; its result arrives later as a \`[subagent a3]\` message that starts a new turn. Scenarios: ${names.join(", ")}. Runs on your model and thinking level unless \`model\` (exact provider/id) or \`thinking\` is given. \`kind: "resident"\` starts a long-lived subagent instead: \`task\` is its first message, it stays alive for more messages (subagent_send) and its replies arrive as \`[subagent a3.N]\` messages.`,
     promptGuidelines: [
       `Use \`${TOOL.spawn}\` to delegate self-contained tasks that can run in parallel with your own work. Give the task everything it needs: the subagent cannot ask you questions.`,
-      `Subagent results arrive by themselves as \`[subagent aN]\` messages; do not poll or wait for them. Look results up again with \`${TOOL.get}\` / \`${TOOL.grep}\`.`
+      `Subagent results arrive by themselves as \`[subagent aN]\` messages; do not poll or wait for them. Look results up again with \`${TOOL.get}\` / \`${TOOL.grep}\`.`,
+      `Spawn a resident (\`kind: "resident"\`) for an ongoing role that needs its context across several tasks (e.g. a reviewer you will ask again); use a task (the default) for one-off work.`,
+      `A resident's messages arrive as \`[subagent aN.M]\`; answer a \`question\` with \`${TOOL.send}\`. Kill residents you no longer need with \`${TOOL.kill}\`; \`${TOOL.list}\` lists them.`
     ],
     parameters: Type5.Object({
+      kind: Type5.Optional(
+        Type5.Unsafe({
+          type: "string",
+          enum: ["task", "resident"],
+          description: "task (default): one task, one result. resident: stays alive for more messages"
+        })
+      ),
+      label: Type5.Optional(Type5.String({ description: `Residents only: a short name to tell it apart (at most ${LABEL_MAX} characters)` })),
       scenario: Type5.Optional(
         Type5.Unsafe({ type: "string", enum: names, description: "Scenario the subagent runs; leave out for a general pi agent" })
       ),
-      task: Type5.String({ description: "The complete task: goal, context, constraints, what to report" }),
+      task: Type5.String({ description: "The complete task: goal, context, constraints, what to report (a resident's first message)" }),
       project: Type5.Optional(Type5.String({ description: "Project (--project) for the subagent: a folder, or <repo-url>@<tag>[:<path>] for a repository pinned to a tag" })),
       model: Type5.Optional(
         Type5.String({ description: "Exact provider/id of the model to run on, e.g. anthropic/claude-sonnet-4-5; default: your own model" })
@@ -1649,12 +2857,24 @@ function registerLeader(pi, options) {
       )
     }),
     async execute(_id, params, _signal, _update, c) {
+      const resident = params.kind === "resident";
+      if (params.kind !== void 0 && params.kind !== "task" && !resident) throw new Error(`Unknown kind "${params.kind}". Kinds: task, resident`);
+      if (!resident && params.label !== void 0) throw new Error("label is only for residents");
+      if (resident && !c.sessionManager.getSessionFile()) throw new Error("residents need a leader session file");
+      const label = resident ? checkLabel(params.label) : void 0;
       if (params.scenario !== void 0 && !names.includes(params.scenario)) throw new Error(`Unknown scenario "${params.scenario}". Scenarios: ${names.join(", ")}`);
       if (params.thinking !== void 0 && !THINKING_LEVELS.includes(params.thinking)) {
         throw new Error(`Unknown thinking level "${params.thinking}". Levels: ${THINKING_LEVELS.join(", ")}`);
       }
       if (params.model !== void 0) checkModel(params.model, [...c.model ? [c.model] : [], ...c.modelRegistry.getAvailable()]);
-      const id = spawn2(c, params, "model");
+      if (resident) {
+        if (residents.count() >= MAX_RESIDENTS) throw new Error(`resident cap reached (${MAX_RESIDENTS}): kill a resident first`);
+        const { kind: _kind2, label: _label2, ...spec2 } = params;
+        const id2 = spawnResident(c, { ...spec2, ...label !== void 0 && { label } });
+        return text(residentStartedText(agentId(id2), label, params.scenario));
+      }
+      const { kind: _kind, label: _label, ...spec } = params;
+      const id = spawn2(c, spec, "model");
       return text(
         `Started subagent ${agentId(id)} (${scenarioLabel(params.scenario)}${params.model ? `, ${params.model}` : ""}${params.thinking ? `, thinking ${params.thinking}` : ""}). Its result arrives later as a [subagent ${agentId(id)}] message and starts a new turn; do not wait or poll: continue with other work or end your turn.`
       );
@@ -1663,7 +2883,7 @@ function registerLeader(pi, options) {
   pi.registerTool({
     name: TOOL.kill,
     label: "Subagent: kill",
-    description: "Kill a running subagent. It ends with a `killed` result.",
+    description: "Kill a running subagent. It ends with a `killed` result. A resident ends for good (hibernated ones too).",
     parameters: Type5.Object({ id: ID }),
     async execute(_id, params, _signal, _update, c) {
       const n = parseAgentId(params.id);
@@ -1674,7 +2894,7 @@ function registerLeader(pi, options) {
   pi.registerTool({
     name: TOOL.restart,
     label: "Subagent: restart",
-    description: "Start a finished subagent's task again in a fresh subagent (same scenario, task and project; new ID).",
+    description: "Start a finished subagent's task again in a fresh subagent (same scenario, task and project; new ID). Tasks only.",
     parameters: Type5.Object({ id: ID }),
     async execute(_id, params, _signal, _update, c) {
       const n = parseAgentId(params.id);
@@ -1685,9 +2905,9 @@ function registerLeader(pi, options) {
   pi.registerTool({
     name: TOOL.get,
     label: "Subagent: get",
-    description: "Show subagent results by ID: task, summary and structured detail, with numbered lines. A running subagent shows its state. Use `lines` for a range and `maxChars` to see more.",
+    description: "Show subagent results by ID: task, summary and structured detail, with numbered lines. A running subagent shows its state. A resident (a4) shows its conversation; a resident message (a4.3) shows that message with its full detail. Use `lines` for a range and `maxChars` to see more.",
     parameters: Type5.Object({
-      ids: Type5.Array(ID, { minItems: 1, maxItems: MAX_IDS, description: `Agent IDs (at most ${MAX_IDS})` }),
+      ids: Type5.Array(Type5.String({ description: "Agent ID (a3) or resident message ID (a4.3)" }), { minItems: 1, maxItems: MAX_IDS, description: `IDs (at most ${MAX_IDS})` }),
       lines: Type5.Optional(
         Type5.Array(Type5.Integer(), { minItems: 2, maxItems: 2, description: "Line range, 1-based and inclusive; negative counts from the end" })
       ),
@@ -1696,9 +2916,14 @@ function registerLeader(pi, options) {
     annotations: { readOnlyHint: true },
     async execute(_id, params, _signal, _update, c) {
       const idx = index(c);
+      const ridx = residentIndex(c);
       const out = params.ids.map((raw) => {
-        const n = parseAgentId(raw);
-        if (n === void 0) return `${raw}: not an agent ID`;
+        const ref = parseMessageRef(raw);
+        if (ref === void 0) return `${raw}: not an agent or message ID`;
+        const n = ref.id;
+        const resident = ridx.get(n);
+        if (resident) return getResident(n, ref.n, resident, params);
+        if (ref.n !== void 0) return `${raw}: ${agentId(n)} is not a resident`;
         const live = manager.view(n);
         if (live) return `${liveHeader(live, now())} (no result yet)`;
         const r = idx.get(n);
@@ -1715,7 +2940,7 @@ function registerLeader(pi, options) {
   pi.registerTool({
     name: TOOL.grep,
     label: "Subagent: grep",
-    description: 'Find subagent results by regex over their task, summary and detail, newest first, with line numbers for subagent_get. Case-insensitive unless the pattern has an uppercase letter. `pattern: "."` lists the results.',
+    description: 'Find subagent results by regex over their task, summary and detail, and resident messages by their text and detail, newest first, with line numbers for subagent_get. Case-insensitive unless the pattern has an uppercase letter. `pattern: "."` lists the results.',
     parameters: Type5.Object({
       pattern: Type5.String({ description: "JavaScript regex, matched line by line" }),
       ids: Type5.Optional(Type5.Array(ID, { minItems: 1, maxItems: MAX_IDS, description: "Search only these agents" })),
@@ -1729,15 +2954,89 @@ function registerLeader(pi, options) {
       } catch (err) {
         throw new Error(`Invalid pattern: ${err.message}`);
       }
-      const only = params.ids && new Set(params.ids.map(parseAgentId).filter((n) => n !== void 0));
-      const results = [...index(c)].flatMap(([n, r]) => {
-        const result = r.result ?? waiting(n);
-        return result && (!only || only.has(n)) ? [result] : [];
-      });
-      return text(formatGrep(grepResults(results, re, params.context ?? 0)));
+      const only = params.ids && new Set(params.ids.map((raw) => parseMessageRef(raw)?.id).filter((n) => n !== void 0));
+      return text(formatGrep(grepDocs(searchDocs(c, only), re, params.context ?? 0)));
     }
   });
+  pi.registerTool({
+    name: TOOL.send,
+    label: "Subagent: send",
+    description: "Send a message to a resident subagent. Idle or hibernated: it starts its next turn (a hibernated one is woken first). Busy: `deliver` steer (default; reaches it before its next model call) or followUp (after its current turn). Its answer arrives later as a [subagent aN.M] message; do not poll.",
+    parameters: Type5.Object({
+      id: Type5.String({ description: "Resident ID, e.g. a4" }),
+      message: Type5.String({ description: "The message" }),
+      deliver: Type5.Optional(
+        Type5.Unsafe({ type: "string", enum: ["steer", "followUp"], description: "When the resident is busy: steer (default) or followUp" })
+      )
+    }),
+    async execute(_id, params, _signal, _update, c) {
+      ctx = c;
+      const n = residentId(params.id, c, TOOL.send);
+      const deliver = params.deliver ?? "steer";
+      if (deliver !== "steer" && deliver !== "followUp") throw new Error(`Unknown deliver "${String(deliver)}": steer or followUp`);
+      const outcome = await residents.send(n, params.message, deliver);
+      const k = known.get(n);
+      const seq2 = k ? k.seq++ : 1;
+      const send = { id: n, seq: seq2, text: params.message, deliver: outcome.deliver, woke: outcome.woke, ts: now() };
+      pi.appendEntry(RESIDENT_ENTRY.send, send);
+      return text(sentText(agentId(n), outcome));
+    }
+  });
+  pi.registerTool({
+    name: TOOL.abort,
+    label: "Subagent: abort",
+    description: "Stop a resident subagent's current turn; the resident stays (kill it with subagent_kill to end it).",
+    parameters: Type5.Object({ id: Type5.String({ description: "Resident ID, e.g. a4" }) }),
+    async execute(_id, params, _signal, _update, c) {
+      const n = residentId(params.id, c, TOOL.abort);
+      return text(await residents.abort(n) ? `Aborted ${agentId(n)}'s turn.` : `${agentId(n)} is not busy.`);
+    }
+  });
+  pi.registerTool({
+    name: TOOL.list,
+    label: "Subagent: list",
+    description: "List the alive resident subagents and the running tasks: ID, label, scenario, state, messages, cost.",
+    parameters: Type5.Object({}),
+    annotations: { readOnlyHint: true },
+    async execute(_id, _params, _signal, _update, c) {
+      const ridx = residentIndex(c);
+      const rows = [];
+      for (const v of residents.views()) {
+        const n = parseAgentId(v.id);
+        const r = ridx.get(n);
+        const shown = r ? shownMessages(r) : [];
+        const cost = lastCost(shown);
+        rows.push([n, {
+          kind: "resident",
+          id: v.id,
+          ...v.label !== void 0 && { label: v.label },
+          scenario: v.scenario,
+          state: v.state,
+          since: stateSince(v, r),
+          messages: shown.length,
+          ...cost !== void 0 && { costUsd: cost }
+        }]);
+      }
+      for (const v of manager.views()) rows.push([parseAgentId(v.id), { kind: "task", id: v.id, scenario: v.scenario, state: v.state, since: v.startedAt }]);
+      rows.sort(([a], [b]) => a - b);
+      return text(listText(rows.map(([, item]) => item), residents.count(), MAX_RESIDENTS, now()));
+    }
+  });
+  const residentAgentPage = (c, id, r) => {
+    const live = residents.views().find((v) => v.id === agentId(id));
+    const p = residentPage({ ...r, messages: shownMessages(r).map((s) => s.message) }, live, now());
+    return { title: p.lines[0], lines: p.lines, headings: p.headings, messages: p.messages, live: !!live && RUNNING.has(live.state), actions: residentActions(c, id, live) };
+  };
+  const residentActions = (c, id, live) => {
+    if (!live) return [];
+    const a = agentId(id);
+    const actions = [{ key: "x", label: "kill", confirm: `kill ${a}?`, running: `killing ${a}\u2026`, run: () => kill(id, "user", c) }];
+    if (live.state === "busy") actions.push({ key: "a", label: "abort", running: `aborting ${a}\u2026`, run: () => abortResident(id) });
+    return actions;
+  };
   const page = (c, id) => {
+    const resident = residentIndex(c).get(id);
+    if (resident) return residentAgentPage(c, id, resident);
     const live = manager.view(id);
     if (live) return { title: liveHeader(live, now()), ...livePage(live, now()), live: true };
     const r = index(c).get(id);
@@ -1749,23 +3048,58 @@ function registerLeader(pi, options) {
     if (r) return { title: `${agentId(id)} \xB7 ${scenarioLabel(r.start.scenario)}`, ...noResultPage(r.start.task), live: false };
     return { title: agentId(id), lines: ["no such subagent on this branch"], live: false };
   };
-  const openPanel = (c, ids, title, start) => c.ui.custom(
-    (tui, theme, _keybindings, done) => new AgentViewer(tui, theme, title, ids, (id) => page(c, id), (id) => kill(id, "user", c), () => done(), { start }),
+  const openPanel = (c, ids, title, start, line) => c.ui.custom(
+    (tui, theme, _keybindings, done) => new AgentViewer(tui, theme, title, ids, (id) => page(c, id), (id) => kill(id, "user", c), () => done(), {
+      start,
+      ...line !== void 0 && { line }
+    }),
     { overlay: true, overlayOptions: VIEWER_OVERLAY }
   );
-  const allIds = (c) => [.../* @__PURE__ */ new Set([...index(c).keys(), ...manager.ids()])].sort((a, b) => a - b);
+  const messageLine = (c, ref) => {
+    const name = residentMessageId(ref.id, ref.n);
+    const r = residentIndex(c).get(ref.id);
+    if (!r) throw new Error(`${name}: ${agentId(ref.id)} is not a resident`);
+    const line = residentAgentPage(c, ref.id, r).messages[name];
+    if (line === void 0) throw new Error(`${name}: no such message`);
+    return line;
+  };
+  const openRefs = async (c, tokens, title) => {
+    const refs = tokens.map((t) => [t, parseMessageRef(t)]);
+    const bad = refs.find(([, r]) => r === void 0);
+    if (bad) return c.ui.notify(`Not an agent or message ID: ${bad[0]}. ${AGENT_USAGE}`, "error");
+    const ids = [...new Set(refs.map(([, r]) => r.id))];
+    const first = refs[0][1];
+    let line;
+    if (first.n !== void 0) {
+      try {
+        line = messageLine(c, { id: first.id, n: first.n });
+      } catch (err) {
+        return c.ui.notify(err.message, "error");
+      }
+    }
+    if (c.mode !== "tui") {
+      c.ui.notify(ids.map((id) => {
+        const p = page(c, id);
+        return [p.title, ...p.lines].join("\n");
+      }).join("\n\n"), "info");
+      return;
+    }
+    await openPanel(c, ids, title, 0, line);
+  };
+  const allIds = (c) => [.../* @__PURE__ */ new Set([...index(c).keys(), ...manager.ids(), ...residentIndex(c).keys()])].sort((a, b) => a - b);
   pi.registerCommand("agent", {
-    description: "Subagents: /agent (browse all) \xB7 /agent a3 \xB7 /agent grep <regex> \xB7 /agent kill a3 \xB7 /agent restart a3",
+    description: "Subagents: /agent (browse all) \xB7 /agent a3 \xB7 /agent a4.3 \xB7 /agent grep <regex> \xB7 /agent kill a3 \xB7 /agent abort a4 \xB7 /agent restart a3",
     handler: async (args, c) => {
       ctx = c;
       const [verb = "", ...rest] = args.trim().split(/\s+/).filter(Boolean);
       const arg = rest.join(" ");
       const notifyError = (err) => c.ui.notify(err.message, "error");
-      if (verb === "kill" || verb === "restart") {
+      if (verb === "kill" || verb === "restart" || verb === "abort") {
         const n = parseAgentId(arg);
-        if (n === void 0) return notifyError(new Error(`Usage: /agent ${verb} <id>, e.g. /agent ${verb} a3`));
+        if (n === void 0) return notifyError(new Error(`Usage: /agent ${verb} <id>, e.g. /agent ${verb} ${verb === "abort" ? "a4" : "a3"}`));
         try {
-          c.ui.notify(verb === "kill" ? await kill(n, "user", c) : restart(c, n, "user"), "info");
+          if (verb === "abort") c.ui.notify(await abortResident(residentId(arg, c, "/agent abort")), "info");
+          else c.ui.notify(verb === "kill" ? await kill(n, "user", c) : restart(c, n, "user"), "info");
         } catch (err) {
           notifyError(err);
         }
@@ -1782,11 +3116,8 @@ function registerLeader(pi, options) {
         } catch (err) {
           return notifyError(new Error(`Invalid pattern: ${err.message}`));
         }
-        const results = [...index(c)].flatMap(([n, r]) => {
-          const result = r.result ?? waiting(n);
-          return result ? [result] : [];
-        });
-        ids = grepResults(results, re).hits.map((h) => parseAgentId(h.resultId)).reverse();
+        const hits = grepDocs(searchDocs(c), re).hits.map((h) => parseMessageRef(h.resultId).id);
+        ids = [...new Set(hits)].reverse();
         title = `/agent grep ${arg}`;
         start = ids.length - 1;
       } else if (verb === "") {
@@ -1794,12 +3125,8 @@ function registerLeader(pi, options) {
         title = "/agent";
         start = ids.length - 1;
       } else {
-        const parsed = args.split(/[\s,]+/).filter(Boolean).map((a) => [a, parseAgentId(a)]);
-        const bad = parsed.find(([, n]) => n === void 0);
-        if (bad) return notifyError(new Error(`Not an agent ID: ${bad[0]}. Usage: /agent [a3 ...] \xB7 grep <regex> \xB7 kill <id> \xB7 restart <id>`));
-        ids = [...new Set(parsed.map(([, n]) => n))];
-        title = `/agent ${args.trim()}`;
-        start = 0;
+        const tokens = args.split(/[\s,]+/).filter(Boolean);
+        return openRefs(c, tokens, `/agent ${args.trim()}`);
       }
       if (ids.length === 0) {
         c.ui.notify(verb === "grep" ? "No subagent result matches." : "No subagents on this branch yet.", "info");
@@ -1818,9 +3145,14 @@ function registerLeader(pi, options) {
   });
 }
 export {
+  addUsage,
+  checkLabel,
   checkModel,
   childArgs,
   childCommand,
-  subagent as default
+  subagent as default,
+  reportedUsage,
+  residentChildArgs,
+  residentChildEnv
 };
 //# sourceMappingURL=subagent.js.map

@@ -1,8 +1,8 @@
 import { DynamicBorder, type MessageRenderer, type Theme } from "@earendil-works/pi-coding-agent";
 import { Container, Text, type TuiMouseEvent } from "@earendil-works/pi-tui";
-import { formatDuration, isAbnormal, scenarioLabel, statusLabel } from "./format.ts";
+import { formatDuration, isAbnormal, kindLabel, scenarioLabel, statusLabel } from "./format.ts";
 import { formatCost } from "./cost.ts";
-import type { ResultDetails } from "./protocol.ts";
+import type { AgentMessageKind, MessageDetails, ResultDetails } from "./protocol.ts";
 
 type Styler = Pick<Theme, "fg" | "bold">;
 
@@ -72,6 +72,54 @@ export const userStartRenderer: MessageRenderer = (message, options, theme) => {
   const restart = d.start.restartOf !== undefined ? ` · ↻ a${d.start.restartOf}` : "";
   return new Text(`${theme.fg("accent", theme.bold("[subagent]"))} ${theme.fg("dim", `${d.agentId} started by user${restart} · ${scenarioLabel(d.start.scenario)}`)}`, options.outputPad, 0);
 };
+
+/**
+ * Theme colour of a message kind: answers green, a question amber (the leader owes a reply), a
+ * notice that the agent stopped (interrupted, failed, killed) red.
+ */
+export function messageKindColor(kind: AgentMessageKind): "success" | "warning" | "error" {
+  if (kind === "reply" || kind === "implicit") return "success";
+  if (kind === "question") return "warning";
+  return "error";
+}
+
+/** Header of a resident message row: `[subagent] a4.3 · auth-reviewer · reply` (the label, else the scenario). */
+export function messageHeaderLine(d: MessageDetails, th: Styler): string {
+  return [
+    th.fg("accent", th.bold("[subagent]")),
+    th.bold(d.messageId),
+    th.fg("muted", "·"),
+    d.label ?? scenarioLabel(d.scenario),
+    th.fg("muted", "·"),
+    th.fg(messageKindColor(d.kind), kindLabel(d.kind)),
+  ].join(" ");
+}
+
+/**
+ * Lines of a resident message row, framed like a result row: the header, the text's first line
+ * (at most TASK_CHARS), then where the whole conversation is. Rows do not expand.
+ */
+export function messageRowLines(d: MessageDetails, th: Styler): string[] {
+  return [messageHeaderLine(d, th), firstLine(d.text, TASK_CHARS), "", th.fg("dim", `/agent ${d.agentId} for the conversation`)];
+}
+
+/** The first non-blank line of `text`, at most `max` characters; `...` when cut or when more lines follow. */
+export function firstLine(text: string, max: number): string {
+  const lines = text.split("\n").filter((l) => l.trim() !== "");
+  const first = capText(lines[0] ?? "", max);
+  if (lines.length <= 1 || first.endsWith("...")) return first;
+  return first.length + 3 <= max ? `${first}...` : capText(`${first} ${lines[1]}`, max);
+}
+
+/** `pi.registerMessageRenderer` renderer for `subagent-message`; `open` shows the message (`a4.3`) in its agent's page. */
+export function messageRenderer(open: (ref: string) => void): MessageRenderer {
+  return (message, options, theme) => {
+    const d = message.details as MessageDetails | undefined;
+    if (!d?.messageId || !d.kind) return new Text(typeof message.content === "string" ? message.content : "[subagent]", options.outputPad, 0);
+    const rule = (t: string) => theme.fg("warning", t);
+    return new ResultRow(messageRowLines(d, theme).join("\n"), options.outputPad, rule, () => open(d.messageId));
+  };
+}
 
 /** `pi.registerMessageRenderer` renderer for `subagent-result` messages; `open` shows a result's panel. */
 export function resultRenderer(open: (resultId: string) => void): MessageRenderer {

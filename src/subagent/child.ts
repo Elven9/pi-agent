@@ -4,7 +4,8 @@ import { parentLinkFromEnv, sessionParentLink } from "../shared/parent-link.ts";
 import { ENTRY, SCENARIO_CHANNEL, type ScenarioSelected } from "../shared/protocol.ts";
 import { detailErrors } from "../shared/scenarios/detail.ts";
 import { getScenario, type Scenario } from "../shared/scenarios/index.ts";
-import { type ResultBody, SEND_TO_LEADER } from "./protocol.ts";
+import { detailLines } from "./format.ts";
+import { type ResultBody, SEND_TO_LEADER, SUBAGENT_ID_ENV, SUBAGENT_KIND_ENV, SUBAGENT_LABEL_ENV } from "./protocol.ts";
 
 const PARAMETERS = Type.Object({
   status: Type.Unsafe<"ok" | "error">({
@@ -21,12 +22,91 @@ const PARAMETERS = Type.Object({
   ),
 });
 
+/** What a resident's `send_to_leader` call means: handled the message, or needs the leader's answer. */
+export type ResidentReplyKind = "reply" | "question";
+
+const RESIDENT_PARAMETERS = Type.Object({
+  kind: Type.Unsafe<ResidentReplyKind>({
+    type: "string",
+    enum: ["reply", "question"],
+    description: '"reply" when you have handled the message, "question" when you need the leader\'s answer to continue',
+  }),
+  text: Type.String({ description: "What the leader reads; keep it short" }),
+  detail: Type.Optional(
+    Type.Object(
+      {},
+      { additionalProperties: true, description: "Structured result; must follow the result format given in your instructions" },
+    ),
+  ),
+});
+
+/** `details.body` of a resident's `send_to_leader` result: what the leader reads from the event stream. */
+export interface ResidentReplyBody {
+  kind: ResidentReplyKind;
+  text: string;
+  detail?: unknown;
+  detailKind?: string;
+}
+
+/** Name of the resident's system prompt section (`systemPromptOptions.sections`). */
+export const RESIDENT_SECTION = "pi-agent-resident";
+
+/** Who a resident is, as its leader set it in the environment and the scenario profile announced it. */
+export interface ResidentIdentity {
+  id?: string;
+  label?: string;
+  scenario?: Scenario;
+}
+
+/**
+ * The resident protocol section. Without a label or scenario that part is left out, so the first
+ * line never has empty parentheses: `a4 (reviewer, scenario code-writer)`, `a4 (scenario
+ * code-writer)`, `a4 (reviewer)` or `a4`. With a scenario its detail schema follows, shown as in
+ * the task prompt (detailLines).
+ */
+export function residentSection(who: ResidentIdentity): string {
+  const parts = [...(who.label ? [who.label] : []), ...(who.scenario ? [`scenario ${who.scenario.name}`] : [])];
+  const name = [who.id ? `resident subagent ${who.id}` : "a resident subagent", ...(parts.length ? [`(${parts.join(", ")})`] : [])].join(" ");
+  const lines = [
+    `You are ${name} working for a leader agent. You stay alive across many messages; your conversation is kept between them.`,
+    "- Every user message comes from the leader.",
+    `- End every turn by calling ${SEND_TO_LEADER} once: kind "reply" when you have handled the message, kind "question" when you need the leader's answer to continue. The answer arrives as the next message.`,
+    "- Keep text short; put structured results in detail.",
+    "- You cannot reach the user.",
+  ];
+  if (who.scenario) lines.push(...detailLines(who.scenario));
+  return lines.join("\n");
+}
+
+/** Throws when `detail` does not match the scenario's schema, so the model fixes it and calls again. */
+function checkDetail(scenario: Scenario | undefined, detail: unknown): void {
+  if (detail === undefined || !scenario) return;
+  const errors = detailErrors(scenario, detail);
+  if (errors.length) {
+    throw new Error(`Invalid detail:\n${errors.join("\n")}\nFix detail to match the result format and call ${SEND_TO_LEADER} again.`);
+  }
+}
+
+/** `detail` (tagged with the scenario's detailKind when known) for a body, or nothing. */
+const detailPart = (scenario: Scenario | undefined, detail: unknown) =>
+  detail !== undefined ? { detail, ...(scenario && { detailKind: scenario.detailKind }) } : {};
+
+const sent = <B>(body: B) => ({
+  content: [{ type: "text" as const, text: "Sent to the leader." }],
+  details: { body },
+  // Done: no further model request after this tool batch.
+  terminate: true,
+});
+
 /**
  * Child side of the subagent extension (process started with PI_AGENT_SUBAGENT=1): only
  * `send_to_leader`, no leader tools, commands or UI, so a child cannot spawn children. The leader
  * reads the result from the tool's `details.body` in the child's RPC event stream
  * (`tool_execution_end`). `detail` is checked against the scenario's detail schema when the
  * scenario is known (SCENARIO_CHANNEL from the scenario profile extension).
+ *
+ * Two kinds, by SUBAGENT_KIND_ENV: `resident` (long-lived, answers many leader messages, see
+ * registerResident); anything else is a one-shot task (v1, unchanged).
  *
  * Children are codemode-only whatever the user's `codemode.mode` setting: registering a `codemode`
  * tool while loading replaces pi's (replaceable) built-in codemode extension, and ours runs with
@@ -35,7 +115,8 @@ const PARAMETERS = Type.Object({
  * up to the scenario's tools (`--tools +codemode` for a general child, see childArgs).
  *
  * At session start the child records the leader session that started it (from `env`, set by the
- * leader) as a `pi-agent.parent` entry, once (shared/parent-link.ts).
+ * leader) as a `pi-agent.parent` entry, once (shared/parent-link.ts); a revived resident's session
+ * file already has it.
  */
 export function registerChild(pi: ExtensionAPI, env: NodeJS.ProcessEnv = process.env): void {
   createCodemodeExtension({ mode: "only" })(pi);
@@ -53,7 +134,12 @@ export function registerChild(pi: ExtensionAPI, env: NodeJS.ProcessEnv = process
       scenario = undefined;
     }
   });
+  if (env[SUBAGENT_KIND_ENV] === "resident") registerResident(pi, env, () => scenario);
+  else registerTask(pi, () => scenario);
+}
 
+/** v1 task child: one `send_to_leader` with the task's result. */
+function registerTask(pi: ExtensionAPI, scenario: () => Scenario | undefined): void {
   pi.registerTool({
     name: SEND_TO_LEADER,
     label: "Send to leader",
@@ -62,23 +148,41 @@ export function registerChild(pi: ExtensionAPI, env: NodeJS.ProcessEnv = process
     parameters: PARAMETERS,
     exposure: "model-only",
     async execute(_id, params: { status: "ok" | "error"; summary: string; detail?: unknown }) {
-      if (params.detail !== undefined && scenario) {
-        const errors = detailErrors(scenario, params.detail);
-        if (errors.length) {
-          throw new Error(`Invalid detail:\n${errors.join("\n")}\nFix detail to match the result format and call ${SEND_TO_LEADER} again.`);
-        }
-      }
-      const body: ResultBody = {
-        status: params.status,
-        summary: params.summary,
-        ...(params.detail !== undefined && { detail: params.detail, ...(scenario && { detailKind: scenario.detailKind }) }),
-      };
-      return {
-        content: [{ type: "text", text: "Sent to the leader." }],
-        details: { body },
-        // Done: no further model request after this tool batch.
-        terminate: true,
-      };
+      checkDetail(scenario(), params.detail);
+      const body: ResultBody = { status: params.status, summary: params.summary, ...detailPart(scenario(), params.detail) };
+      return sent(body);
+    },
+  } as ToolDefinition<TSchema>);
+}
+
+/**
+ * Resident child: stays alive across leader messages, which arrive as plain user messages (RPC
+ * `prompt`/`steer`/`follow_up`). Every turn ends with `send_to_leader` (kind `reply` or
+ * `question`; a question's answer is simply the next message, no blocking tool). Several calls in
+ * one turn are allowed, each one leader message.
+ *
+ * The protocol lives in a system prompt section set on every run, not in the first prompt:
+ * compaction cannot drop it, and pi patches only that section when it changes.
+ */
+function registerResident(pi: ExtensionAPI, env: NodeJS.ProcessEnv, scenario: () => Scenario | undefined): void {
+  pi.on("before_agent_start", (event) => {
+    event.systemPromptOptions.sections[RESIDENT_SECTION] = residentSection({
+      id: env[SUBAGENT_ID_ENV] || undefined,
+      label: env[SUBAGENT_LABEL_ENV] || undefined,
+      scenario: scenario(),
+    });
+  });
+  pi.registerTool({
+    name: SEND_TO_LEADER,
+    label: "Send to leader",
+    description:
+      'Send a message to the leader: kind "reply" when you have handled its message, kind "question" when you need its answer to continue (it arrives as the next message). Call it at the end of every turn.',
+    parameters: RESIDENT_PARAMETERS,
+    exposure: "model-only",
+    async execute(_id, params: { kind: ResidentReplyKind; text: string; detail?: unknown }) {
+      checkDetail(scenario(), params.detail);
+      const body: ResidentReplyBody = { kind: params.kind, text: params.text, ...detailPart(scenario(), params.detail) };
+      return sent(body);
     },
   } as ToolDefinition<TSchema>);
 }
