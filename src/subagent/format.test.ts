@@ -96,6 +96,24 @@ test("taskPrompt: the task, how to report, and the scenario's detail schema", ()
   assert.match(taskPrompt("a1", "x", undefined), /- detail: optional structured result \(an object\)/);
 });
 
+test("taskPrompt: the v1 text, byte for byte (general subagent)", () => {
+  assert.equal(
+    taskPrompt("a1", "do x", undefined),
+    [
+      "Task from your leader (you are subagent a1):",
+      "",
+      "do x",
+      "",
+      "When you are done, call the send_to_leader tool exactly once:",
+      '- status: "ok" when the task is done, "error" when you could not do it',
+      "- summary: the outcome in a few sentences; it is what the leader reads first",
+      "- detail: optional structured result (an object)",
+      "",
+      "You cannot ask the leader questions: decide yourself and state your assumptions in the summary.",
+    ].join("\n"),
+  );
+});
+
 test("progressLine: codemode intent, else tool and input summary, one line", () => {
   assert.equal(progressLine("codemode", { code: '// @options: {}\n// intent: list the tests\nreturn 1' }), "list the tests");
   assert.equal(progressLine("codemode", { code: "const x = 1;\nreturn x" }), "codemode const x = 1;…");
