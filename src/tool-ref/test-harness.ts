@@ -24,7 +24,11 @@ export interface TestSessionOptions {
   sessionManager?: SessionManager;
   /** Reuse the folders of an earlier session (resume). */
   root?: string;
+  /** Extension bindings (e.g. a UI context); default none, as in print mode. */
+  bindings?: Parameters<AgentSessionLike["bindExtensions"]>[0];
 }
+
+type AgentSessionLike = Awaited<ReturnType<typeof createAgentSession>>["session"];
 
 export async function makeSession(opts: TestSessionOptions) {
   const root = opts.root ?? mkdtempSync(join(tmpdir(), "tool-ref-test-"));
@@ -62,6 +66,6 @@ export async function makeSession(opts: TestSessionOptions) {
   });
   // Flags are parsed before session_start (bindExtensions emits it), as in the CLI.
   for (const [name, value] of Object.entries(opts.flags ?? {})) session.extensionRunner.setFlagValue(name, value);
-  await session.bindExtensions({});
+  await session.bindExtensions(opts.bindings ?? {});
   return { session, faux, sessionManager, root, cwd };
 }
