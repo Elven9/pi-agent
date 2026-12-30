@@ -9,7 +9,7 @@ const DESCRIPTION =
   "Returns each question with its answer; the user may close the dialog without answering some or all.";
 
 const GUIDELINES = [
-  "Ask the user with ask_user instead of in prose when you need a decision or facts you cannot find by reading: put related questions in one call, each with your recommended option first, up to 3 real options and the trade-off in each description.",
+  "In ask_user, put related questions in one call, each with your recommended option first, up to 3 real options and the trade-off in each description.",
   "Never add an \"other\" option to ask_user: the user can always type their own answer.",
 ];
 
