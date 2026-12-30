@@ -12,6 +12,13 @@ export const SUBAGENT_ENV = "PI_AGENT_SUBAGENT";
  */
 export const SUBAGENT_COMMAND_ENV = "PI_AGENT_SUBAGENT_COMMAND";
 
+/** Kind of child, set by the leader: "resident" for a long-lived subagent; missing (or any other value): a task. */
+export const SUBAGENT_KIND_ENV = "PI_AGENT_SUBAGENT_KIND";
+/** A resident child's agent ID ("a4"), set by the leader. */
+export const SUBAGENT_ID_ENV = "PI_AGENT_SUBAGENT_ID";
+/** A resident child's optional label, set by the leader. */
+export const SUBAGENT_LABEL_ENV = "PI_AGENT_SUBAGENT_LABEL";
+
 /** The only child-side tool: sends the task's result to the leader. */
 export const SEND_TO_LEADER = "send_to_leader";
 
@@ -151,4 +158,120 @@ let seq = 0;
 /** A message ID, unique within the process. */
 export function messageId(now: number = Date.now()): string {
   return `msg_${now.toString(36)}_${(++seq).toString(36)}`;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Residents: long-lived subagents (design 2026-12-tidal-badger). Their records use their own entry
+// types: the Go session-parser fails on a `subagent-start` whose kind is not `task`.
+
+export const RESIDENT_ENTRY = {
+  /** custom entry (out of context): a resident was spawned */
+  start: "subagent-resident-start",
+  /** custom entry: a leader message was handed to the resident */
+  send: "subagent-resident-send",
+  /** custom entry: the resident ended for good (killed | failed) */
+  end: "subagent-resident-end",
+  /** custom entry: an agent message not delivered at session end; becomes a message at next start */
+  pending: "subagent-resident-pending",
+  /** custom message (in context): one message from a resident, or a notice about it */
+  message: "subagent-message",
+} as const;
+
+/** At most this many residents not killed or failed (running and hibernated) per leader session. */
+export const MAX_RESIDENTS = 30;
+/** An idle resident hibernates after this long without a message. */
+export const RESIDENT_IDLE_MS = 300_000;
+/** Longest resident label, after trimming. */
+export const LABEL_MAX = 32;
+
+/** How a leader message reached the resident: `prompt` when it was idle or hibernated. */
+export type Deliver = "prompt" | "steer" | "followUp";
+export type AgentMessageKind = "reply" | "question" | "implicit" | "interrupted" | "failed" | "killed";
+
+/** Data of a `subagent-resident-start` entry, written at spawn. */
+export interface ResidentStartRecord {
+  /** Agent number: shares the `a<N>` sequence with tasks. */
+  id: number;
+  kind: "resident";
+  /** Missing: general. */
+  scenario?: string;
+  /** At most LABEL_MAX chars, trimmed, no newlines. */
+  label?: string;
+  project?: string;
+  /** `provider/id`, the leader's at spawn unless chosen. */
+  model?: string;
+  thinking?: ThinkingLevel;
+  /** Epoch ms. */
+  startedAt: number;
+  /** Missing: the model. */
+  startedBy?: StartedBy;
+  /** Required: residents need a leader session file. */
+  childSessionId: string;
+  /** The leader session's header id at spawn (fork rule: records with another id are ignored). */
+  leaderSessionId: string;
+  /** Child cwd at spawn (the entered worktree, else the leader's cwd). */
+  cwd: string;
+}
+
+/** Data of a `subagent-resident-send` entry: one leader message the resident accepted. */
+export interface ResidentSendRecord {
+  id: number;
+  /** 1-based per resident, leader messages only. */
+  seq: number;
+  text: string;
+  /** What actually happened (`prompt` when idle or hibernated). */
+  deliver: Deliver;
+  /** The send revived a hibernated resident. */
+  woke: boolean;
+  ts: number;
+}
+
+/** `details` of a `subagent-message`, and the `message` of a pending entry. */
+export interface MessageDetails {
+  /** "a4" */
+  agentId: string;
+  /** "a4.3" */
+  messageId: string;
+  /** 1-based per resident, every subagent-message including notices. */
+  n: number;
+  kind: AgentMessageKind;
+  /** Reply/question text, last assistant text, or notice text. */
+  text: string;
+  detail?: unknown;
+  detailKind?: string;
+  scenario?: string;
+  label?: string;
+  /** interrupted: leader_exit | reload | new | resume | crashed…; killed: user | leader; failed: session_missing. */
+  reason?: string;
+  ts: number;
+  childSessionFile?: string;
+  /** The child session's total cost when the message was made. */
+  costUsd?: number;
+}
+
+/** Data of a `subagent-resident-end` entry. */
+export interface ResidentEndRecord {
+  id: number;
+  status: "killed" | "failed";
+  reason: string;
+  ts: number;
+}
+
+/** Data of a `subagent-resident-pending` entry. */
+export interface ResidentPendingRecord {
+  message: MessageDetails;
+}
+
+/** A resident message ID: `a4.3`. */
+export const residentMessageId = (id: number, n: number): string => `a${id}.${n}`;
+
+/** "a4.3", "A4.3" or "4.3" -> { id: 4, n: 3 }; "a4" -> { id: 4 }; undefined when neither. */
+export function parseMessageRef(text: string): { id: number; n?: number } | undefined {
+  const m = /^\s*a?(\d+)(?:\.(\d+))?\s*$/i.exec(text);
+  if (!m) return undefined;
+  const id = Number(m[1]);
+  if (!(id > 0)) return undefined;
+  if (m[2] === undefined) return { id };
+  const n = Number(m[2]);
+  return n > 0 ? { id, n } : undefined;
 }
