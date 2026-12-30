@@ -18,7 +18,6 @@ import {
   formatResidentGet,
   type GrepDoc,
   grepDocs,
-  grepResults,
   type ListItem,
   listText,
   messageHeader,
@@ -37,6 +36,7 @@ import {
   resultContent,
   resultHeader,
   resultPage,
+  residentPage,
   scenarioLabel,
   statusLabel,
   statusText,
@@ -94,9 +94,9 @@ import {
 } from "./resident-records.ts";
 import { type AgentMessage, ResidentManager, type ResidentState, type ResidentView } from "./resident.ts";
 import type { ModelUsage } from "./cost.ts";
-import { resultRenderer, userStartRenderer } from "./render.ts";
+import { messageRenderer, resultRenderer, userStartRenderer } from "./render.ts";
 import { type ChildHandle, RpcChild } from "./rpc.ts";
-import { type AgentPage, AgentViewer, VIEWER_OVERLAY } from "./viewer.ts";
+import { type AgentPage, AgentViewer, type PageAction, VIEWER_OVERLAY } from "./viewer.ts";
 
 /**
  * Subagent extension (docs/subagent-design.md). A leader session spawns one-shot task children,
@@ -356,6 +356,9 @@ const WORKING: ReadonlySet<ResidentState> = new Set(["spawning", "waking", "busy
 
 /** Resident states with a process: a widget row, a live /agent page, and the ticker runs. */
 const RUNNING: ReadonlySet<ResidentState> = new Set(["spawning", "waking", "busy", "idle", "stopping"]);
+
+/** What `/agent` takes, shown with a bad argument. */
+const AGENT_USAGE = "Usage: /agent [a3 a4.3 ...] · grep <regex> · kill <id> · abort <id> · restart <id>";
 
 function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
   const now = options.now ?? (() => Date.now());
@@ -641,6 +644,35 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
     );
   };
 
+  /**
+   * What subagent_grep and /agent grep search, oldest first: task results (recorded or waiting)
+   * and resident messages (recorded, pending or in the inbox); `only` narrows to some agents.
+   */
+  const searchDocs = (c: ExtensionContext, only?: ReadonlySet<number>): GrepDoc[] => {
+    const docs: Array<GrepDoc & { ts: number }> = [];
+    for (const [n, r] of index(c)) {
+      const result = r.result ?? waiting(n);
+      // Ordered by start: task results keep the v1 order (spawn order).
+      if (result && (!only || only.has(n))) {
+        docs.push({ id: result.resultId, agent: result.agentId, header: resultHeader(result), lines: resultLines(result), ts: result.startedAt });
+      }
+    }
+    // Agent messages only: the leader's sends are its own words (as v1 searches results, not tasks sent).
+    for (const [n, r] of residentIndex(c)) {
+      if (only && !only.has(n)) continue;
+      for (const { message: m, undelivered } of shownMessages(r)) {
+        docs.push({ id: m.messageId, agent: m.agentId, header: messageHeader(m) + (undelivered ? " (not delivered yet)" : ""), lines: messageLines(m), ts: m.ts });
+      }
+    }
+    return docs.sort((a, b) => a.ts - b.ts);
+  };
+
+  /** Stops a resident's turn (subagent_abort's text without its final period for the user). */
+  const abortResident = async (n: number): Promise<string> => {
+    if (await residents.abort(n)) return `Aborted ${agentId(n)}'s turn.`;
+    throw new Error(`${agentId(n)} is not busy`);
+  };
+
   /** Records and starts a child. */
   const spawn = (
     c: ExtensionContext,
@@ -684,7 +716,8 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
   };
 
   const restart = (c: ExtensionContext, id: number, by: StartedBy): string => {
-    if (residents.has(id) || residentIndex(c).has(id)) throw new Error("residents cannot be restarted; send them a message");
+    // The user cannot message a resident (leader only), so the hint is for the model.
+    if (residents.has(id) || residentIndex(c).has(id)) throw new Error(by === "user" ? "residents cannot be restarted" : "residents cannot be restarted; send them a message");
     if (manager.has(id)) throw new Error(`${agentId(id)} is still running; kill it first`);
     const recorded = index(c).get(id);
     if (!recorded) throw new Error(`${agentId(id)}: no such subagent on this branch`);
@@ -839,6 +872,15 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
       const n = parseAgentId(resultId);
       if (n === undefined || !ctx || ctx.mode !== "tui") return;
       void openPanel(ctx, [n], `/agent ${resultId}`, 0);
+    }),
+  );
+
+  // A click on a resident message row opens its agent's page at that message, like `/agent a4.3`.
+  pi.registerMessageRenderer(
+    RESIDENT_ENTRY.message,
+    messageRenderer((ref) => {
+      if (!ctx || ctx.mode !== "tui") return;
+      void openRefs(ctx, [ref], `/agent ${ref}`);
     }),
   );
 
@@ -1004,23 +1046,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
       }
       // `a4.3` narrows to its resident, like `a4`.
       const only = params.ids && new Set(params.ids.map((raw) => parseMessageRef(raw)?.id).filter((n) => n !== undefined));
-      const docs: Array<GrepDoc & { ts: number }> = [];
-      for (const [n, r] of index(c)) {
-        const result = r.result ?? waiting(n);
-        // Ordered by start: task results keep the v1 order (spawn order).
-        if (result && (!only || only.has(n))) {
-          docs.push({ id: result.resultId, agent: result.agentId, header: resultHeader(result), lines: resultLines(result), ts: result.startedAt });
-        }
-      }
-      // Agent messages only: the leader's sends are its own words (as v1 searches results, not tasks sent).
-      for (const [n, r] of residentIndex(c)) {
-        if (only && !only.has(n)) continue;
-        for (const { message: m, undelivered } of shownMessages(r)) {
-          docs.push({ id: m.messageId, agent: m.agentId, header: messageHeader(m) + (undelivered ? " (not delivered yet)" : ""), lines: messageLines(m), ts: m.ts });
-        }
-      }
-      docs.sort((a, b) => a.ts - b.ts);
-      return text(formatGrep(grepDocs(docs, re, params.context ?? 0)));
+      return text(formatGrep(grepDocs(searchDocs(c, only), re, params.context ?? 0)));
     },
   } as ToolDefinition<TSchema>);
 
@@ -1097,7 +1123,30 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
 
   // ── /agent ──
 
+  /** A resident's /agent page: header, conversation (undelivered messages too), live progress, its keys. */
+  const residentAgentPage = (c: ExtensionContext, id: number, r: ResidentRecorded): AgentPage & { messages: Record<string, number> } => {
+    const live = residents.views().find((v) => v.id === agentId(id));
+    const p = residentPage({ ...r, messages: shownMessages(r).map((s) => s.message) }, live, now());
+    return { title: p.lines[0]!, lines: p.lines, headings: p.headings, messages: p.messages, live: !!live && RUNNING.has(live.state), actions: residentActions(c, id, live) };
+  };
+
+  /**
+   * Keys of a resident's page: `x` kill (by the user: the leader gets a `killed by user` notice
+   * without a turn) while it is alive, `a` abort while it is busy. An ended resident has none
+   * (not v1's kill key either).
+   */
+  const residentActions = (c: ExtensionContext, id: number, live: ResidentView | undefined): PageAction[] => {
+    // views() leaves out killed and failed residents.
+    if (!live) return [];
+    const a = agentId(id);
+    const actions: PageAction[] = [{ key: "x", label: "kill", confirm: `kill ${a}?`, running: `killing ${a}…`, run: () => kill(id, "user", c) }];
+    if (live.state === "busy") actions.push({ key: "a", label: "abort", running: `aborting ${a}…`, run: () => abortResident(id) });
+    return actions;
+  };
+
   const page = (c: ExtensionContext, id: number): AgentPage => {
+    const resident = residentIndex(c).get(id);
+    if (resident) return residentAgentPage(c, id, resident);
     const live = manager.view(id);
     if (live) return { title: liveHeader(live, now()), ...livePage(live, now()), live: true };
     const r = index(c).get(id);
@@ -1110,27 +1159,68 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
     return { title: agentId(id), lines: ["no such subagent on this branch"], live: false };
   };
 
-  const openPanel = (c: ExtensionContext, ids: number[], title: string, start: number) =>
+  const openPanel = (c: ExtensionContext, ids: number[], title: string, start: number, line?: number) =>
     c.ui.custom<void>(
       (tui, theme, _keybindings, done) =>
-        new AgentViewer(tui, theme, title, ids, (id) => page(c, id), (id) => kill(id, "user", c), () => done(), { start }),
+        new AgentViewer(tui, theme, title, ids, (id) => page(c, id), (id) => kill(id, "user", c), () => done(), {
+          start,
+          ...(line !== undefined && { line }),
+        }),
       { overlay: true, overlayOptions: VIEWER_OVERLAY },
     );
 
-  const allIds = (c: ExtensionContext): number[] => [...new Set([...index(c).keys(), ...manager.ids()])].sort((a, b) => a - b);
+  /** The page line of message `a4.3`, or the error saying why there is none. */
+  const messageLine = (c: ExtensionContext, ref: { id: number; n: number }): number => {
+    const name = residentMessageId(ref.id, ref.n);
+    const r = residentIndex(c).get(ref.id);
+    if (!r) throw new Error(`${name}: ${agentId(ref.id)} is not a resident`);
+    const line = residentAgentPage(c, ref.id, r).messages[name];
+    if (line === undefined) throw new Error(`${name}: no such message`);
+    return line;
+  };
+
+  /**
+   * Opens the pages of agent and message IDs (`a3 a4.3`) in the given order; a message ID
+   * scrolls its page to that message when it is the first page. Non-TUI modes get the pages as
+   * text (as v1). Bad input is notified with the usage.
+   */
+  const openRefs = async (c: ExtensionContext, tokens: readonly string[], title: string): Promise<void> => {
+    const refs = tokens.map((t) => [t, parseMessageRef(t)] as const);
+    const bad = refs.find(([, r]) => r === undefined);
+    if (bad) return c.ui.notify(`Not an agent or message ID: ${bad[0]}. ${AGENT_USAGE}`, "error");
+    const ids = [...new Set(refs.map(([, r]) => r!.id))];
+    const first = refs[0]![1]!;
+    let line: number | undefined;
+    if (first.n !== undefined) {
+      try {
+        line = messageLine(c, { id: first.id, n: first.n });
+      } catch (err) {
+        return c.ui.notify((err as Error).message, "error");
+      }
+    }
+    if (c.mode !== "tui") {
+      c.ui.notify(ids.map((id) => { const p = page(c, id); return [p.title, ...p.lines].join("\n"); }).join("\n\n"), "info");
+      return;
+    }
+    await openPanel(c, ids, title, 0, line);
+  };
+
+  const allIds = (c: ExtensionContext): number[] =>
+    [...new Set([...index(c).keys(), ...manager.ids(), ...residentIndex(c).keys()])].sort((a, b) => a - b);
 
   pi.registerCommand("agent", {
-    description: "Subagents: /agent (browse all) · /agent a3 · /agent grep <regex> · /agent kill a3 · /agent restart a3",
+    description: "Subagents: /agent (browse all) · /agent a3 · /agent a4.3 · /agent grep <regex> · /agent kill a3 · /agent abort a4 · /agent restart a3",
     handler: async (args, c) => {
       ctx = c;
       const [verb = "", ...rest] = args.trim().split(/\s+/).filter(Boolean);
       const arg = rest.join(" ");
       const notifyError = (err: unknown) => c.ui.notify((err as Error).message, "error");
-      if (verb === "kill" || verb === "restart") {
+      if (verb === "kill" || verb === "restart" || verb === "abort") {
         const n = parseAgentId(arg);
-        if (n === undefined) return notifyError(new Error(`Usage: /agent ${verb} <id>, e.g. /agent ${verb} a3`));
+        if (n === undefined) return notifyError(new Error(`Usage: /agent ${verb} <id>, e.g. /agent ${verb} ${verb === "abort" ? "a4" : "a3"}`));
         try {
-          c.ui.notify(verb === "kill" ? await kill(n, "user", c) : restart(c, n, "user"), "info");
+          if (verb === "abort") c.ui.notify(await abortResident(residentId(arg, c, "/agent abort")), "info");
+          else c.ui.notify(verb === "kill" ? await kill(n, "user", c) : restart(c, n, "user"), "info");
         } catch (err) {
           notifyError(err);
         }
@@ -1147,11 +1237,9 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
         } catch (err) {
           return notifyError(new Error(`Invalid pattern: ${(err as Error).message}`));
         }
-        const results = [...index(c)].flatMap(([n, r]) => {
-          const result = r.result ?? waiting(n);
-          return result ? [result] : [];
-        });
-        ids = grepResults(results, re).hits.map((h) => parseAgentId(h.resultId)!).reverse();
+        // Hits are newest first: pages oldest first, opened at the newest (as v1).
+        const hits = grepDocs(searchDocs(c), re).hits.map((h) => parseMessageRef(h.resultId)!.id);
+        ids = [...new Set(hits)].reverse();
         title = `/agent grep ${arg}`;
         start = ids.length - 1;
       } else if (verb === "") {
@@ -1159,12 +1247,8 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
         title = "/agent";
         start = ids.length - 1;
       } else {
-        const parsed = args.split(/[\s,]+/).filter(Boolean).map((a) => [a, parseAgentId(a)] as const);
-        const bad = parsed.find(([, n]) => n === undefined);
-        if (bad) return notifyError(new Error(`Not an agent ID: ${bad[0]}. Usage: /agent [a3 ...] · grep <regex> · kill <id> · restart <id>`));
-        ids = [...new Set(parsed.map(([, n]) => n!))];
-        title = `/agent ${args.trim()}`;
-        start = 0;
+        const tokens = args.split(/[\s,]+/).filter(Boolean);
+        return openRefs(c, tokens, `/agent ${args.trim()}`);
       }
       if (ids.length === 0) {
         c.ui.notify(verb === "grep" ? "No subagent result matches." : "No subagents on this branch yet.", "info");

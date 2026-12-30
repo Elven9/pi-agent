@@ -678,34 +678,6 @@ ${text2}${note}`;
 function compilePattern(pattern) {
   return new RegExp(pattern, /[A-Z]/.test(pattern) ? "" : "i");
 }
-function grepResults(results, re, context = 0) {
-  const hits = [];
-  let total = 0;
-  let omitted = 0;
-  for (const d of [...results].reverse()) {
-    const lines = resultLines(d);
-    const matched = lines.flatMap((l, i) => re.test(l) ? [i] : []);
-    if (matched.length === 0) continue;
-    const keep = /* @__PURE__ */ new Set();
-    let shown = 0;
-    for (const i of matched) {
-      if (shown >= GREP_PER_AGENT || total >= GREP_TOTAL) {
-        omitted++;
-        continue;
-      }
-      shown++;
-      total++;
-      for (let j = Math.max(0, i - context); j <= Math.min(lines.length - 1, i + context); j++) keep.add(j);
-    }
-    if (keep.size === 0) continue;
-    hits.push({
-      resultId: d.resultId,
-      header: resultHeader(d),
-      matches: [...keep].sort((a, b) => a - b).map((i) => ({ line: i + 1, text: oneLine(lines[i], GREP_LINE_CHARS) }))
-    });
-  }
-  return { hits, omitted };
-}
 function formatGrep(r) {
   if (r.hits.length === 0) return "No matches.";
   const out = r.hits.flatMap((h) => [h.header, ...h.matches.map((m) => `  ${m.line}: ${m.text}`)]);
@@ -762,6 +734,49 @@ function combinedWidgetLines(tasks, residents, now) {
   const rows = alignRows([...tasks.map((c) => taskRow(c, now)), ...running.map((r) => residentRow(r, now))]);
   const capped = rows.length <= WIDGET_ROWS ? rows : [...rows.slice(0, WIDGET_ROWS - 1), `+${rows.length - WIDGET_ROWS + 1} more (/agent)`];
   return [...capped, ...hibernatedRow(residents)];
+}
+function clockTime(ts) {
+  const d = new Date(ts);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+var kindLabel = (kind) => kind === "implicit" ? "reply (implicit)" : kind;
+function residentStatePart(r, live, now) {
+  if (r.end) return r.end.status === "killed" ? `killed by ${r.end.reason}` : "failed";
+  if (!live) return "hibernated";
+  if (live.state === "killed" || live.state === "failed" || live.state === "hibernated") return live.state;
+  return `${live.state} ${roughDuration(now - live.stateSince)}`;
+}
+function residentHeader(r, live, now) {
+  const model = [live?.model ?? r.start.model, live?.thinking ?? r.start.thinking].filter(Boolean).join(" ");
+  const cost = r.messages.findLast((m) => m.costUsd !== void 0)?.costUsd;
+  return [
+    `a${r.start.id}`,
+    ...r.start.label ? [r.start.label] : [],
+    scenarioLabel(r.start.scenario),
+    residentStatePart(r, live, now),
+    ...model ? [model] : [],
+    ...cost !== void 0 ? [formatCost(cost)] : []
+  ].join(" \xB7 ");
+}
+function residentPage(r, live, now) {
+  const t = { lines: [residentHeader(r, live, now)], headings: [], messages: {} };
+  const entries = [...r.sends.map((send) => ({ ts: send.ts, send })), ...r.messages.map((message) => ({ ts: message.ts, message }))];
+  entries.sort((a, b) => a.ts - b.ts);
+  for (const e of entries) {
+    if (e.send) {
+      addSection(t, `\u2192 leader #${e.send.seq} (${e.send.deliver}) ${clockTime(e.ts)}`, e.send.text.split("\n"));
+      continue;
+    }
+    const m = e.message;
+    addSection(t, `\u2190 ${m.messageId} ${kindLabel(m.kind)} ${clockTime(m.ts)}`, m.text.split("\n"));
+    t.messages[m.messageId] = t.headings.at(-1);
+    if (m.detail !== void 0) t.lines.push(`detail${m.detailKind ? ` (${m.detailKind})` : ""}:`, ...JSON.stringify(m.detail, null, 2).split("\n"));
+  }
+  if (entries.length === 0) t.lines.push("", "no messages yet");
+  if (live && !r.end && RESIDENT_ROW_STATES.has(live.state)) {
+    addSection(t, "progress:", live.progress.length === 0 ? [`  ${live.line}`] : live.progress.map((p) => `  ${p}`));
+  }
+  return t;
 }
 var residentName = (d) => d.label ?? scenarioLabel(d.scenario);
 var firstLine = (s) => s.split("\n")[0];
@@ -2042,6 +2057,38 @@ var userStartRenderer = (message, options, theme) => {
   const restart = d.start.restartOf !== void 0 ? ` \xB7 \u21BB a${d.start.restartOf}` : "";
   return new Text(`${theme.fg("accent", theme.bold("[subagent]"))} ${theme.fg("dim", `${d.agentId} started by user${restart} \xB7 ${scenarioLabel(d.start.scenario)}`)}`, options.outputPad, 0);
 };
+function messageKindColor(kind) {
+  if (kind === "reply" || kind === "implicit") return "success";
+  if (kind === "question") return "warning";
+  return "error";
+}
+function messageHeaderLine(d, th) {
+  return [
+    th.fg("accent", th.bold("[subagent]")),
+    th.bold(d.messageId),
+    th.fg("muted", "\xB7"),
+    d.label ?? scenarioLabel(d.scenario),
+    th.fg("muted", "\xB7"),
+    th.fg(messageKindColor(d.kind), kindLabel(d.kind))
+  ].join(" ");
+}
+function messageRowLines(d, th) {
+  return [messageHeaderLine(d, th), firstLine2(d.text, TASK_CHARS), "", th.fg("dim", `/agent ${d.agentId} for the conversation`)];
+}
+function firstLine2(text2, max) {
+  const lines = text2.split("\n").filter((l) => l.trim() !== "");
+  const first = capText(lines[0] ?? "", max);
+  if (lines.length <= 1 || first.endsWith("...")) return first;
+  return first.length + 3 <= max ? `${first}...` : capText(`${first} ${lines[1]}`, max);
+}
+function messageRenderer(open) {
+  return (message, options, theme) => {
+    const d = message.details;
+    if (!d?.messageId || !d.kind) return new Text(typeof message.content === "string" ? message.content : "[subagent]", options.outputPad, 0);
+    const rule = (t) => theme.fg("warning", t);
+    return new ResultRow(messageRowLines(d, theme).join("\n"), options.outputPad, rule, () => open(d.messageId));
+  };
+}
 function resultRenderer(open) {
   return (message, options, theme) => {
     const d = message.details;
@@ -2373,6 +2420,7 @@ var dirFs = {
 };
 var WORKING = /* @__PURE__ */ new Set(["spawning", "waking", "busy"]);
 var RUNNING = /* @__PURE__ */ new Set(["spawning", "waking", "busy", "idle", "stopping"]);
+var AGENT_USAGE = "Usage: /agent [a3 a4.3 ...] \xB7 grep <regex> \xB7 kill <id> \xB7 abort <id> \xB7 restart <id>";
 function registerLeader(pi, options) {
   const now = options.now ?? (() => Date.now());
   const startChild = options.startChild ?? defaultStartChild;
@@ -2584,6 +2632,26 @@ function registerLeader(pi, options) {
       opts
     );
   };
+  const searchDocs = (c, only) => {
+    const docs = [];
+    for (const [n, r] of index(c)) {
+      const result = r.result ?? waiting(n);
+      if (result && (!only || only.has(n))) {
+        docs.push({ id: result.resultId, agent: result.agentId, header: resultHeader(result), lines: resultLines(result), ts: result.startedAt });
+      }
+    }
+    for (const [n, r] of residentIndex(c)) {
+      if (only && !only.has(n)) continue;
+      for (const { message: m, undelivered } of shownMessages(r)) {
+        docs.push({ id: m.messageId, agent: m.agentId, header: messageHeader(m) + (undelivered ? " (not delivered yet)" : ""), lines: messageLines(m), ts: m.ts });
+      }
+    }
+    return docs.sort((a, b) => a.ts - b.ts);
+  };
+  const abortResident = async (n) => {
+    if (await residents.abort(n)) return `Aborted ${agentId(n)}'s turn.`;
+    throw new Error(`${agentId(n)} is not busy`);
+  };
   const spawn2 = (c, spec, startedBy) => {
     ctx = c;
     const id = nextId++;
@@ -2618,7 +2686,7 @@ function registerLeader(pi, options) {
     return id;
   };
   const restart = (c, id, by) => {
-    if (residents.has(id) || residentIndex(c).has(id)) throw new Error("residents cannot be restarted; send them a message");
+    if (residents.has(id) || residentIndex(c).has(id)) throw new Error(by === "user" ? "residents cannot be restarted" : "residents cannot be restarted; send them a message");
     if (manager.has(id)) throw new Error(`${agentId(id)} is still running; kill it first`);
     const recorded = index(c).get(id);
     if (!recorded) throw new Error(`${agentId(id)}: no such subagent on this branch`);
@@ -2743,6 +2811,13 @@ function registerLeader(pi, options) {
       const n = parseAgentId(resultId);
       if (n === void 0 || !ctx || ctx.mode !== "tui") return;
       void openPanel(ctx, [n], `/agent ${resultId}`, 0);
+    })
+  );
+  pi.registerMessageRenderer(
+    RESIDENT_ENTRY.message,
+    messageRenderer((ref) => {
+      if (!ctx || ctx.mode !== "tui") return;
+      void openRefs(ctx, [ref], `/agent ${ref}`);
     })
   );
   const names = scenarioNames();
@@ -2880,21 +2955,7 @@ function registerLeader(pi, options) {
         throw new Error(`Invalid pattern: ${err.message}`);
       }
       const only = params.ids && new Set(params.ids.map((raw) => parseMessageRef(raw)?.id).filter((n) => n !== void 0));
-      const docs = [];
-      for (const [n, r] of index(c)) {
-        const result = r.result ?? waiting(n);
-        if (result && (!only || only.has(n))) {
-          docs.push({ id: result.resultId, agent: result.agentId, header: resultHeader(result), lines: resultLines(result), ts: result.startedAt });
-        }
-      }
-      for (const [n, r] of residentIndex(c)) {
-        if (only && !only.has(n)) continue;
-        for (const { message: m, undelivered } of shownMessages(r)) {
-          docs.push({ id: m.messageId, agent: m.agentId, header: messageHeader(m) + (undelivered ? " (not delivered yet)" : ""), lines: messageLines(m), ts: m.ts });
-        }
-      }
-      docs.sort((a, b) => a.ts - b.ts);
-      return text(formatGrep(grepDocs(docs, re, params.context ?? 0)));
+      return text(formatGrep(grepDocs(searchDocs(c, only), re, params.context ?? 0)));
     }
   });
   pi.registerTool({
@@ -2961,7 +3022,21 @@ function registerLeader(pi, options) {
       return text(listText(rows.map(([, item]) => item), residents.count(), MAX_RESIDENTS, now()));
     }
   });
+  const residentAgentPage = (c, id, r) => {
+    const live = residents.views().find((v) => v.id === agentId(id));
+    const p = residentPage({ ...r, messages: shownMessages(r).map((s) => s.message) }, live, now());
+    return { title: p.lines[0], lines: p.lines, headings: p.headings, messages: p.messages, live: !!live && RUNNING.has(live.state), actions: residentActions(c, id, live) };
+  };
+  const residentActions = (c, id, live) => {
+    if (!live) return [];
+    const a = agentId(id);
+    const actions = [{ key: "x", label: "kill", confirm: `kill ${a}?`, running: `killing ${a}\u2026`, run: () => kill(id, "user", c) }];
+    if (live.state === "busy") actions.push({ key: "a", label: "abort", running: `aborting ${a}\u2026`, run: () => abortResident(id) });
+    return actions;
+  };
   const page = (c, id) => {
+    const resident = residentIndex(c).get(id);
+    if (resident) return residentAgentPage(c, id, resident);
     const live = manager.view(id);
     if (live) return { title: liveHeader(live, now()), ...livePage(live, now()), live: true };
     const r = index(c).get(id);
@@ -2973,23 +3048,58 @@ function registerLeader(pi, options) {
     if (r) return { title: `${agentId(id)} \xB7 ${scenarioLabel(r.start.scenario)}`, ...noResultPage(r.start.task), live: false };
     return { title: agentId(id), lines: ["no such subagent on this branch"], live: false };
   };
-  const openPanel = (c, ids, title, start) => c.ui.custom(
-    (tui, theme, _keybindings, done) => new AgentViewer(tui, theme, title, ids, (id) => page(c, id), (id) => kill(id, "user", c), () => done(), { start }),
+  const openPanel = (c, ids, title, start, line) => c.ui.custom(
+    (tui, theme, _keybindings, done) => new AgentViewer(tui, theme, title, ids, (id) => page(c, id), (id) => kill(id, "user", c), () => done(), {
+      start,
+      ...line !== void 0 && { line }
+    }),
     { overlay: true, overlayOptions: VIEWER_OVERLAY }
   );
-  const allIds = (c) => [.../* @__PURE__ */ new Set([...index(c).keys(), ...manager.ids()])].sort((a, b) => a - b);
+  const messageLine = (c, ref) => {
+    const name = residentMessageId(ref.id, ref.n);
+    const r = residentIndex(c).get(ref.id);
+    if (!r) throw new Error(`${name}: ${agentId(ref.id)} is not a resident`);
+    const line = residentAgentPage(c, ref.id, r).messages[name];
+    if (line === void 0) throw new Error(`${name}: no such message`);
+    return line;
+  };
+  const openRefs = async (c, tokens, title) => {
+    const refs = tokens.map((t) => [t, parseMessageRef(t)]);
+    const bad = refs.find(([, r]) => r === void 0);
+    if (bad) return c.ui.notify(`Not an agent or message ID: ${bad[0]}. ${AGENT_USAGE}`, "error");
+    const ids = [...new Set(refs.map(([, r]) => r.id))];
+    const first = refs[0][1];
+    let line;
+    if (first.n !== void 0) {
+      try {
+        line = messageLine(c, { id: first.id, n: first.n });
+      } catch (err) {
+        return c.ui.notify(err.message, "error");
+      }
+    }
+    if (c.mode !== "tui") {
+      c.ui.notify(ids.map((id) => {
+        const p = page(c, id);
+        return [p.title, ...p.lines].join("\n");
+      }).join("\n\n"), "info");
+      return;
+    }
+    await openPanel(c, ids, title, 0, line);
+  };
+  const allIds = (c) => [.../* @__PURE__ */ new Set([...index(c).keys(), ...manager.ids(), ...residentIndex(c).keys()])].sort((a, b) => a - b);
   pi.registerCommand("agent", {
-    description: "Subagents: /agent (browse all) \xB7 /agent a3 \xB7 /agent grep <regex> \xB7 /agent kill a3 \xB7 /agent restart a3",
+    description: "Subagents: /agent (browse all) \xB7 /agent a3 \xB7 /agent a4.3 \xB7 /agent grep <regex> \xB7 /agent kill a3 \xB7 /agent abort a4 \xB7 /agent restart a3",
     handler: async (args, c) => {
       ctx = c;
       const [verb = "", ...rest] = args.trim().split(/\s+/).filter(Boolean);
       const arg = rest.join(" ");
       const notifyError = (err) => c.ui.notify(err.message, "error");
-      if (verb === "kill" || verb === "restart") {
+      if (verb === "kill" || verb === "restart" || verb === "abort") {
         const n = parseAgentId(arg);
-        if (n === void 0) return notifyError(new Error(`Usage: /agent ${verb} <id>, e.g. /agent ${verb} a3`));
+        if (n === void 0) return notifyError(new Error(`Usage: /agent ${verb} <id>, e.g. /agent ${verb} ${verb === "abort" ? "a4" : "a3"}`));
         try {
-          c.ui.notify(verb === "kill" ? await kill(n, "user", c) : restart(c, n, "user"), "info");
+          if (verb === "abort") c.ui.notify(await abortResident(residentId(arg, c, "/agent abort")), "info");
+          else c.ui.notify(verb === "kill" ? await kill(n, "user", c) : restart(c, n, "user"), "info");
         } catch (err) {
           notifyError(err);
         }
@@ -3006,11 +3116,8 @@ function registerLeader(pi, options) {
         } catch (err) {
           return notifyError(new Error(`Invalid pattern: ${err.message}`));
         }
-        const results = [...index(c)].flatMap(([n, r]) => {
-          const result = r.result ?? waiting(n);
-          return result ? [result] : [];
-        });
-        ids = grepResults(results, re).hits.map((h) => parseAgentId(h.resultId)).reverse();
+        const hits = grepDocs(searchDocs(c), re).hits.map((h) => parseMessageRef(h.resultId).id);
+        ids = [...new Set(hits)].reverse();
         title = `/agent grep ${arg}`;
         start = ids.length - 1;
       } else if (verb === "") {
@@ -3018,12 +3125,8 @@ function registerLeader(pi, options) {
         title = "/agent";
         start = ids.length - 1;
       } else {
-        const parsed = args.split(/[\s,]+/).filter(Boolean).map((a) => [a, parseAgentId(a)]);
-        const bad = parsed.find(([, n]) => n === void 0);
-        if (bad) return notifyError(new Error(`Not an agent ID: ${bad[0]}. Usage: /agent [a3 ...] \xB7 grep <regex> \xB7 kill <id> \xB7 restart <id>`));
-        ids = [...new Set(parsed.map(([, n]) => n))];
-        title = `/agent ${args.trim()}`;
-        start = 0;
+        const tokens = args.split(/[\s,]+/).filter(Boolean);
+        return openRefs(c, tokens, `/agent ${args.trim()}`);
       }
       if (ids.length === 0) {
         c.ui.notify(verb === "grep" ? "No subagent result matches." : "No subagents on this branch yet.", "info");
