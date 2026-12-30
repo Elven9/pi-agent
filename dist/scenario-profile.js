@@ -235,7 +235,8 @@ var theSculptor = defineScenario({
   detailKind: "the-sculptor/v2",
   systemPrompt: the_sculptor_default,
   // write is for design records only; no edit, the scenario does not change code.
-  tools: ["codemode", "read", "bash", "write"],
+  // ask_user: the user answers design questions in a dialog (opt-in extension tool).
+  tools: ["codemode", "read", "bash", "write", "ask_user"],
   rules: the_sculptor_default2,
   // Work machines only: posts design comments to Synology WorkPlus issues (design-docs issue layout).
   externalSkills: { include: ["synotool"] },

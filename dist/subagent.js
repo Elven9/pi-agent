@@ -245,7 +245,8 @@ var theSculptor = defineScenario({
   detailKind: "the-sculptor/v2",
   systemPrompt: the_sculptor_default,
   // write is for design records only; no edit, the scenario does not change code.
-  tools: ["codemode", "read", "bash", "write"],
+  // ask_user: the user answers design questions in a dialog (opt-in extension tool).
+  tools: ["codemode", "read", "bash", "write", "ask_user"],
   rules: the_sculptor_default2,
   // Work machines only: posts design comments to Synology WorkPlus issues (design-docs issue layout).
   externalSkills: { include: ["synotool"] },
@@ -665,7 +666,7 @@ function widgetLines(children, now) {
   if (children.length === 0) return [];
   const width = Math.max(...children.map((c) => c.scenario.length));
   const rows = children.map((c) => {
-    const mark = c.state === "busy" ? "\u25CF" : "\u25CC";
+    const mark = c.state === "busy" ? "\u25CF" : c.state === "waiting" ? "\u2713" : "\u25CC";
     return `${mark} ${c.id} ${c.scenario.padEnd(width)}  ${c.state.padEnd(8)} ${formatDuration(now - c.startedAt).padStart(6)}  ${c.line}`;
   });
   if (rows.length <= WIDGET_ROWS) return rows;
@@ -1432,14 +1433,26 @@ function registerLeader(pi, options) {
     const items = inbox.splice(0);
     const wake = items.some((i) => i.wake);
     items.forEach((item, i) => pi.sendMessage(message(item.result), i === items.length - 1 && wake ? { triggerTurn: true } : void 0));
+    updateUI();
   };
+  const waiting = (n) => inbox.find((i) => i.result.agentId === agentId(n))?.result;
+  const waitingViews = () => inbox.map(({ result: r }) => ({
+    id: r.agentId,
+    scenario: scenarioLabel(r.scenario),
+    state: "waiting",
+    task: r.task,
+    startedAt: r.startedAt,
+    line: `${statusLabel(r)} \xB7 delivered when the leader is idle`,
+    progress: []
+  }));
+  const resultOf = (n, r) => r?.result ?? r?.end ?? waiting(n);
   const setStatus = (c, text2) => {
     if (c.mode === "tui") setFooterPart(pi, c, UI_KEY, "right", text2);
     else c.ui.setStatus(UI_KEY, text2);
   };
   const updateUI = () => {
     if (closing || !ctx?.hasUI) return;
-    const views = manager.views();
+    const views = [...manager.views(), ...waitingViews()];
     try {
       const dim = (l) => ctx.ui.theme.fg("dim", l);
       ctx.ui.setWidget(UI_KEY, views.length ? widgetLines(views, now()).map(dim) : void 0);
@@ -1692,9 +1705,11 @@ function registerLeader(pi, options) {
         if (live) return `${liveHeader(live, now())} (no result yet)`;
         const r = idx.get(n);
         if (!r) return `${agentId(n)}: no such subagent on this branch`;
-        const result = r.result ?? r.end;
-        if (!result) return `${agentId(n)} (${r.start.scenario}): no result recorded`;
-        return formatGet(result, params);
+        const result = resultOf(n, r);
+        if (!result) return `${agentId(n)} (${scenarioLabel(r.start.scenario)}): no result recorded`;
+        const text2 = formatGet(result, params);
+        return r.result || r.end ? text2 : `${text2}
+(not delivered yet: it also arrives as a [subagent ${agentId(n)}] message when you are idle)`;
       });
       return text(out.join("\n\n"));
     }
@@ -1717,7 +1732,10 @@ function registerLeader(pi, options) {
         throw new Error(`Invalid pattern: ${err.message}`);
       }
       const only = params.ids && new Set(params.ids.map(parseAgentId).filter((n) => n !== void 0));
-      const results = [...index(c)].filter(([n, r]) => r.result && (!only || only.has(n))).map(([, r]) => r.result);
+      const results = [...index(c)].flatMap(([n, r]) => {
+        const result = r.result ?? waiting(n);
+        return result && (!only || only.has(n)) ? [result] : [];
+      });
       return text(formatGrep(grepResults(results, re, params.context ?? 0)));
     }
   });
@@ -1725,8 +1743,11 @@ function registerLeader(pi, options) {
     const live = manager.view(id);
     if (live) return { title: liveHeader(live, now()), ...livePage(live, now()), live: true };
     const r = index(c).get(id);
-    const result = r?.result ?? r?.end;
-    if (result) return { title: resultHeader(result), ...resultPage(result), live: false };
+    const result = resultOf(id, r);
+    if (result) {
+      const title = r?.result || r?.end ? resultHeader(result) : `${resultHeader(result)} \xB7 not delivered yet`;
+      return { title, ...resultPage(result), live: false };
+    }
     if (r) return { title: `${agentId(id)} \xB7 ${scenarioLabel(r.start.scenario)}`, ...noResultPage(r.start.task), live: false };
     return { title: agentId(id), lines: ["no such subagent on this branch"], live: false };
   };
@@ -1763,7 +1784,10 @@ function registerLeader(pi, options) {
         } catch (err) {
           return notifyError(new Error(`Invalid pattern: ${err.message}`));
         }
-        const results = [...index(c).values()].flatMap((r) => r.result ? [r.result] : []);
+        const results = [...index(c)].flatMap(([n, r]) => {
+          const result = r.result ?? waiting(n);
+          return result ? [result] : [];
+        });
         ids = grepResults(results, re).hits.map((h) => parseAgentId(h.resultId)).reverse();
         title = `/agent grep ${arg}`;
         start = ids.length - 1;
