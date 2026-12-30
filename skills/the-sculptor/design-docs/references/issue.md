@@ -22,9 +22,9 @@ user gives the issue (URL or number); ask for it if not.
 - **GitHub**: the `gh` CLI. Read with `gh issue view <n> --comments`; post with
   `gh issue comment <n> --body-file <file>`; edit a comment with
   `gh api -X PATCH repos/<owner>/<repo>/issues/comments/<id> -F body=@<file>`.
-- **Synology WorkPlus**: the `synotool` CLI. Follow the `synotool` skill for how to read,
-  post and edit issue comments; load it before the first call. It exists only on work machines:
-  if neither the skill nor the CLI is there, say so and give the user the comment bodies to post.
+- **Synology WorkPlus**: the `synotool` CLI. Learn how to read, post and edit issue comments
+  from its own help (`synotool docs`, `synotool -h`) before the first call. It exists only on
+  work machines: if the CLI is not there, say so and give the user the comment bodies to post.
 
 Write each comment body to a temp file first (outside any repo) and post from it, so the
 markdown is not mangled by the shell. Tell the user the link of every comment you posted or

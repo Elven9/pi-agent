@@ -32,8 +32,6 @@ export const theSculptor = defineScenario({
   // ask_user: the user answers design questions in a dialog (opt-in extension tool).
   tools: ["codemode", "read", "bash", "write", "ask_user"],
   rules,
-  // Work machines only: posts design comments to Synology WorkPlus issues (design-docs issue layout).
-  externalSkills: { include: ["synotool"] },
   detailSchema: Type.Object(
     {
       problem: Type.String({ minLength: 1, description: "The problem as understood: goal and what done means" }),
