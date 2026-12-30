@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.21.0](https://github.com/Elven9/pi-agent/compare/v0.20.0...v0.21.0) (2026-12-30)
+
+
+### Features
+
+* **subagent:** add page actions and open-at-line to the agent panel ([ab2721a](https://github.com/Elven9/pi-agent/commit/ab2721a130341fdfd974279d52294b3bc9d8afb2))
+* **subagent:** add resident record types and message references ([0acbf75](https://github.com/Elven9/pi-agent/commit/0acbf757ff7e966013144772416746e204ab7018))
+* **subagent:** add ResidentManager for long-lived subagents ([1c80019](https://github.com/Elven9/pi-agent/commit/1c800195d29eac9c658eb7f66c51e5a3331cc22d))
+* **subagent:** add the leader-tools texts for residents ([e96c4c9](https://github.com/Elven9/pi-agent/commit/e96c4c98933ff436cc5f696fc1a9f9cf33cb76af))
+* **subagent:** add the resident child protocol ([2ae2118](https://github.com/Elven9/pi-agent/commit/2ae21185a4e0a8fb117f863fed7ba07e7f99e927))
+* **subagent:** browse and control residents in /agent ([6bab52f](https://github.com/Elven9/pi-agent/commit/6bab52f9ffac9d9ed653c0c558d52f325e281b0b))
+* **subagent:** count resident IDs and upload resident sessions ([26b544d](https://github.com/Elven9/pi-agent/commit/26b544deff9a878409db7c3a967aaa087db9e4b7))
+* **subagent:** derive resident state from the leader's branch ([962fc37](https://github.com/Elven9/pi-agent/commit/962fc37212695d6b1dc6bb25edefa3cf38eb383a))
+* **subagent:** render resident messages as framed rows ([cd629c0](https://github.com/Elven9/pi-agent/commit/cd629c061de7f2a29108eeacec7245ed023146e6))
+* **subagent:** show residents in the leader's widget and footer ([a503959](https://github.com/Elven9/pi-agent/commit/a503959981a8262c83d76f9dbb927774e49fffbe))
+* **subagent:** show residents in the widget, footer and agent page ([aed42fe](https://github.com/Elven9/pi-agent/commit/aed42fe63ed660ea102b7ff04eaa08dc964c23ad))
+* **subagent:** wire resident subagents into the leader ([e1955e7](https://github.com/Elven9/pi-agent/commit/e1955e7e3c1e0547155a2b4f951dc55e3bfbb2e4))
+
 ## [0.20.0](https://github.com/Elven9/pi-agent/compare/v0.19.0...v0.20.0) (2026-12-30)
 
 
