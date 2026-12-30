@@ -14,8 +14,7 @@ and keep going; stop only for what you can't resolve.
 
 1. Read the design: the main design and every module plan. $1 is a design folder
    (`design.md` and `plan/<module>.md`) or an issue whose main comment is the design and whose
-   other comments are the plans (GitHub: `gh issue view --comments`; Synology WorkPlus: the
-   `synotool` skill). Note its codename, its target repo and what it is `Based on`.
+   other comments are the plans (GitHub: `gh issue view --comments`). Note its codename, its target repo and what it is `Based on`.
 2. Read the target repo's rules (AGENTS.md, project rules and workflows) and get a picture of the
    code the design touches. The design was written against the commit in `Based on`; compare it
    with the main branch (`git log` / `git diff <base>..main` on the touched paths) and note any
