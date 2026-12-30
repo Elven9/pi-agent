@@ -8,7 +8,7 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { makeSession as makeHarnessSession, type TestSessionOptions } from "../tool-ref/test-harness.ts";
 import { SUBAGENT_SESSIONS_CHANNEL, type SubagentSession, type SubagentSessionsRequest } from "../shared/protocol.ts";
 import subagent, { checkLabel, reportedUsage, residentChildArgs, residentChildEnv, type SubagentOptions } from "./index.ts";
-import { type MessageDetails, RESIDENT_ENTRY, type ResidentStartRecord, type StartRecord } from "./protocol.ts";
+import { type MessageDetails, RESIDENT_ENTRY, type ResidentStartRecord, type StartRecord, UI_KEY } from "./protocol.ts";
 import { FakeChild } from "./test-child.ts";
 
 const TOOLS = ["subagent_spawn", "subagent_kill", "subagent_restart", "subagent_get", "subagent_grep", "subagent_send", "subagent_abort", "subagent_list"];
@@ -738,5 +738,95 @@ test("subagent sessions channel lists resident session files for upload", async 
   let reply: Promise<SubagentSession[]> | undefined;
   events!.emit(SUBAGENT_SESSIONS_CHANNEL, { reply: (p: Promise<SubagentSession[]>) => void (reply = p) } satisfies SubagentSessionsRequest);
   assert.deepEqual(await reply!, [{ agentId: "a1", file }]);
+  s.session.dispose();
+});
+
+// ── ui ──
+
+/**
+ * A UI context that records the widget, the status (footer count outside the TUI), notifications
+ * and the /agent panel (the component the extension builds, driven by the test).
+ */
+function recordingUi(opts: { theme?: { fg: (c: string, s: string) => string; bold: (s: string) => string } } = {}) {
+  const widgets: Array<string[] | undefined> = [];
+  const statuses: Array<string | undefined> = [];
+  const notified: string[] = [];
+  const panels: any[] = [];
+  const theme = opts.theme ?? { fg: (_c: string, s: string) => s, bold: (s: string) => s };
+  const tui = { terminal: { rows: 40 }, requestRender: () => {} };
+  const base: Record<string, unknown> = {
+    notify: (m: string) => void notified.push(m),
+    confirm: async () => true,
+    setWidget: (key: string, lines: string[] | undefined) => void (key === UI_KEY && widgets.push(lines)),
+    setStatus: (key: string, text: string | undefined) => void (key === UI_KEY && statuses.push(text)),
+    custom: async (factory: (tui: unknown, theme: unknown, kb: unknown, done: () => void) => unknown) => void panels.push(factory(tui, theme, {}, () => {})),
+    theme,
+  };
+  const ui = new Proxy(base, { get: (t, k) => (k in t ? t[k as string] : k === "then" ? undefined : () => undefined) });
+  const panel = () => panels.at(-1);
+  return { ui: ui as any, widgets, statuses, notified, panel, shown: () => panel().render(100).join("\n") as string };
+}
+
+const spawns = (n: number, from = 1, extra: object = {}) =>
+  Array.from({ length: n }, (_, i) => call("subagent_spawn", { kind: "resident", task: `job ${from + i}`, ...extra }, `s${from + i}`));
+
+/** A leader session reopened after a quit with `n` busy residents: they are loaded hibernated. */
+async function withSleepingResidents(n: number, bindings: object) {
+  const first = await makeSession();
+  first.faux.setResponses([fauxAssistantMessage(spawns(n).flatMap((m) => m.content), { stopReason: "toolUse" }), fauxAssistantMessage(fauxText("ok"))]);
+  await first.session.prompt("start them");
+  await first.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" } as any);
+  first.session.dispose();
+  return makeSession({ root: first.root, sessionManager: SessionManager.open(first.sessionManager.getSessionFile()!), bindings: bindings as any });
+}
+
+test("with 3 running and 12 hibernated residents and a task the widget shows 4 rows and the hibernated summary, the footer counts them asleep", async () => {
+  const r = recordingUi();
+  const s = await withSleepingResidents(12, { uiContext: r.ui, mode: "rpc" });
+  assert.deepEqual(r.widgets.at(-1), ["💤 12 hibernated residents"]);
+  s.faux.setResponses([
+    fauxAssistantMessage([...spawns(3, 13).flatMap((m) => m.content), ...call("subagent_spawn", { task: "one-off" }, "t1").content], { stopReason: "toolUse" }),
+    fauxAssistantMessage(fauxText("ok")),
+  ]);
+  await s.session.prompt("more");
+  await tick();
+  const widget = r.widgets.at(-1)!;
+  assert.equal(widget.length, 5, widget.join("\n"));
+  assert.deepEqual(widget.slice(0, 4).map((l) => l.split(/\s+/)[1]), ["a16", "a13", "a14", "a15"]);
+  assert.equal(widget[4], "💤 12 hibernated residents");
+  assert.match(r.statuses.at(-1)!, /^🤖 .+ · 12 asleep$/);
+  s.session.dispose();
+});
+
+test("with no residents and no tasks the widget and the footer count are cleared", async () => {
+  const r = recordingUi();
+  const s = await makeSession({ bindings: { uiContext: r.ui, mode: "rpc" } });
+  s.faux.setResponses([call("subagent_spawn", { kind: "resident", task: "t" }, "s1"), fauxAssistantMessage(fauxText("ok"))]);
+  await s.session.prompt("go");
+  assert.ok(r.widgets.at(-1)?.length, "a row while it runs");
+  assert.ok(r.statuses.at(-1), "a count while it runs");
+  await s.session.prompt("/agent kill a1");
+  await tick();
+  assert.equal(r.widgets.at(-1), undefined);
+  assert.equal(r.statuses.at(-1), undefined);
+  s.session.dispose();
+});
+
+test("the widget refreshes every second while a resident runs", async () => {
+  const r = recordingUi();
+  const s = await makeSession({ bindings: { uiContext: r.ui, mode: "rpc" } });
+  await spawnAndReply(s);
+  const before = r.widgets.length;
+  await tick(1100);
+  assert.ok(r.widgets.length > before, "ticked");
+  s.session.dispose();
+});
+
+test("the widget does not refresh while residents only sleep", async () => {
+  const r = recordingUi();
+  const s = await withSleepingResidents(1, { uiContext: r.ui, mode: "rpc" });
+  const before = r.widgets.length;
+  await tick(1100);
+  assert.equal(r.widgets.length, before);
   s.session.dispose();
 });

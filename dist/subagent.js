@@ -633,16 +633,6 @@ function noResultPage(task) {
 function liveHeader(c, now) {
   return `${c.id} \xB7 ${c.scenario} \xB7 ${c.state} \xB7 running ${formatDuration(now - c.startedAt)}`;
 }
-function widgetLines(children, now) {
-  if (children.length === 0) return [];
-  const width = Math.max(...children.map((c) => c.scenario.length));
-  const rows = children.map((c) => {
-    const mark = c.state === "busy" ? "\u25CF" : c.state === "waiting" ? "\u2713" : "\u25CC";
-    return `${mark} ${c.id} ${c.scenario.padEnd(width)}  ${c.state.padEnd(8)} ${formatDuration(now - c.startedAt).padStart(6)}  ${c.line}`;
-  });
-  if (rows.length <= WIDGET_ROWS) return rows;
-  return [...rows.slice(0, WIDGET_ROWS - 1), `+${rows.length - WIDGET_ROWS + 1} more (/agent)`];
-}
 function statusText(children, residents = []) {
   const counts = /* @__PURE__ */ new Map();
   for (const c of children) {
@@ -722,6 +712,7 @@ function formatGrep(r) {
   if (r.omitted) out.push(`(${r.omitted} more matches left out; narrow the pattern or pass ids)`);
   return out.join("\n");
 }
+var RESIDENT_ROW_STATES = /* @__PURE__ */ new Set(["spawning", "waking", "busy", "idle", "stopping"]);
 function residentWord(state) {
   if (state === "spawning" || state === "waking") return "starting";
   if (state === "hibernated") return "asleep";
@@ -739,6 +730,38 @@ function addResidentCounts(counts, residents) {
     const n = by.get(word);
     if (n) counts.set(word, (counts.get(word) ?? 0) + n);
   }
+}
+var residentRowName = (r) => r.label ?? `(${r.scenario})`;
+function roughDuration(ms) {
+  const s = Math.max(0, Math.round(ms / 1e3));
+  return s < 60 ? `${s}s` : formatDuration(Math.round(s / 60) * 6e4).replace(/m00s$/, "m");
+}
+function taskRow(c, now) {
+  const mark = c.state === "busy" ? "\u25CF" : c.state === "waiting" ? "\u2713" : "\u25CC";
+  return { mark, id: c.id, name: c.scenario, state: c.state, time: formatDuration(now - c.startedAt), line: c.line };
+}
+function residentRow(r, now) {
+  const since = now - r.stateSince;
+  if (r.state === "idle") {
+    return { mark: "\u25CB", id: r.id, name: residentRowName(r), state: "idle", time: roughDuration(since), line: `idle \xB7 hibernates in ${roughDuration(RESIDENT_IDLE_MS - since)}` };
+  }
+  const mark = r.state === "busy" ? "\u25CF" : "\u25CC";
+  return { mark, id: r.id, name: residentRowName(r), state: r.state, time: formatDuration(since), line: r.line };
+}
+function alignRows(rows) {
+  if (rows.length === 0) return [];
+  const width = Math.max(...rows.map((r) => r.name.length));
+  return rows.map((r) => `${r.mark} ${r.id} ${r.name.padEnd(width)}  ${r.state.padEnd(8)} ${r.time.padStart(6)}  ${r.line}`);
+}
+function hibernatedRow(residents) {
+  const n = residents.filter((r) => r.state === "hibernated").length;
+  return n ? [`\u{1F4A4} ${n} hibernated resident${n === 1 ? "" : "s"}`] : [];
+}
+function combinedWidgetLines(tasks, residents, now) {
+  const running = residents.filter((r) => RESIDENT_ROW_STATES.has(r.state));
+  const rows = alignRows([...tasks.map((c) => taskRow(c, now)), ...running.map((r) => residentRow(r, now))]);
+  const capped = rows.length <= WIDGET_ROWS ? rows : [...rows.slice(0, WIDGET_ROWS - 1), `+${rows.length - WIDGET_ROWS + 1} more (/agent)`];
+  return [...capped, ...hibernatedRow(residents)];
 }
 var residentName = (d) => d.label ?? scenarioLabel(d.scenario);
 var firstLine = (s) => s.split("\n")[0];
@@ -2349,6 +2372,7 @@ var dirFs = {
   }
 };
 var WORKING = /* @__PURE__ */ new Set(["spawning", "waking", "busy"]);
+var RUNNING = /* @__PURE__ */ new Set(["spawning", "waking", "busy", "idle", "stopping"]);
 function registerLeader(pi, options) {
   const now = options.now ?? (() => Date.now());
   const startChild = options.startChild ?? defaultStartChild;
@@ -2392,23 +2416,34 @@ function registerLeader(pi, options) {
     if (c.mode === "tui") setFooterPart(pi, c, UI_KEY, "right", text2);
     else c.ui.setStatus(UI_KEY, text2);
   };
+  const stopTicker = () => {
+    if (ticker) clearInterval(ticker);
+    ticker = void 0;
+  };
   const updateUI = () => {
-    if (closing || !ctx?.hasUI) return;
-    const views = [...manager.views(), ...waitingViews()];
+    let hasUI;
     try {
-      const dim = (l) => ctx.ui.theme.fg("dim", l);
-      ctx.ui.setWidget(UI_KEY, views.length ? widgetLines(views, now()).map(dim) : void 0);
-      setStatus(ctx, statusText(views));
+      hasUI = !!ctx?.hasUI;
+    } catch {
+      return stopTicker();
+    }
+    const c = ctx;
+    if (closing || !c || !hasUI) return;
+    const views = [...manager.views(), ...waitingViews()];
+    const residentViews = residents.views();
+    const running = views.length > 0 || residentViews.some((v) => RUNNING.has(v.state));
+    try {
+      const dim = (l) => c.ui.theme.fg("dim", l);
+      const lines = combinedWidgetLines(views, residentViews, now());
+      c.ui.setWidget(UI_KEY, lines.length ? lines.map(dim) : void 0);
+      setStatus(c, statusText(views, residentViews));
     } catch {
       return;
     }
-    if (views.length && !ticker) {
+    if (running && !ticker) {
       ticker = setInterval(updateUI, 1e3);
       ticker.unref?.();
-    } else if (!views.length && ticker) {
-      clearInterval(ticker);
-      ticker = void 0;
-    }
+    } else if (!running) stopTicker();
   };
   const manager = new SubagentManager({
     startChild: (start) => startChild(start, ctx),

@@ -9,6 +9,7 @@ import { newSessionId, parentLinkEnv } from "../shared/parent-link.ts";
 import { getScenario, scenarioNames, type Scenario } from "../shared/scenarios/index.ts";
 import { registerChild } from "./child.ts";
 import {
+  combinedWidgetLines,
   compilePattern,
   DEFAULT_MAX_CHARS,
   formatGet,
@@ -41,7 +42,6 @@ import {
   statusText,
   taskPrompt,
   userStartContent,
-  widgetLines,
 } from "./format.ts";
 import { type ManagerDeps, SubagentManager } from "./manager.ts";
 import {
@@ -354,6 +354,9 @@ const dirFs = {
 /** Resident states in which a session switch interrupts work (confirm first). */
 const WORKING: ReadonlySet<ResidentState> = new Set(["spawning", "waking", "busy"]);
 
+/** Resident states with a process: a widget row, a live /agent page, and the ticker runs. */
+const RUNNING: ReadonlySet<ResidentState> = new Set(["spawning", "waking", "busy", "idle", "stopping"]);
+
 function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
   const now = options.now ?? (() => Date.now());
   const startChild = options.startChild ?? defaultStartChild;
@@ -419,24 +422,42 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
     else c.ui.setStatus(UI_KEY, text);
   };
 
+  /**
+   * Widget rows and the footer count of the tasks and residents (hibernated ones as one summary
+   * row); both cleared when nothing runs or sleeps. The ticker keeps running times and the
+   * hibernation countdown fresh while anything runs; sleeping residents alone do not change.
+   */
+  const stopTicker = () => {
+    if (ticker) clearInterval(ticker);
+    ticker = undefined;
+  };
+
   const updateUI = () => {
-    if (closing || !ctx?.hasUI) return;
+    let hasUI: boolean;
+    try {
+      hasUI = !!ctx?.hasUI;
+    } catch {
+      // The session was replaced without a shutdown reaching us: its UI is gone.
+      return stopTicker();
+    }
+    const c = ctx;
+    if (closing || !c || !hasUI) return;
     const views = [...manager.views(), ...waitingViews()];
+    const residentViews = residents.views();
+    const running = views.length > 0 || residentViews.some((v) => RUNNING.has(v.state));
     try {
       // Grey like the footer.
-      const dim = (l: string) => ctx!.ui.theme.fg("dim", l);
-      ctx.ui.setWidget(UI_KEY, views.length ? widgetLines(views, now()).map(dim) : undefined);
-      setStatus(ctx, statusText(views));
+      const dim = (l: string) => c.ui.theme.fg("dim", l);
+      const lines = combinedWidgetLines(views, residentViews, now());
+      c.ui.setWidget(UI_KEY, lines.length ? lines.map(dim) : undefined);
+      setStatus(c, statusText(views, residentViews));
     } catch {
       return;
     }
-    if (views.length && !ticker) {
+    if (running && !ticker) {
       ticker = setInterval(updateUI, 1000);
       ticker.unref?.();
-    } else if (!views.length && ticker) {
-      clearInterval(ticker);
-      ticker = undefined;
-    }
+    } else if (!running) stopTicker();
   };
 
   const manager = new SubagentManager({
