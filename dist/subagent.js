@@ -292,100 +292,6 @@ function detailErrors(scenario, detail) {
   return schemaErrors(scenario.detailSchema, detail).map((e) => `/detail${e.startsWith("/ ") ? e.slice(1) : e}`);
 }
 
-// src/subagent/protocol.ts
-var SUBAGENT_ENV = "PI_AGENT_SUBAGENT";
-var SUBAGENT_COMMAND_ENV = "PI_AGENT_SUBAGENT_COMMAND";
-var SEND_TO_LEADER = "send_to_leader";
-var TOOL = {
-  spawn: "subagent_spawn",
-  kill: "subagent_kill",
-  restart: "subagent_restart",
-  get: "subagent_get",
-  grep: "subagent_grep"
-};
-var ENTRY2 = {
-  start: "subagent-start",
-  end: "subagent-end",
-  result: "subagent-result",
-  /** Custom message (in context): a subagent the user started, so the model knows about it. */
-  userStart: "subagent-user-start"
-};
-var USAGE_KIND = "subagent";
-var UI_KEY = "subagents";
-var THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
-var agentId = (n) => `a${n}`;
-function parseAgentId(text2) {
-  const m = /^\s*a?(\d+)\s*$/i.exec(text2);
-  if (!m) return void 0;
-  const n = Number(m[1]);
-  return n > 0 ? n : void 0;
-}
-var seq = 0;
-function messageId(now = Date.now()) {
-  return `msg_${now.toString(36)}_${(++seq).toString(36)}`;
-}
-
-// src/subagent/child.ts
-var PARAMETERS = Type4.Object({
-  status: Type4.Unsafe({
-    type: "string",
-    enum: ["ok", "error"],
-    description: '"ok" when the task is done, "error" when you could not do it'
-  }),
-  summary: Type4.String({ description: "The outcome in a few sentences; the leader reads it first" }),
-  detail: Type4.Optional(
-    Type4.Object(
-      {},
-      { additionalProperties: true, description: "Structured result; must follow the result format given in the task" }
-    )
-  )
-});
-function registerChild(pi, env = process.env) {
-  createCodemodeExtension({ mode: "only" })(pi);
-  const link = parentLinkFromEnv(env);
-  if (link) {
-    pi.on("session_start", (_event, ctx) => {
-      if (!sessionParentLink(ctx.sessionManager.getEntries())) pi.appendEntry(ENTRY.parent, link);
-    });
-  }
-  let scenario;
-  pi.events.on(SCENARIO_CHANNEL, (data) => {
-    try {
-      scenario = getScenario(data.name);
-    } catch {
-      scenario = void 0;
-    }
-  });
-  pi.registerTool({
-    name: SEND_TO_LEADER,
-    label: "Send to leader",
-    description: "Send the result of your task to the leader that started you. Call it exactly once, when you are done; the leader cannot answer questions.",
-    parameters: PARAMETERS,
-    exposure: "model-only",
-    async execute(_id, params) {
-      if (params.detail !== void 0 && scenario) {
-        const errors = detailErrors(scenario, params.detail);
-        if (errors.length) {
-          throw new Error(`Invalid detail:
-${errors.join("\n")}
-Fix detail to match the result format and call ${SEND_TO_LEADER} again.`);
-        }
-      }
-      const body = {
-        status: params.status,
-        summary: params.summary,
-        ...params.detail !== void 0 && { detail: params.detail, ...scenario && { detailKind: scenario.detailKind } }
-      };
-      return {
-        content: [{ type: "text", text: "Sent to the leader." }],
-        details: { body },
-        // Done: no further model request after this tool batch.
-        terminate: true
-      };
-    }
-  });
-}
-
 // src/tool-ref/format.ts
 var SUMMARY_CHARS = 100;
 var PATH_TOOLS = /* @__PURE__ */ new Set(["read", "edit", "write"]);
@@ -415,6 +321,42 @@ function inputSummary(ref) {
   if (ref.toolName === CODEMODE && typeof input.code === "string") return oneLine(scriptStart(input.code));
   if (PATH_TOOLS.has(ref.toolName) && typeof input.path === "string") return oneLine(input.path);
   return oneLine(JSON.stringify(input));
+}
+
+// src/subagent/protocol.ts
+var SUBAGENT_ENV = "PI_AGENT_SUBAGENT";
+var SUBAGENT_COMMAND_ENV = "PI_AGENT_SUBAGENT_COMMAND";
+var SUBAGENT_KIND_ENV = "PI_AGENT_SUBAGENT_KIND";
+var SUBAGENT_ID_ENV = "PI_AGENT_SUBAGENT_ID";
+var SUBAGENT_LABEL_ENV = "PI_AGENT_SUBAGENT_LABEL";
+var SEND_TO_LEADER = "send_to_leader";
+var TOOL = {
+  spawn: "subagent_spawn",
+  kill: "subagent_kill",
+  restart: "subagent_restart",
+  get: "subagent_get",
+  grep: "subagent_grep"
+};
+var ENTRY2 = {
+  start: "subagent-start",
+  end: "subagent-end",
+  result: "subagent-result",
+  /** Custom message (in context): a subagent the user started, so the model knows about it. */
+  userStart: "subagent-user-start"
+};
+var USAGE_KIND = "subagent";
+var UI_KEY = "subagents";
+var THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+var agentId = (n) => `a${n}`;
+function parseAgentId(text2) {
+  const m = /^\s*a?(\d+)\s*$/i.exec(text2);
+  if (!m) return void 0;
+  const n = Number(m[1]);
+  return n > 0 ? n : void 0;
+}
+var seq = 0;
+function messageId(now = Date.now()) {
+  return `msg_${now.toString(36)}_${(++seq).toString(36)}`;
 }
 
 // src/subagent/cost.ts
@@ -590,6 +532,16 @@ function userStartContent(start) {
     "Its result arrives later as a message like the subagents you start."
   ].join("\n");
 }
+function detailLines(scenario) {
+  if (!scenario) return ["- detail: optional structured result (an object)"];
+  return [
+    `- detail: optional structured result; when given it must match this JSON Schema (${scenario.detailKind}):`,
+    "",
+    "```json",
+    JSON.stringify(scenario.detailSchema, null, 2),
+    "```"
+  ];
+}
 function taskPrompt(agent, task, scenario) {
   const lines = [
     `Task from your leader (you are subagent ${agent}${scenario ? `, scenario ${scenario.name}` : ""}):`,
@@ -598,19 +550,9 @@ function taskPrompt(agent, task, scenario) {
     "",
     `When you are done, call the ${SEND_TO_LEADER} tool exactly once:`,
     '- status: "ok" when the task is done, "error" when you could not do it',
-    "- summary: the outcome in a few sentences; it is what the leader reads first"
+    "- summary: the outcome in a few sentences; it is what the leader reads first",
+    ...detailLines(scenario)
   ];
-  if (scenario) {
-    lines.push(
-      `- detail: optional structured result; when given it must match this JSON Schema (${scenario.detailKind}):`,
-      "",
-      "```json",
-      JSON.stringify(scenario.detailSchema, null, 2),
-      "```"
-    );
-  } else {
-    lines.push("- detail: optional structured result (an object)");
-  }
   lines.push("", "You cannot ask the leader questions: decide yourself and state your assumptions in the summary.");
   return lines.join("\n");
 }
@@ -747,6 +689,120 @@ function formatGrep(r) {
   const out = r.hits.flatMap((h) => [h.header, ...h.matches.map((m) => `  ${m.line}: ${m.text}`)]);
   if (r.omitted) out.push(`(${r.omitted} more matches left out; narrow the pattern or pass ids)`);
   return out.join("\n");
+}
+
+// src/subagent/child.ts
+var PARAMETERS = Type4.Object({
+  status: Type4.Unsafe({
+    type: "string",
+    enum: ["ok", "error"],
+    description: '"ok" when the task is done, "error" when you could not do it'
+  }),
+  summary: Type4.String({ description: "The outcome in a few sentences; the leader reads it first" }),
+  detail: Type4.Optional(
+    Type4.Object(
+      {},
+      { additionalProperties: true, description: "Structured result; must follow the result format given in the task" }
+    )
+  )
+});
+var RESIDENT_PARAMETERS = Type4.Object({
+  kind: Type4.Unsafe({
+    type: "string",
+    enum: ["reply", "question"],
+    description: `"reply" when you have handled the message, "question" when you need the leader's answer to continue`
+  }),
+  text: Type4.String({ description: "What the leader reads; keep it short" }),
+  detail: Type4.Optional(
+    Type4.Object(
+      {},
+      { additionalProperties: true, description: "Structured result; must follow the result format given in your instructions" }
+    )
+  )
+});
+var RESIDENT_SECTION = "pi-agent-resident";
+function residentSection(who) {
+  const parts2 = [...who.label ? [who.label] : [], ...who.scenario ? [`scenario ${who.scenario.name}`] : []];
+  const name = [who.id ? `resident subagent ${who.id}` : "a resident subagent", ...parts2.length ? [`(${parts2.join(", ")})`] : []].join(" ");
+  const lines = [
+    `You are ${name} working for a leader agent. You stay alive across many messages; your conversation is kept between them.`,
+    "- Every user message comes from the leader.",
+    `- End every turn by calling ${SEND_TO_LEADER} once: kind "reply" when you have handled the message, kind "question" when you need the leader's answer to continue. The answer arrives as the next message.`,
+    "- Keep text short; put structured results in detail.",
+    "- You cannot reach the user."
+  ];
+  if (who.scenario) lines.push(...detailLines(who.scenario));
+  return lines.join("\n");
+}
+function checkDetail(scenario, detail) {
+  if (detail === void 0 || !scenario) return;
+  const errors = detailErrors(scenario, detail);
+  if (errors.length) {
+    throw new Error(`Invalid detail:
+${errors.join("\n")}
+Fix detail to match the result format and call ${SEND_TO_LEADER} again.`);
+  }
+}
+var detailPart = (scenario, detail) => detail !== void 0 ? { detail, ...scenario && { detailKind: scenario.detailKind } } : {};
+var sent = (body) => ({
+  content: [{ type: "text", text: "Sent to the leader." }],
+  details: { body },
+  // Done: no further model request after this tool batch.
+  terminate: true
+});
+function registerChild(pi, env = process.env) {
+  createCodemodeExtension({ mode: "only" })(pi);
+  const link = parentLinkFromEnv(env);
+  if (link) {
+    pi.on("session_start", (_event, ctx) => {
+      if (!sessionParentLink(ctx.sessionManager.getEntries())) pi.appendEntry(ENTRY.parent, link);
+    });
+  }
+  let scenario;
+  pi.events.on(SCENARIO_CHANNEL, (data) => {
+    try {
+      scenario = getScenario(data.name);
+    } catch {
+      scenario = void 0;
+    }
+  });
+  if (env[SUBAGENT_KIND_ENV] === "resident") registerResident(pi, env, () => scenario);
+  else registerTask(pi, () => scenario);
+}
+function registerTask(pi, scenario) {
+  pi.registerTool({
+    name: SEND_TO_LEADER,
+    label: "Send to leader",
+    description: "Send the result of your task to the leader that started you. Call it exactly once, when you are done; the leader cannot answer questions.",
+    parameters: PARAMETERS,
+    exposure: "model-only",
+    async execute(_id, params) {
+      checkDetail(scenario(), params.detail);
+      const body = { status: params.status, summary: params.summary, ...detailPart(scenario(), params.detail) };
+      return sent(body);
+    }
+  });
+}
+function registerResident(pi, env, scenario) {
+  pi.on("before_agent_start", (event) => {
+    event.systemPromptOptions.sections[RESIDENT_SECTION] = residentSection({
+      id: env[SUBAGENT_ID_ENV] || void 0,
+      label: env[SUBAGENT_LABEL_ENV] || void 0,
+      scenario: scenario()
+    });
+  });
+  pi.registerTool({
+    name: SEND_TO_LEADER,
+    label: "Send to leader",
+    description: 'Send a message to the leader: kind "reply" when you have handled its message, kind "question" when you need its answer to continue (it arrives as the next message). Call it at the end of every turn.',
+    parameters: RESIDENT_PARAMETERS,
+    exposure: "model-only",
+    async execute(_id, params) {
+      checkDetail(scenario(), params.detail);
+      const body = { kind: params.kind, text: params.text, ...detailPart(scenario(), params.detail) };
+      return sent(body);
+    }
+  });
 }
 
 // src/subagent/rpc.ts
