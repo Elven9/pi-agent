@@ -29,6 +29,12 @@ export const TOOL = {
   restart: "subagent_restart",
   get: "subagent_get",
   grep: "subagent_grep",
+  /** Residents: a leader message to a resident. */
+  send: "subagent_send",
+  /** Residents: stop the current turn, keep the agent. */
+  abort: "subagent_abort",
+  /** Residents and running tasks, for finding them again after compaction. */
+  list: "subagent_list",
 } as const;
 
 /** Session records. `start`/`end`: custom entries (not in context). `result`: custom message (in context). */

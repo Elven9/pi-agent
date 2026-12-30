@@ -1,6 +1,6 @@
 import { inputSummary, oneLine, scriptIntent } from "../tool-ref/format.ts";
 import type { Scenario } from "../shared/scenarios/index.ts";
-import { type ResultDetails, SEND_TO_LEADER, TOOL } from "./protocol.ts";
+import { type Deliver, type MessageDetails, type ResidentSendRecord, type ResultDetails, SEND_TO_LEADER, TOOL } from "./protocol.ts";
 import { formatCost } from "./cost.ts";
 
 /** Default and limits of the lookup tools (as tool-ref's). */
@@ -303,4 +303,231 @@ export function formatGrep(r: { hits: GrepHit[]; omitted: number }): string {
   const out = r.hits.flatMap((h) => [h.header, ...h.matches.map((m) => `  ${m.line}: ${m.text}`)]);
   if (r.omitted) out.push(`(${r.omitted} more matches left out; narrow the pattern or pass ids)`);
   return out.join("\n");
+}
+
+// --- Residents: leader tools ---
+
+/** Who a resident message is from: its label, else its scenario label. */
+export const residentName = (d: { label?: string; scenario?: string }): string => d.label ?? scenarioLabel(d.scenario);
+
+/** First line of a reason: a crash reason carries the child's stderr tail after it. */
+const firstLine = (s: string): string => s.split("\n")[0]!;
+
+/**
+ * What a resident message is, without the instructions of the in-context text: `reply`,
+ * `reply (implicit)`, `question`, `interrupted (leader_exit)`, `failed: <text>`, `killed by user`.
+ */
+export function messageKindLabel(d: Pick<MessageDetails, "kind" | "text" | "reason">): string {
+  switch (d.kind) {
+    case "implicit":
+      return "reply (implicit)";
+    case "interrupted":
+      return `interrupted (${firstLine(d.reason ?? "unknown")})`;
+    case "failed":
+      return `failed: ${d.text}`;
+    case "killed":
+      return `killed by ${d.reason ?? "user"}`;
+    default:
+      return d.kind;
+  }
+}
+
+/**
+ * The text the leader's model sees for a resident message (`subagent-message`): a header naming
+ * the message and what to do about it, then the agent's text. Notices carry no body, except a
+ * crash, whose stderr tail (the reason's later lines) follows so the model can judge a retry.
+ */
+export function residentMessageContent(d: MessageDetails): string {
+  const head = `[subagent ${d.messageId}] ${residentName(d)} · `;
+  switch (d.kind) {
+    case "reply":
+    case "implicit": {
+      const lines = [head + messageKindLabel(d), d.text];
+      if (d.detail !== undefined) lines.push(`(detail: ${TOOL.get} ${d.messageId})`);
+      return lines.join("\n");
+    }
+    case "question":
+      return [`${head}question · answer with ${TOOL.send} ${d.agentId}`, d.text].join("\n");
+    case "interrupted": {
+      const tail = (d.reason ?? "").split("\n").slice(1).join("\n");
+      return [`${head}${messageKindLabel(d)} · send it a message to continue`, ...(tail ? [tail] : [])].join("\n");
+    }
+    case "failed":
+      return `${head}${messageKindLabel(d)}; spawn a new resident`;
+    case "killed":
+      return head + messageKindLabel(d);
+  }
+}
+
+/** `subagent_spawn` result for a resident. */
+export function residentStartedText(id: string, label: string | undefined, scenario: string | undefined): string {
+  return (
+    `Started resident ${id} (${label ? `${label}, ` : ""}${scenarioLabel(scenario)}). It stays alive; its replies arrive as [subagent ${id}.N] messages. ` +
+    `Message it with ${TOOL.send}; do not poll.`
+  );
+}
+
+const DELIVERED: Record<Deliver, string> = {
+  prompt: "prompt",
+  steer: "steered into its current turn",
+  followUp: "queued as follow-up",
+};
+
+/** `subagent_send` result: how the message reached the resident. */
+export function sentText(id: string, outcome: { deliver: Deliver; woke: boolean }): string {
+  return `Sent to ${id} (${DELIVERED[outcome.deliver]}${outcome.woke ? ", woke it from hibernation" : ""}).`;
+}
+
+/** `2m`, `3h`, `1m20s`: formatDuration without a zero last part, for list rows. */
+export function shortDuration(ms: number): string {
+  return formatDuration(ms).replace(/([mh])00[sm]$/, "$1");
+}
+
+/** One `subagent_list` row. */
+export type ListItem =
+  | { kind: "resident"; id: string; label?: string; scenario: string; state: string; since: number; messages: number; costUsd?: number }
+  | { kind: "task"; id: string; scenario: string; state: string; since: number };
+
+/**
+ * `subagent_list` text: one row per alive resident and running task (in the given order), then
+ * the resident count against the cap, so the model can find its agents again after compaction.
+ */
+export function listText(items: readonly ListItem[], residents: number, cap: number, now: number): string {
+  const rows = items.map((i) => {
+    if (i.kind === "task") return `${i.id} task (${i.scenario}) · ${i.state} ${shortDuration(now - i.since)}`;
+    const cost = i.costUsd !== undefined ? ` · ${formatCost(i.costUsd)}` : "";
+    const plural = i.messages === 1 ? "message" : "messages";
+    return `${i.id} resident ${i.label ? `${i.label} ` : ""}(${i.scenario}) · ${i.state} ${shortDuration(now - i.since)} · ${i.messages} ${plural}${cost}`;
+  });
+  return [...(rows.length ? rows : ["No residents or running tasks."]), `residents: ${residents}/${cap}`].join("\n");
+}
+
+/** Numbered lines with a header, cut at `maxChars` (as formatGet). */
+function numbered(header: string, all: readonly string[], opts: GetOptions): string {
+  const { from, to, lines } = selectLines(all, opts.lines);
+  const width = String(to).length;
+  let text = lines.map((l, i) => `${String(from + i).padStart(width)}  ${l}`).join("\n");
+  const max = opts.maxChars ?? DEFAULT_MAX_CHARS;
+  let note = "";
+  if (text.length > max) {
+    text = text.slice(0, max);
+    note = `\n… cut at ${max} chars; use lines or maxChars to see more`;
+  }
+  const range = from === 1 && to === all.length ? `${all.length} lines` : `lines ${from}-${to} of ${all.length}`;
+  return `──── ${header} (${range}) ────\n${text}${note}`;
+}
+
+/** A resident message as the lookup tools show it (`undelivered`: still in the leader's inbox). */
+export interface ShownMessage {
+  message: MessageDetails;
+  undelivered?: boolean;
+}
+
+const NOT_DELIVERED = " (not delivered yet)";
+
+/** Text and detail lines of a message (grep and lookups). */
+export function messageLines(d: MessageDetails): string[] {
+  const lines = d.text.split("\n");
+  if (d.detail !== undefined) lines.push(`detail${d.detailKind ? ` (${d.detailKind})` : ""}:`, ...JSON.stringify(d.detail, null, 2).split("\n"));
+  return lines;
+}
+
+/** `a4.3 · auth-reviewer · reply`: a message's grep header. */
+export const messageHeader = (d: MessageDetails): string => `${d.messageId} · ${residentName(d)} · ${messageKindLabel(d)}`;
+
+/** What `subagent_get a4` shows about the resident itself. */
+export interface ResidentSummary {
+  id: string;
+  label?: string;
+  scenario?: string;
+  /** e.g. `idle 2m`, `hibernated`, `killed`. */
+  state: string;
+  model?: string;
+  thinking?: string;
+  costUsd?: number;
+}
+
+/**
+ * `subagent_get a4`: a header (ID, label, scenario, state, model, thinking, cost), then the
+ * conversation oldest first: leader sends (`→ #2 (steer) …`) and agent messages (`← a4.3 reply …`
+ * with their detail), numbered, with `lines`/`maxChars` as for task results.
+ */
+export function formatResidentGet(
+  r: ResidentSummary,
+  sends: readonly ResidentSendRecord[],
+  messages: readonly ShownMessage[],
+  opts: GetOptions = {},
+): string {
+  const items: Array<{ ts: number; lines: string[] }> = [
+    ...sends.map((s) => {
+      const [first = "", ...rest] = s.text.split("\n");
+      return { ts: s.ts, lines: [`→ #${s.seq} (${s.deliver}) ${first}`, ...rest] };
+    }),
+    ...messages.map(({ message: m, undelivered }) => {
+      const [first = "", ...rest] = messageLines(m);
+      return { ts: m.ts, lines: [`← ${m.messageId} ${messageKindLabel(m)}${undelivered ? NOT_DELIVERED : ""} ${first}`, ...rest] };
+    }),
+  ];
+  // Stable: a send and the reply recorded in the same millisecond keep send-then-reply order.
+  items.sort((a, b) => a.ts - b.ts);
+  const all = items.flatMap((i) => i.lines);
+  const header = [
+    r.id,
+    ...(r.label ? [r.label] : []),
+    scenarioLabel(r.scenario),
+    r.state,
+    ...modelParts(r),
+    ...(r.costUsd !== undefined ? [formatCost(r.costUsd)] : []),
+  ].join(" · ");
+  return numbered(header, all.length ? all : ["(no messages yet)"], opts);
+}
+
+/** `subagent_get a4.3`: that message only, with its full detail. */
+export function formatMessageGet(shown: ShownMessage, opts: GetOptions = {}): string {
+  const m = shown.message;
+  const header = [messageHeader(m) + (shown.undelivered ? NOT_DELIVERED : ""), new Date(m.ts).toISOString(), ...(m.costUsd !== undefined ? [formatCost(m.costUsd)] : [])].join(" · ");
+  return numbered(header, messageLines(m), opts);
+}
+
+/** One searchable text for subagent_grep: a task result or a resident message. */
+export interface GrepDoc {
+  /** Hit name: `a3` or `a4.3`. */
+  id: string;
+  /** Agent the per-agent cap counts against. */
+  agent: string;
+  header: string;
+  lines: readonly string[];
+}
+
+/**
+ * Matches of `re` in each doc, newest (last) first, with `context` lines around each match; at
+ * most GREP_PER_AGENT matches per agent and GREP_TOTAL in all (as grepResults).
+ */
+export function grepDocs(docs: readonly GrepDoc[], re: RegExp, context = 0): { hits: GrepHit[]; omitted: number } {
+  const hits: GrepHit[] = [];
+  const perAgent = new Map<string, number>();
+  let total = 0;
+  let omitted = 0;
+  for (const d of [...docs].reverse()) {
+    const matched = d.lines.flatMap((l, i) => (re.test(l) ? [i] : []));
+    if (matched.length === 0) continue;
+    const keep = new Set<number>();
+    for (const i of matched) {
+      const shown = perAgent.get(d.agent) ?? 0;
+      if (shown >= GREP_PER_AGENT || total >= GREP_TOTAL) {
+        omitted++;
+        continue;
+      }
+      perAgent.set(d.agent, shown + 1);
+      total++;
+      for (let j = Math.max(0, i - context); j <= Math.min(d.lines.length - 1, i + context); j++) keep.add(j);
+    }
+    if (keep.size === 0) continue;
+    hits.push({
+      resultId: d.id,
+      header: d.header,
+      matches: [...keep].sort((a, b) => a - b).map((i) => ({ line: i + 1, text: oneLine(d.lines[i]!, GREP_LINE_CHARS) })),
+    });
+  }
+  return { hits, omitted };
 }
