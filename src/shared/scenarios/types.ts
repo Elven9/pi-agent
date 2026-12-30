@@ -21,7 +21,11 @@ export interface Scenario<TDetail extends TObject = TObject> {
    * `prompts/<name>.md` in this folder; leading/trailing whitespace is trimmed.
    */
   systemPrompt: string;
-  /** Built-in pi tool names to enable; tools from extensions stay active. */
+  /**
+   * Tools to enable: built-in pi tools (exactly these; the others are turned off) and opt-in
+   * extension tools, which their extension registers inactive (e.g. `ask_user`). Other
+   * extension tools stay active either way.
+   */
   tools: string[];
   /** TypeBox schema for the result's `detail` (an object). Its JSON Schema is shown to the model. */
   detailSchema: TDetail;

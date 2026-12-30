@@ -11,6 +11,7 @@ My pi resources: extensions, skills, prompts and scenarios, as one pi package.
 | `src/metrics/` | pi extension: session metrics as `pi-agent.metrics` entries in the session file |
 | `src/skill-loads/` | pi extension: one `pi-agent.skill-load` entry in the session file per skill load (a read of its SKILL.md, also from codemode, or `/skill:name`); `/skills-loaded` lists them |
 | `src/session-upload/` | pi extension: uploads the raw session file to a session server |
+| `src/ask-user/` | pi extension: `ask_user`, a dialog for the model's questions (options picked with the arrow keys, notes, own answers, multi-select); opt-in per scenario, terminal UI only |
 | `src/quick-quit/` | pi extension: `/q!` quits at once, skipping every extension's shutdown work (session upload, metrics, ...) |
 | `src/tags/` | pi extension: session tags (`--tags`, `/tags`) as `pi-agent.tags` entries in the session file |
 | `go/pkg/session-parser/` | Go package (module `github.com/Elven9/pi-agent/go`): parses session files for the session server; `cd go && go test ./...` |
@@ -36,7 +37,7 @@ pi install ~/Project/pi-agent   # local path: loaded in place, edits apply on /r
 
 The manifest exposes `skills/`, `prompts/*.md` and these extensions: project context
 (`src/project/`), worktrees (`src/worktree/`, after project), activation hint (`src/activation-hint/`, after project), context view (`src/context-view/`), session metrics (`src/metrics/`), session
-upload (`src/session-upload/`), quick quit (`src/quick-quit/`), session tags (`src/tags/`), session version (`src/session-version/`) and tool-ref (`src/tool-ref/`, listed last), loaded from source,
+upload (`src/session-upload/`), quick quit (`src/quick-quit/`), session tags (`src/tags/`), session version (`src/session-version/`), ask-user (`src/ask-user/`) and tool-ref (`src/tool-ref/`, listed last), loaded from source,
 and the scenario profile and subagents, loaded from `dist/scenario-profile.js` and
 `dist/subagent.js` because scenarios import their prompts as `.md`, which pi's loader can't import. Run `npm run build`
 after cloning and after changing a scenario.
@@ -303,6 +304,14 @@ TypeBox `detail` object schema, in `src/shared/scenarios/`. `pi --scenario <name
 profile (see above). A subagent started with a scenario gets the detail schema with its task;
 the `detail` it sends with `send_to_leader` is checked against it
 (`src/shared/scenarios/detail.ts`) and tagged with the scenario's `detailKind`.
+
+A scenario's `tools` are built-in tools (exactly those) plus opt-in extension tools: tools an
+extension registers inactive so that only the scenarios that list them get them. Today that is
+`ask_user` (`src/ask-user/`), listed by `the-sculptor`: the model asks its questions in a dialog
+(each question with up to 3 options and a recommended one; the user picks with the arrow keys or
+numbers, adds a note to an option with `n`, or types their own answer; `multiSelect` allows
+several). It is `model-only` (never called from codemode scripts, which would hold a worker while
+the user thinks) and withdrawn without the terminal UI, so subagents never get it.
 
 To add one, write the system prompt in `src/shared/scenarios/prompts/<name>.md`, create
 `src/shared/scenarios/<name>.ts` with `defineScenario({...})` (`import systemPrompt from

@@ -19,11 +19,11 @@ const valid = {
   suggestedSkills: ["design-docs"],
 };
 
-test("the-sculptor is registered without edit", () => {
+test("the-sculptor is registered without edit, with ask_user", () => {
   assert.ok(scenarioNames().includes("the-sculptor"));
   assert.equal(getScenario("the-sculptor"), theSculptor);
   assert.equal(theSculptor.detailKind, "the-sculptor/v2");
-  assert.deepEqual(theSculptor.tools, ["codemode", "read", "bash", "write"]);
+  assert.deepEqual(theSculptor.tools, ["codemode", "read", "bash", "write", "ask_user"]);
   assert.deepEqual(theSculptor.externalSkills, { include: ["synotool"] });
   assert.match(theSculptor.rules ?? "", /^- Never write, edit or generate source code/);
   assert.equal(theSculptor.rules?.split("\n").length, 4);
