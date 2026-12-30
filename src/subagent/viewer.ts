@@ -12,6 +12,23 @@ export interface AgentPage {
   lines: string[];
   headings?: readonly number[];
   live: boolean;
+  /**
+   * Keys of this page (a resident's `x` kill, `a` abort). When given they replace the v1 `x`
+   * kill of a live page, so the caller decides per page (and per redraw) what is offered.
+   */
+  actions?: readonly PageAction[];
+}
+
+/** A key on a page: `run` resolves to the status text shown in the hint row (rejects: in red). */
+export interface PageAction {
+  key: string;
+  /** Shown in the hint row: `x kill`. */
+  label: string;
+  /** Asks `<confirm> y/n` in the hint row first (`kill a4?`); without it the key acts at once. */
+  confirm?: string;
+  /** Status while it runs (`killing a4…`); default `<label>…`. */
+  running?: string;
+  run: () => Promise<string>;
 }
 
 type Styler = { fg(color: any, text: string): string; bold(text: string): string };
@@ -33,14 +50,18 @@ const REFRESH_MS = 1000;
  * Floating `/agent` panel (`ctx.ui.custom(..., { overlay: true })`), sized and keyed like the
  * /ref panel: one subagent per page, ←/→ (h/l) between them, shift+←/→ first/last. A live
  * child's page is rebuilt on every draw (progress, running time) and refreshed every second;
- * `x` on it asks `kill aN? y/n` in the hint row. Closes through `done()`.
+ * `x` on it asks `kill aN? y/n` in the hint row, unless the page brings its own `actions`
+ * (residents: `x` kill, `a` abort). `options.line` opens the start page scrolled to that line
+ * (`/agent a4.3`). Closes through `done()`.
  */
 export class AgentViewer implements Component {
   private page: number;
   private readonly tops = new Map<number, number>();
   private readonly built = new Map<number, AgentPage>();
   private innerWidth = 80;
-  private confirming = false;
+  private confirming: PageAction | undefined;
+  /** Line of the start page to scroll to on the first draw (`/agent a4.3`). */
+  private anchor: number | undefined;
   private status: { text: string; error: boolean } | undefined;
   private timer: ReturnType<typeof setInterval> | undefined;
 
@@ -60,7 +81,7 @@ export class AgentViewer implements Component {
     build: (id: number) => AgentPage,
     kill: (id: number) => Promise<string>,
     done: () => void,
-    options: { start?: number } = {},
+    options: { start?: number; line?: number } = {},
   ) {
     this.tui = tui;
     this.theme = theme;
@@ -70,6 +91,7 @@ export class AgentViewer implements Component {
     this.kill = kill;
     this.done = done;
     this.page = Math.max(0, Math.min(ids.length - 1, options.start ?? 0));
+    this.anchor = options.line;
     this.timer = setInterval(() => {
       if (this.current.live) this.tui.requestRender();
     }, REFRESH_MS);
@@ -89,10 +111,24 @@ export class AgentViewer implements Component {
     return Math.max(3, Math.floor(this.tui.terminal.rows * VIEWER_HEIGHT) - CHROME_ROWS);
   }
 
-  private wrapped(width: number): string[] {
+  /** Display rows of each page line. */
+  private wrappedByLine(width: number): string[][] {
     const page = this.current;
     const headings = new Set(page.headings ?? []);
-    return page.lines.flatMap((l, i) => (headings.has(i) ? [headingRow(l, width, this.theme)] : l === "" ? [""] : wrapTextWithAnsi(l, width)));
+    return page.lines.map((l, i) => (headings.has(i) ? [headingRow(l, width, this.theme)] : l === "" ? [""] : wrapTextWithAnsi(l, width)));
+  }
+
+  private wrapped(width: number): string[] {
+    return this.wrappedByLine(width).flat();
+  }
+
+  /** The page's actions, else v1's: `x` kill on a live page. */
+  private actions(): readonly PageAction[] {
+    const page = this.current;
+    if (page.actions) return page.actions;
+    if (!page.live) return [];
+    const id = this.ids[this.page]!;
+    return [{ key: "x", label: "kill", confirm: `kill a${id}?`, running: `killing a${id}…`, run: () => this.kill(id) }];
   }
 
   private maxTop(): number {
@@ -105,6 +141,11 @@ export class AgentViewer implements Component {
     const page = this.current;
     const lines = this.wrapped(inner);
     const height = this.viewHeight();
+    if (this.anchor !== undefined) {
+      // The width is known only now: the anchor's display row is the rows of the lines before it.
+      this.tops.set(this.page, this.wrappedByLine(inner).slice(0, this.anchor).reduce((n, rows) => n + rows.length, 0));
+      this.anchor = undefined;
+    }
     const top = Math.min(this.tops.get(this.page) ?? 0, Math.max(0, lines.length - height));
     this.tops.set(this.page, top);
     const end = Math.min(lines.length, top + height);
@@ -119,25 +160,19 @@ export class AgentViewer implements Component {
     for (let i = top; i < end; i++) out.push(row(lines[i]!));
     for (let i = end - top; i < height; i++) out.push(row(""));
     let footer: string;
-    if (this.confirming) footer = th.fg("warning", ` kill a${this.ids[this.page]}? y/n`);
+    if (this.confirming) footer = th.fg("warning", ` ${this.confirming.confirm} y/n`);
     else if (this.status) footer = th.fg(this.status.error ? "error" : "success", ` ${this.status.text}`);
     // The kill key first: the hint is cut at the panel width.
-    else footer = th.fg("dim", (page.live ? " x kill ·" : "") + (many ? " ←→/h l agent · ⇧←→ first/last ·" : "") + HINT);
+    else footer = th.fg("dim", this.actions().map((a) => ` ${a.key} ${a.label} ·`).join("") + (many ? " ←→/h l agent · ⇧←→ first/last ·" : "") + HINT);
     out.push(row(footer), border(`╰${"─".repeat(inner)}╯`));
     return out;
   }
 
   handleInput(data: string): void {
     if (this.confirming) {
-      this.confirming = false;
-      if (data === "y" || data === "Y") {
-        const id = this.ids[this.page]!;
-        this.status = { text: `killing a${id}…`, error: false };
-        this.kill(id).then(
-          (text) => this.setStatus(text, false),
-          (err: Error) => this.setStatus(err.message, true),
-        );
-      }
+      const action = this.confirming;
+      this.confirming = undefined;
+      if (data === "y" || data === "Y") this.runAction(action);
       this.tui.requestRender();
       return;
     }
@@ -147,8 +182,10 @@ export class AgentViewer implements Component {
       this.done();
       return;
     }
-    if (data === "x" && this.current.live) {
-      this.confirming = true;
+    const action = this.actions().find((a) => a.key === data);
+    if (action) {
+      if (action.confirm) this.confirming = action;
+      else this.runAction(action);
       this.tui.requestRender();
       return;
     }
@@ -184,9 +221,18 @@ export class AgentViewer implements Component {
     this.tui.requestRender();
   }
 
-  private setStatus(text: string, error: boolean): void {
+  private runAction(action: PageAction): void {
+    this.status = { text: action.running ?? `${action.label}…`, error: false };
+    const page = this.page;
+    action.run().then(
+      (text) => this.setStatus(text, false, page),
+      (err: Error) => this.setStatus(err.message, true, page),
+    );
+  }
+
+  private setStatus(text: string, error: boolean, page = this.page): void {
     this.status = { text, error };
-    this.built.delete(this.page);
+    this.built.delete(page);
     this.tui.requestRender();
   }
 

@@ -74,3 +74,64 @@ test("section headings: a bold accent label and a dim rule; other lines as writt
   assert.ok(rows.some((r) => r.includes("Task ──")), rows.join("\n"));
   assert.ok(rows.some((r) => r.includes("summary:")), "a non-heading line that looks like one stays as written");
 });
+
+test("opened at a line, the page is scrolled so that line is visible", () => {
+  const lines = Array.from({ length: 100 }, (_, i) => `line ${i}`);
+  const pages = new Map<number, AgentPage>([
+    [1, { title: "a1", lines: ["x"], live: false }],
+    [4, { title: "a4", lines, headings: [60], live: true }],
+  ]);
+  const tui = { terminal: { rows: 30 }, requestRender: () => {} } as unknown as TUI;
+  const v = new AgentViewer(tui, theme, "/agent", [1, 4], (id) => pages.get(id)!, async () => "", () => {}, { start: 1, line: 60 });
+  const rows = v.render(70);
+  assert.ok(rows.some((r) => r.includes("Line 60")), rows.join("\n"));
+  assert.ok(!rows.some((r) => /\bline 0\b/.test(r)), "not at the top");
+  v.dispose();
+});
+
+test("page actions: a key with confirm asks first, y runs it; a key without confirm runs at once", async () => {
+  const ran: string[] = [];
+  const pages = new Map<number, AgentPage>([
+    [
+      4,
+      {
+        title: "a4 · busy",
+        lines: ["x"],
+        live: true,
+        actions: [
+          { key: "x", label: "kill", confirm: "kill a4?", run: async () => (ran.push("kill"), "a4: killed by user.") },
+          { key: "a", label: "abort", run: async () => (ran.push("abort"), "a4: aborted.") },
+        ],
+      },
+    ],
+  ]);
+  const { v, killed, footer } = viewer([4], pages);
+  assert.match(footer(), /^│ x kill · a abort ·/);
+  v.handleInput("x");
+  assert.match(footer(), /kill a4\? y\/n/);
+  v.handleInput("n");
+  assert.deepEqual(ran, []);
+  v.handleInput("a");
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(ran, ["abort"]);
+  assert.match(footer(), /a4: aborted\./);
+  v.handleInput("x");
+  v.handleInput("y");
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(ran, ["abort", "kill"]);
+  assert.deepEqual(killed, [], "the page's actions replace the v1 kill");
+  v.dispose();
+});
+
+test("page actions: a key the page does not offer does nothing; a failed action shows its error", async () => {
+  const pages = new Map<number, AgentPage>([
+    [4, { title: "a4 · idle", lines: ["x"], live: true, actions: [{ key: "x", label: "kill", run: async () => { throw new Error("a4 was killed"); } }] }],
+  ]);
+  const { v, footer } = viewer([4], pages);
+  v.handleInput("a");
+  assert.doesNotMatch(footer(), /abort/);
+  v.handleInput("x");
+  await new Promise((r) => setImmediate(r));
+  assert.match(footer(), /a4 was killed/);
+  v.dispose();
+});
