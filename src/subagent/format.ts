@@ -205,14 +205,18 @@ export function widgetLines(children: readonly LiveView[], now: number): string[
   return [...rows.slice(0, WIDGET_ROWS - 1), `+${rows.length - WIDGET_ROWS + 1} more (/agent)`];
 }
 
-/** Footer status (right end of the cwd line): `🤖 2 busy · 1 starting`. */
-export function statusText(children: readonly LiveView[]): string | undefined {
-  if (children.length === 0) return undefined;
+/**
+ * Footer status (right end of the cwd line): `🤖 2 busy · 1 starting`, with residents
+ * `🤖 2 busy · 1 idle · 12 asleep`; undefined (cleared) when nothing runs or sleeps.
+ */
+export function statusText(children: readonly LiveView[], residents: readonly ResidentView[] = []): string | undefined {
   const counts = new Map<string, number>();
   for (const c of children) {
     const word = c.state === "spawning" ? "starting" : c.state;
     counts.set(word, (counts.get(word) ?? 0) + 1);
   }
+  addResidentCounts(counts, residents);
+  if (counts.size === 0) return undefined;
   return `🤖 ${[...counts].map(([w, n]) => `${n} ${w}`).join(" · ")}`;
 }
 
@@ -303,4 +307,173 @@ export function formatGrep(r: { hits: GrepHit[]; omitted: number }): string {
   const out = r.hits.flatMap((h) => [h.header, ...h.matches.map((m) => `  ${m.line}: ${m.text}`)]);
   if (r.omitted) out.push(`(${r.omitted} more matches left out; narrow the pattern or pass ids)`);
   return out.join("\n");
+}
+
+// --- Residents: ui ---
+// Widget rows, footer counts and the /agent page of residents (design 2026-12-tidal-badger, plan ui).
+
+import type { ResidentState, ResidentView } from "./resident.ts";
+import type { ResidentRecorded } from "./resident-records.ts";
+import { type MessageDetails, RESIDENT_IDLE_MS, type ResidentSendRecord } from "./protocol.ts";
+
+/** Resident states with a process that get a widget row; hibernated ones share one summary row. */
+const RESIDENT_ROW_STATES: ReadonlySet<ResidentState> = new Set(["spawning", "waking", "busy", "idle", "stopping"]);
+
+/** Footer word of a resident state; killed and failed residents are not counted. */
+function residentWord(state: ResidentState): string | undefined {
+  if (state === "spawning" || state === "waking") return "starting";
+  if (state === "hibernated") return "asleep";
+  if (state === "killed" || state === "failed") return undefined;
+  return state;
+}
+
+/** Order of resident words new to the footer: running first, sleeping last. */
+const RESIDENT_WORDS = ["busy", "starting", "idle", "stopping", "asleep"];
+
+/** Adds residents to the footer counts; words the tasks already have keep their place. */
+function addResidentCounts(counts: Map<string, number>, residents: readonly ResidentView[]): void {
+  const by = new Map<string, number>();
+  for (const r of residents) {
+    const word = residentWord(r.state);
+    if (word) by.set(word, (by.get(word) ?? 0) + 1);
+  }
+  for (const word of RESIDENT_WORDS) {
+    const n = by.get(word);
+    if (n) counts.set(word, (counts.get(word) ?? 0) + n);
+  }
+}
+
+/** A resident's name in rows: its label, else `(scenario)` so the two cannot be confused. */
+export const residentName = (r: Pick<ResidentView, "label" | "scenario">): string => r.label ?? `(${r.scenario})`;
+
+/** `5m`, `2m`: whole minutes for coarse countdowns, seconds below one minute. */
+function roughDuration(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000));
+  return s < 60 ? `${s}s` : formatDuration(Math.round(s / 60) * 60_000).replace(/m00s$/, "m");
+}
+
+interface WidgetRow {
+  mark: string;
+  id: string;
+  name: string;
+  state: string;
+  time: string;
+  line: string;
+}
+
+function taskRow(c: LiveView, now: number): WidgetRow {
+  const mark = c.state === "busy" ? "●" : c.state === "waiting" ? "✓" : "◌";
+  return { mark, id: c.id, name: c.scenario, state: c.state, time: formatDuration(now - c.startedAt), line: c.line };
+}
+
+/**
+ * Row of a running resident: busy `●`, idle `○` with its hibernation countdown, starting or
+ * stopping `◌`; the time is how long it has been in that state.
+ */
+function residentRow(r: ResidentView, now: number): WidgetRow {
+  const since = now - r.stateSince;
+  if (r.state === "idle") {
+    return { mark: "○", id: r.id, name: residentName(r), state: "idle", time: roughDuration(since), line: `idle · hibernates in ${roughDuration(RESIDENT_IDLE_MS - since)}` };
+  }
+  const mark = r.state === "busy" ? "●" : "◌";
+  return { mark, id: r.id, name: residentName(r), state: r.state, time: formatDuration(since), line: r.line };
+}
+
+/** Rows aligned as v1's widgetLines: name padded to the widest, state to 8, time to 6. */
+function alignRows(rows: readonly WidgetRow[]): string[] {
+  if (rows.length === 0) return [];
+  const width = Math.max(...rows.map((r) => r.name.length));
+  return rows.map((r) => `${r.mark} ${r.id} ${r.name.padEnd(width)}  ${r.state.padEnd(8)} ${r.time.padStart(6)}  ${r.line}`);
+}
+
+/** `💤 12 hibernated residents`, or nothing when none sleeps. */
+function hibernatedRow(residents: readonly ResidentView[]): string[] {
+  const n = residents.filter((r) => r.state === "hibernated").length;
+  return n ? [`💤 ${n} hibernated resident${n === 1 ? "" : "s"}`] : [];
+}
+
+/**
+ * Widget rows of residents alone: one per running resident (spawning, waking, busy, idle,
+ * stopping), then one summary row for the hibernated ones. Not capped; see combinedWidgetLines.
+ */
+export function residentWidgetLines(views: readonly ResidentView[], now: number): string[] {
+  return [...alignRows(views.filter((r) => RESIDENT_ROW_STATES.has(r.state)).map((r) => residentRow(r, now))), ...hibernatedRow(views)];
+}
+
+/**
+ * The whole widget: running tasks, then running residents, capped at WIDGET_ROWS with a
+ * `+k more` row as v1, then the hibernated summary row. The summary sits outside the cap: up to
+ * 30 sleeping agents must neither bury the running ones nor be cut themselves. With no
+ * residents this is v1's widgetLines.
+ */
+export function combinedWidgetLines(tasks: readonly LiveView[], residents: readonly ResidentView[], now: number): string[] {
+  const running = residents.filter((r) => RESIDENT_ROW_STATES.has(r.state));
+  const rows = alignRows([...tasks.map((c) => taskRow(c, now)), ...running.map((r) => residentRow(r, now))]);
+  const capped = rows.length <= WIDGET_ROWS ? rows : [...rows.slice(0, WIDGET_ROWS - 1), `+${rows.length - WIDGET_ROWS + 1} more (/agent)`];
+  return [...capped, ...hibernatedRow(residents)];
+}
+
+/** `12:03`: local wall-clock time of a conversation entry. */
+export function clockTime(ts: number): string {
+  const d = new Date(ts);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+/** A resident message kind as shown: `implicit` is a reply the agent did not send itself. */
+export const messageKindLabel = (kind: MessageDetails["kind"]): string => (kind === "implicit" ? "reply (implicit)" : kind);
+
+/** A resident's /agent page; `messages` maps a message ID (`a4.3`) to its heading's line index. */
+export interface ResidentPage extends SectionedText {
+  messages: Record<string, number>;
+}
+
+/** The state part of a resident page header: `idle 2m`, `hibernated`, `killed by user`. */
+function residentStatePart(r: ResidentRecorded, live: ResidentView | undefined, now: number): string {
+  if (r.end) return r.end.status === "killed" ? `killed by ${r.end.reason}` : "failed";
+  if (!live) return "hibernated";
+  if (live.state === "killed" || live.state === "failed" || live.state === "hibernated") return live.state;
+  return `${live.state} ${roughDuration(now - live.stateSince)}`;
+}
+
+/** `a4 · auth-reviewer · code-writer · idle 2m · anthropic/claude-x high · $0.42` */
+export function residentHeader(r: ResidentRecorded, live: ResidentView | undefined, now: number): string {
+  const model = [live?.model ?? r.start.model, live?.thinking ?? r.start.thinking].filter(Boolean).join(" ");
+  const cost = r.messages.findLast((m) => m.costUsd !== undefined)?.costUsd;
+  return [
+    `a${r.start.id}`,
+    ...(r.start.label ? [r.start.label] : []),
+    scenarioLabel(r.start.scenario),
+    residentStatePart(r, live, now),
+    ...(model ? [model] : []),
+    ...(cost !== undefined ? [formatCost(cost)] : []),
+  ].join(" · ");
+}
+
+/**
+ * The /agent page of a resident: the header, the conversation oldest first (leader sends
+ * `→ leader #2 (steer) 12:01`, agent messages `← a4.3 reply 12:03` with their detail JSON), and
+ * while it runs its last progress lines. Each entry's first line is a heading, so the panel
+ * can style it and open scrolled to a message (`messages`).
+ */
+export function residentPage(r: ResidentRecorded, live: ResidentView | undefined, now: number): ResidentPage {
+  const t: ResidentPage = { lines: [residentHeader(r, live, now)], headings: [], messages: {} };
+  type Entry = { ts: number; send?: ResidentSendRecord; message?: MessageDetails };
+  // Stable sort: on equal times a send stays before the message that answers it.
+  const entries: Entry[] = [...r.sends.map((send) => ({ ts: send.ts, send })), ...r.messages.map((message) => ({ ts: message.ts, message }))];
+  entries.sort((a, b) => a.ts - b.ts);
+  for (const e of entries) {
+    if (e.send) {
+      addSection(t, `→ leader #${e.send.seq} (${e.send.deliver}) ${clockTime(e.ts)}`, e.send.text.split("\n"));
+      continue;
+    }
+    const m = e.message!;
+    addSection(t, `← ${m.messageId} ${messageKindLabel(m.kind)} ${clockTime(m.ts)}`, m.text.split("\n"));
+    t.messages[m.messageId] = t.headings.at(-1)!;
+    if (m.detail !== undefined) t.lines.push(`detail${m.detailKind ? ` (${m.detailKind})` : ""}:`, ...JSON.stringify(m.detail, null, 2).split("\n"));
+  }
+  if (entries.length === 0) t.lines.push("", "no messages yet");
+  if (live && !r.end && RESIDENT_ROW_STATES.has(live.state)) {
+    addSection(t, "progress:", live.progress.length === 0 ? [`  ${live.line}`] : live.progress.map((p) => `  ${p}`));
+  }
+  return t;
 }
