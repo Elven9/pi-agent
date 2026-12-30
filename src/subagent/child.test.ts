@@ -77,7 +77,16 @@ test("a child records its leader session once as a pi-agent.parent entry; none w
 test("the leader has the leader tools and /agent, and no send_to_leader", () => {
   const f = fakePi();
   subagent(f.pi, { child: false });
-  assert.deepEqual([...f.tools.keys()].sort(), ["subagent_get", "subagent_grep", "subagent_kill", "subagent_restart", "subagent_spawn"]);
+  assert.deepEqual([...f.tools.keys()].sort(), [
+    "subagent_abort",
+    "subagent_get",
+    "subagent_grep",
+    "subagent_kill",
+    "subagent_list",
+    "subagent_restart",
+    "subagent_send",
+    "subagent_spawn",
+  ]);
   assert.deepEqual(f.commands, ["agent"]);
 });
 

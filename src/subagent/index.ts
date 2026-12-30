@@ -1,6 +1,7 @@
 import { existsSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { Usage } from "@earendil-works/pi-ai";
 import { Type, type TSchema } from "typebox";
 import { footerSessionStart, setFooterPart } from "../shared/footer.ts";
 import { SUBAGENT_SESSIONS_CHANNEL, type SubagentSession, type SubagentSessionsRequest } from "../shared/protocol.ts";
@@ -12,7 +13,21 @@ import {
   DEFAULT_MAX_CHARS,
   formatGet,
   formatGrep,
+  formatMessageGet,
+  formatResidentGet,
+  type GrepDoc,
+  grepDocs,
   grepResults,
+  type ListItem,
+  listText,
+  messageHeader,
+  messageLines,
+  residentMessageContent,
+  residentStartedText,
+  resultLines,
+  sentText,
+  shortDuration,
+  type ShownMessage,
   liveHeader,
   livePage,
   type LiveView,
@@ -32,8 +47,20 @@ import { type ManagerDeps, SubagentManager } from "./manager.ts";
 import {
   agentId,
   ENTRY,
+  LABEL_MAX,
+  MAX_RESIDENTS,
+  type MessageDetails,
   messageId,
   parseAgentId,
+  parseMessageRef,
+  RESIDENT_ENTRY,
+  RESIDENT_IDLE_MS,
+  type ResidentSendRecord,
+  type ResidentStartRecord,
+  residentMessageId,
+  SUBAGENT_ID_ENV,
+  SUBAGENT_KIND_ENV,
+  SUBAGENT_LABEL_ENV,
   type ResultDetails,
   type StartRecord,
   type StartedBy,
@@ -54,6 +81,19 @@ import {
   pendingResults,
   type SubagentIndex,
 } from "./records.ts";
+import {
+  INTERRUPTED_LEADER_EXIT,
+  indexResidents,
+  isAlive,
+  nextMessageN,
+  nextSendSeq,
+  type ResidentIndex,
+  type ResidentRecorded,
+  residentReconcile,
+  residentSessionFile,
+} from "./resident-records.ts";
+import { type AgentMessage, ResidentManager, type ResidentState, type ResidentView } from "./resident.ts";
+import type { ModelUsage } from "./cost.ts";
 import { resultRenderer, userStartRenderer } from "./render.ts";
 import { type ChildHandle, RpcChild } from "./rpc.ts";
 import { type AgentPage, AgentViewer, VIEWER_OVERLAY } from "./viewer.ts";
@@ -70,6 +110,13 @@ import { type AgentPage, AgentViewer, VIEWER_OVERLAY } from "./viewer.ts";
  * a renderer for result rows. Session end stops every child (SIGTERM, SIGKILL after the grace
  * period) and records what is missing as `subagent-end` entries; every session start turns
  * those, and tasks with no record at all (crash), into result messages.
+ *
+ * Residents (design 2026-12-tidal-badger): `subagent_spawn` with `kind: "resident"` starts a
+ * long-lived child run by a ResidentManager; `subagent_send` / `subagent_abort` / `subagent_list`
+ * talk to and find them. Each agent message becomes a `subagent-message` (`[subagent a4.3]`),
+ * delivered like a task result. Session end hibernates them all (cut turns and undelivered
+ * messages are recorded as pending); session start writes those and loads the alive residents
+ * of this leader session (a fork has none).
  */
 
 export interface SubagentOptions {
@@ -84,7 +131,18 @@ export interface SubagentOptions {
   now?: () => number;
   /** Reads a child's session usage (tests inject fakes; default: its session file). */
   sessionUsage?: ManagerDeps["sessionUsage"];
+  /** Starts a resident child, new or revived from its session file (tests inject fakes). */
+  startResident?: (start: ResidentStartRecord, revive: { file: string } | undefined, ctx: ExtensionContext) => ChildHandle;
+  /** A resident's child session file (tests inject; default: looked up in <leader session dir>/subagents). */
+  residentSessionFile?: (start: ResidentStartRecord) => string | undefined;
+  /** Idle time before a resident hibernates (default RESIDENT_IDLE_MS). */
+  residentIdleMs?: number;
+  /** Longest wait of a send for a starting, waking or stopping resident (default 30 s). */
+  readyTimeoutMs?: number;
 }
+
+/** A send waits this long for a resident that is starting, waking or stopping. */
+const READY_TIMEOUT_MS = 30_000;
 
 const GRACE_MS = 2000;
 
@@ -134,6 +192,99 @@ export function childArgs(
 
 const modelName = (m: { provider: string; id: string }): string => `${m.provider}/${m.id}`;
 
+/**
+ * CLI arguments of a resident child. New: in `subagentsDir` with the recorded session ID, like a
+ * task. Revive: `--session <file>`, because pi looks a session ID up per cwd and would silently
+ * start a second session from another folder (design spike). Model and thinking come from the
+ * start record (the leader's at spawn), else the leader's current ones.
+ */
+export function residentChildArgs(
+  start: ResidentStartRecord,
+  leader: { model?: { provider: string; id: string }; thinking?: ThinkingLevel },
+  subagentsDir: string,
+  revive?: { file: string },
+): string[] {
+  const name = `subagent ${agentId(start.id)} (${scenarioLabel(start.scenario)}${start.label ? `, ${start.label}` : ""})`;
+  const args = ["--mode", "rpc", ...(start.scenario !== undefined ? ["--scenario", start.scenario] : ["--tools", "+codemode"]), "--name", name];
+  if (start.project) args.push("--project", start.project);
+  const model = start.model ?? (leader.model && modelName(leader.model));
+  if (model) args.push("--model", model);
+  const thinking = start.thinking ?? leader.thinking;
+  if (thinking) args.push("--thinking", thinking);
+  if (revive) args.push("--session", revive.file);
+  else args.push("--session-dir", subagentsDir, "--session-id", start.childSessionId);
+  return args;
+}
+
+/**
+ * Environment of a resident child: the child marker, the resident kind, its ID and label (the
+ * child's system prompt section names them) and the v1 parent link to the leader session.
+ */
+export function residentChildEnv(start: ResidentStartRecord, base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const id = agentId(start.id);
+  const env: NodeJS.ProcessEnv = {
+    ...base,
+    [SUBAGENT_ENV]: "1",
+    [SUBAGENT_KIND_ENV]: "resident",
+    [SUBAGENT_ID_ENV]: id,
+    ...parentLinkEnv({ sessionId: start.leaderSessionId, agentId: id }),
+  };
+  if (start.label) env[SUBAGENT_LABEL_ENV] = start.label;
+  else delete env[SUBAGENT_LABEL_ENV];
+  return env;
+}
+
+/** A spawn's label: trimmed, at most LABEL_MAX characters on one line; empty means none. */
+export function checkLabel(label: string | undefined): string | undefined {
+  if (label === undefined) return undefined;
+  const trimmed = label.trim();
+  if (trimmed.length > LABEL_MAX || /[\r\n]/.test(trimmed)) throw new Error(`label must be at most ${LABEL_MAX} characters on one line`);
+  return trimmed || undefined;
+}
+
+/** Sum of two usages, field by field (the inverse of usageDelta). */
+export function addUsage(a: Usage, b: Usage): Usage {
+  const opt = (x: number | undefined, y: number | undefined) => (x !== undefined || y !== undefined ? (x ?? 0) + (y ?? 0) : undefined);
+  const cacheWrite1h = opt(a.cacheWrite1h, b.cacheWrite1h);
+  const reasoning = opt(a.reasoning, b.reasoning);
+  const imageOutput = opt(a.imageOutput, b.imageOutput);
+  return {
+    input: a.input + b.input,
+    output: a.output + b.output,
+    cacheRead: a.cacheRead + b.cacheRead,
+    cacheWrite: a.cacheWrite + b.cacheWrite,
+    ...(cacheWrite1h !== undefined && { cacheWrite1h }),
+    ...(reasoning !== undefined && { reasoning }),
+    ...(imageOutput !== undefined && { imageOutput }),
+    totalTokens: a.totalTokens + b.totalTokens,
+    cost: {
+      input: a.cost.input + b.cost.input,
+      output: a.cost.output + b.cost.output,
+      cacheRead: a.cost.cacheRead + b.cost.cacheRead,
+      cacheWrite: a.cost.cacheWrite + b.cost.cacheWrite,
+      total: a.cost.total + b.cost.total,
+      ...(a.cost.totalFromProvider === true && b.cost.totalFromProvider === true && { totalFromProvider: true }),
+    },
+  };
+}
+
+/**
+ * What the leader already counted of agent `id`'s usage: its `usage` entries (kind USAGE_KIND,
+ * note `aN`) summed per model. A loaded resident reports only what its session used beyond this,
+ * so a restart does not count its earlier turns twice.
+ */
+export function reportedUsage(entries: readonly unknown[], id: number): ModelUsage[] {
+  const byModel = new Map<string, ModelUsage>();
+  for (const e of entries as Array<{ type?: unknown; kind?: unknown; note?: unknown; provider?: unknown; model?: unknown; usage?: Usage }>) {
+    if (e.type !== "usage" || e.kind !== USAGE_KIND || e.note !== agentId(id) || !e.usage) continue;
+    if (typeof e.provider !== "string" || typeof e.model !== "string") continue;
+    const key = `${e.provider}/${e.model}`;
+    const before = byModel.get(key);
+    byModel.set(key, { provider: e.provider, model: e.model, usage: before ? addUsage(before.usage, e.usage) : e.usage });
+  }
+  return [...byModel.values()];
+}
+
 /** Most models listed in an unknown-model error. */
 const MODELS_LISTED = 40;
 
@@ -158,6 +309,15 @@ function defaultStartChild(start: StartRecord, ctx: ExtensionContext): ChildHand
   return new RpcChild(command!, args, { cwd, env: { ...process.env, [SUBAGENT_ENV]: "1", ...link } });
 }
 
+function defaultStartResident(start: ResidentStartRecord, revive: { file: string } | undefined, ctx: ExtensionContext): ChildHandle {
+  const leaderFile = ctx.sessionManager.getSessionFile();
+  if (!leaderFile) throw new Error("residents need a leader session file");
+  const [command, ...prefix] = childCommand();
+  const args = [...prefix, ...residentChildArgs(start, { model: ctx.model, thinking: ctx.thinkingLevel }, join(dirname(leaderFile), "subagents"), revive)];
+  // The recorded cwd, also on revive: the resident keeps working where it started.
+  return new RpcChild(command!, args, { cwd: start.cwd, env: residentChildEnv(start) });
+}
+
 /** The leader's session ID: its header's, as session-upload uses. */
 function leaderSessionId(ctx: ExtensionContext): string {
   return ctx.sessionManager.getHeader()?.id ?? ctx.sessionManager.getSessionId();
@@ -176,6 +336,24 @@ function scenarioOf(name: string | undefined): Scenario | undefined {
 
 const ID = Type.String({ description: "Agent ID, e.g. a3" });
 
+/** A task result or a resident message waiting for the leader to be idle. `wake`: start a turn for it. */
+type InboxItem = { result: ResultDetails; wake: boolean } | { message: MessageDetails; wake: boolean };
+
+/** The file system the child session lookups use. */
+const dirFs = {
+  exists: existsSync,
+  list: (dir: string): string[] => {
+    try {
+      return readdirSync(dir);
+    } catch {
+      return [];
+    }
+  },
+};
+
+/** Resident states in which a session switch interrupts work (confirm first). */
+const WORKING: ReadonlySet<ResidentState> = new Set(["spawning", "waking", "busy"]);
+
 function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
   const now = options.now ?? (() => Date.now());
   const startChild = options.startChild ?? defaultStartChild;
@@ -185,11 +363,14 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
   let nextId = 1;
   /** The session is ending: results go to `subagent-end` entries, not messages. */
   let closing = false;
-  /** Results waiting for the leader to be idle. `wake`: start a turn for them. */
-  const inbox: Array<{ result: ResultDetails; wake: boolean }> = [];
+  /** Task results and resident messages waiting for the leader to be idle. `wake`: start a turn for them. */
+  const inbox: InboxItem[] = [];
   let ticker: ReturnType<typeof setInterval> | undefined;
 
   const message = (r: ResultDetails) => ({ customType: ENTRY.result, content: resultContent(r), display: true, details: r });
+  const residentMessage = (m: MessageDetails) => ({ customType: RESIDENT_ENTRY.message, content: residentMessageContent(m), display: true, details: m });
+  const inboxMessage = (item: InboxItem): { customType: string; content: string; display: boolean; details: ResultDetails | MessageDetails } =>
+    "result" in item ? message(item.result) : residentMessage(item.message);
 
   /** Delivers waiting results when the leader is idle: one message each, the last one starts a turn. */
   const flush = () => {
@@ -203,7 +384,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
     if (!idle) return;
     const items = inbox.splice(0);
     const wake = items.some((i) => i.wake);
-    items.forEach((item, i) => pi.sendMessage(message(item.result), i === items.length - 1 && wake ? { triggerTurn: true } : undefined));
+    items.forEach((item, i) => pi.sendMessage(inboxMessage(item), i === items.length - 1 && wake ? { triggerTurn: true } : undefined));
     updateUI();
   };
 
@@ -211,11 +392,14 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
    * A result in the inbox: the child is gone but its result is not a message yet (the leader is
    * busy, e.g. retrying a failed request). Lookups and the display show it meanwhile.
    */
-  const waiting = (n: number): ResultDetails | undefined => inbox.find((i) => i.result.agentId === agentId(n))?.result;
+  const waiting = (n: number): ResultDetails | undefined => {
+    for (const i of inbox) if ("result" in i && i.result.agentId === agentId(n)) return i.result;
+    return undefined;
+  };
 
   /** Inbox results as display rows (state `waiting`). */
   const waitingViews = (): LiveView[] =>
-    inbox.map(({ result: r }) => ({
+    inbox.flatMap((i) => ("result" in i ? [i.result] : [])).map((r) => ({
       id: r.agentId,
       scenario: scenarioLabel(r.scenario),
       state: "waiting",
@@ -277,6 +461,165 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
 
   const index = (c: ExtensionContext): SubagentIndex => indexBranch(c.sessionManager.getBranch() as unknown as EntryLike[]);
 
+  // ── residents ──
+
+  /** The branch's residents of this leader session (a fork's copied records are not its own). */
+  const residentIndex = (c: ExtensionContext): ResidentIndex =>
+    indexResidents(c.sessionManager.getBranch() as unknown as EntryLike[], leaderSessionId(c));
+
+  /**
+   * Residents of this session with the leader's counters: the next message number and send seq
+   * (from the records at session start, then in memory, so numbers never repeat).
+   */
+  const known = new Map<number, { start: ResidentStartRecord; n: number; seq: number }>();
+  /** When session_start loaded the residents: a hibernated state since then is from an earlier run. */
+  let loadedAt = 0;
+
+  /** The child session folder next to the leader's session file. */
+  const subagentsDir = (c: ExtensionContext | undefined): string | undefined => {
+    const leaderFile = c?.sessionManager.getSessionFile();
+    return leaderFile && join(dirname(leaderFile), "subagents");
+  };
+
+  const details = (start: ResidentStartRecord, n: number, msg: AgentMessage): MessageDetails => ({
+    ...msg,
+    agentId: agentId(start.id),
+    messageId: residentMessageId(start.id, n),
+    n,
+    ...(start.scenario !== undefined && { scenario: start.scenario }),
+    ...(start.label !== undefined && { label: start.label }),
+    ts: now(),
+  });
+
+  const nextN = (start: ResidentStartRecord): number => {
+    let k = known.get(start.id);
+    if (!k) known.set(start.id, (k = { start, n: 1, seq: 1 }));
+    return k.n++;
+  };
+
+  const residents = new ResidentManager({
+    startChild: (start, revive) => (options.startResident ?? defaultStartResident)(start, revive, ctx!),
+    sessionFile: (start) => {
+      if (options.residentSessionFile) return options.residentSessionFile(start);
+      const dir = subagentsDir(ctx);
+      // A missing folder is a missing file: the resident cannot be revived.
+      return dir && residentSessionFile(start, dir, dirFs);
+    },
+    // Delivered like a task result (idle leader, the last one starts a turn); a kill by the user
+    // is known to the user already and starts no turn. While the session ends, the inbox is
+    // written as pending entries instead (closeSession).
+    onMessage: (start, msg) => {
+      inbox.push({ message: details(start, nextN(start), msg), wake: msg.kind !== "killed" });
+      flush();
+    },
+    onEnd: (start, end) => pi.appendEntry(RESIDENT_ENTRY.end, { id: start.id, status: end.status, reason: end.reason, ts: now() }),
+    // As for tasks: the leader's session totals include its residents, one entry per model.
+    onUsage: (start, usage) => {
+      for (const u of usage) pi.appendUsage({ kind: USAGE_KIND, provider: u.provider, model: u.model, usage: u.usage, note: agentId(start.id) });
+    },
+    onChange: () => updateUI(),
+    now,
+    graceMs: options.graceMs ?? GRACE_MS,
+    idleMs: options.residentIdleMs ?? RESIDENT_IDLE_MS,
+    readyTimeoutMs: options.readyTimeoutMs ?? READY_TIMEOUT_MS,
+    ...(options.sessionUsage && { sessionUsage: options.sessionUsage }),
+  });
+
+  /** Records and starts a resident; its first message is recorded as send #1 (`prompt`). */
+  const spawnResident = (
+    c: ExtensionContext,
+    spec: { scenario?: string; task: string; label?: string; project?: string; model?: string; thinking?: ThinkingLevel },
+  ): number => {
+    ctx = c;
+    const id = nextId++;
+    const model = spec.model ?? (c.model ? modelName(c.model) : undefined);
+    const thinking = spec.thinking ?? c.thinkingLevel;
+    const start: ResidentStartRecord = {
+      id,
+      kind: "resident",
+      ...(spec.scenario !== undefined && { scenario: spec.scenario }),
+      ...(spec.label !== undefined && { label: spec.label }),
+      ...(spec.project && { project: spec.project }),
+      ...(model && { model }),
+      ...(thinking && { thinking }),
+      startedAt: now(),
+      childSessionId: newSessionId(now()),
+      leaderSessionId: leaderSessionId(c),
+      cwd: enteredWorktree(c.sessionManager.getBranch() as unknown as EntryLike[]) ?? c.cwd,
+    };
+    pi.appendEntry(RESIDENT_ENTRY.start, start);
+    const send: ResidentSendRecord = { id, seq: 1, text: spec.task, deliver: "prompt", woke: false, ts: now() };
+    pi.appendEntry(RESIDENT_ENTRY.send, send);
+    known.set(id, { start, n: 1, seq: 2 });
+    residents.spawn(start, spec.task);
+    return id;
+  };
+
+  /** `aN was killed` / `aN failed` for a resident ended in an earlier run (the manager knows only this run's). */
+  const endedError = (n: number, r: ResidentRecorded | undefined): Error | undefined =>
+    r?.end ? new Error(`${agentId(n)} ${r.end.status === "killed" ? "was killed" : "failed"}`) : undefined;
+
+  /** The agent number of a resident for a resident-only tool, else the error saying what it is. */
+  const residentId = (raw: string, c: ExtensionContext, tool: string): number => {
+    const n = parseAgentId(raw);
+    if (n === undefined) throw new Error(`Not an agent ID: ${raw}`);
+    if (residents.has(n)) return n;
+    const ended = endedError(n, residentIndex(c).get(n));
+    if (ended) throw ended;
+    if (manager.has(n) || index(c).has(n)) throw new Error(`${agentId(n)} is a task; ${tool} is for residents`);
+    throw new Error(`no resident ${agentId(n)}`);
+  };
+
+  /** A resident's messages: recorded on the branch, then pending and inbox ones (not delivered yet). */
+  const shownMessages = (r: ResidentRecorded): ShownMessage[] => [
+    ...r.messages.map((message) => ({ message })),
+    ...r.pending.map((message) => ({ message, undelivered: true })),
+    ...inbox.flatMap((i) => ("message" in i && i.message.agentId === agentId(r.start.id) ? [{ message: i.message, undelivered: true }] : [])),
+  ];
+
+  const lastCost = (shown: readonly ShownMessage[]): number | undefined => shown.findLast((s) => s.message.costUsd !== undefined)?.message.costUsd;
+
+  /**
+   * Since when a resident is in its state. A resident loaded hibernated has slept since its last
+   * record, not since this session started.
+   */
+  const stateSince = (v: ResidentView, r: ResidentRecorded | undefined): number => {
+    if (v.state !== "hibernated" || v.stateSince > loadedAt || !r) return v.stateSince;
+    const last = Math.max(0, ...r.sends.map((s) => s.ts), ...shownMessages(r).map((s) => s.message.ts));
+    return last > 0 ? last : v.stateSince;
+  };
+
+  /** `idle 2m`, `hibernated 3h`, `killed`: a resident's state for subagent_get. */
+  const residentStateText = (n: number, r: ResidentRecorded): string => {
+    const v = residents.views().find((view) => view.id === agentId(n));
+    if (v) return `${v.state} ${shortDuration(now() - stateSince(v, r))}`;
+    return r.end?.status ?? residents.state(n) ?? "hibernated";
+  };
+
+  /** `subagent_get` of a resident (`a4`) or one of its messages (`a4.3`). */
+  const getResident = (n: number, msgN: number | undefined, r: ResidentRecorded, opts: { lines?: [number, number]; maxChars?: number }): string => {
+    const shown = shownMessages(r);
+    if (msgN !== undefined) {
+      const one = shown.find((s) => s.message.n === msgN);
+      return one ? formatMessageGet(one, opts) : `${residentMessageId(n, msgN)}: no such message`;
+    }
+    const s = r.start;
+    return formatResidentGet(
+      {
+        id: agentId(n),
+        ...(s.label !== undefined && { label: s.label }),
+        ...(s.scenario !== undefined && { scenario: s.scenario }),
+        state: residentStateText(n, r),
+        ...(s.model !== undefined && { model: s.model }),
+        ...(s.thinking !== undefined && { thinking: s.thinking }),
+        ...(lastCost(shown) !== undefined && { costUsd: lastCost(shown) }),
+      },
+      r.sends,
+      shown,
+      opts,
+    );
+  };
+
   /** Records and starts a child. */
   const spawn = (
     c: ExtensionContext,
@@ -320,6 +663,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
   };
 
   const restart = (c: ExtensionContext, id: number, by: StartedBy): string => {
+    if (residents.has(id) || residentIndex(c).has(id)) throw new Error("residents cannot be restarted; send them a message");
     if (manager.has(id)) throw new Error(`${agentId(id)} is still running; kill it first`);
     const recorded = index(c).get(id);
     if (!recorded) throw new Error(`${agentId(id)}: no such subagent on this branch`);
@@ -340,6 +684,13 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
   };
 
   const kill = async (id: number, by: "user" | "leader", c: ExtensionContext): Promise<string> => {
+    // A resident ends for good (a user's kill also tells the leader, without a turn).
+    if (residents.has(id)) {
+      await residents.kill(id, by);
+      return `Killed resident ${agentId(id)}.`;
+    }
+    const ended = endedError(id, residentIndex(c).get(id));
+    if (ended) throw ended;
     if (!manager.has(id)) {
       const r = index(c).get(id);
       if (r?.result) return `${agentId(id)} already finished (${statusLabel(r.result)}).`;
@@ -357,11 +708,22 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
     if (ticker) clearInterval(ticker);
     ticker = undefined;
     const reason = shutdownReason === "quit" ? "leader_exit" : shutdownReason;
-    const ended = await manager.shutdown(reason);
+    const [ended, cut] = await Promise.all([manager.shutdown(reason), residents.shutdown(reason)]);
     // appendEntry is written even while the leader streams (a sendMessage would be lost); the
-    // next session start turns these into result messages.
-    for (const { result } of inbox.splice(0)) pi.appendEntry(ENTRY.end, { result });
+    // next session start turns these into messages. Resident messages that arrived during the
+    // stop are in the inbox too.
+    for (const item of inbox.splice(0)) {
+      if ("result" in item) pi.appendEntry(ENTRY.end, { result: item.result });
+      else pi.appendEntry(RESIDENT_ENTRY.pending, { message: item.message });
+    }
     for (const result of ended) pi.appendEntry(ENTRY.end, { result });
+    // Turns the stop cut: the next session start tells the model, without a turn.
+    for (const id of cut) {
+      const k = known.get(id);
+      if (!k) continue;
+      const m = details(k.start, nextN(k.start), { kind: "interrupted", text: INTERRUPTED_LEADER_EXIT, reason });
+      pi.appendEntry(RESIDENT_ENTRY.pending, { message: m });
+    }
     try {
       ctx?.ui.setWidget(UI_KEY, undefined);
       if (ctx) setStatus(ctx, undefined);
@@ -373,16 +735,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
   /** Session files of this session's subagents (session-upload uploads them with the leader's). */
   const sessions = (c: ExtensionContext): SubagentSession[] => {
     const leaderFile = c.sessionManager.getSessionFile();
-    return childSessionFiles(c.sessionManager.getEntries() as unknown as EntryLike[], leaderFile && join(dirname(leaderFile), "subagents"), {
-      exists: existsSync,
-      list: (dir) => {
-        try {
-          return readdirSync(dir);
-        } catch {
-          return [];
-        }
-      },
-    });
+    return childSessionFiles(c.sessionManager.getEntries() as unknown as EntryLike[], leaderFile && join(dirname(leaderFile), "subagents"), dirFs);
   };
   let unsubscribe: (() => void) | undefined;
 
@@ -410,14 +763,41 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
     if (pending.length && c.hasUI) {
       c.ui.notify(`Subagent results from the last session end: ${pending.map((r) => `${r.agentId} ${statusLabel(r)}`).join(", ")}`, "info");
     }
+    loadResidents(c);
     updateUI();
   });
 
+  /**
+   * Residents at session start: messages left pending at the last session end (and turns cut
+   * without any record) become messages without a turn; the alive ones enter hibernated, with
+   * the usage the leader already counted as their baseline.
+   */
+  const loadResidents = (c: ExtensionContext) => {
+    const idx = residentIndex(c);
+    const reconciled = residentReconcile(idx, now());
+    for (const m of reconciled) pi.sendMessage(residentMessage(m));
+    const interrupted = [...new Set(reconciled.filter((m) => m.kind === "interrupted").map((m) => m.agentId))];
+    if (interrupted.length && c.hasUI) c.ui.notify(`Residents interrupted at the last exit: ${interrupted.join(", ")}`, "info");
+    known.clear();
+    for (const [id, r] of idx) known.set(id, { start: r.start, n: nextMessageN(r), seq: nextSendSeq(r) });
+    // Notices made now take numbers past the recorded ones.
+    for (const m of reconciled) {
+      const k = known.get(parseAgentId(m.agentId)!);
+      if (k) k.n = Math.max(k.n, m.n + 1);
+    }
+    loadedAt = now();
+    const branch = c.sessionManager.getBranch() as unknown[];
+    residents.load([...idx.values()].filter(isAlive).map((r) => ({ start: r.start, reportedUsage: reportedUsage(branch, r.start.id) })));
+  };
+
+  // Idle and hibernated residents lose nothing at a switch (they hibernate); only work in progress asks.
   pi.on("session_before_switch", async (event, c) => {
-    if (manager.size === 0 || !c.hasUI) return;
-    const ids = manager.views().map((v) => v.id).join(", ");
+    const working = [...residents.views().filter((v) => WORKING.has(v.state)), ...manager.views()]
+      .map((v) => v.id)
+      .sort((a, b) => parseAgentId(a)! - parseAgentId(b)!);
+    if (working.length === 0 || !c.hasUI) return;
     const action = event.reason === "new" ? "start a new session" : "switch sessions";
-    const ok = await c.ui.confirm("Subagents running", `${manager.size} subagent(s) running (${ids}). Kill them and ${action}?`);
+    const ok = await c.ui.confirm("Subagents working", `${working.length} agent(s) working (${working.join(", ")}). Interrupt them and ${action}?`);
     if (!ok) return { cancel: true };
   });
 
@@ -452,16 +832,27 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
       "or without a scenario as a general pi agent (pi's own prompt, tools and docs). " +
       "Returns its ID (a3) at once; its result arrives later as a `[subagent a3]` message that starts a new turn. " +
       `Scenarios: ${names.join(", ")}. ` +
-      "Runs on your model and thinking level unless `model` (exact provider/id) or `thinking` is given.",
+      "Runs on your model and thinking level unless `model` (exact provider/id) or `thinking` is given. " +
+      '`kind: "resident"` starts a long-lived subagent instead: `task` is its first message, it stays alive for more messages (subagent_send) and its replies arrive as `[subagent a3.N]` messages.',
     promptGuidelines: [
       `Use \`${TOOL.spawn}\` to delegate self-contained tasks that can run in parallel with your own work. Give the task everything it needs: the subagent cannot ask you questions.`,
       `Subagent results arrive by themselves as \`[subagent aN]\` messages; do not poll or wait for them. Look results up again with \`${TOOL.get}\` / \`${TOOL.grep}\`.`,
+      `Spawn a resident (\`kind: "resident"\`) for an ongoing role that needs its context across several tasks (e.g. a reviewer you will ask again); use a task (the default) for one-off work.`,
+      `A resident's messages arrive as \`[subagent aN.M]\`; answer a \`question\` with \`${TOOL.send}\`. Kill residents you no longer need with \`${TOOL.kill}\`; \`${TOOL.list}\` lists them.`,
     ],
     parameters: Type.Object({
+      kind: Type.Optional(
+        Type.Unsafe<"task" | "resident">({
+          type: "string",
+          enum: ["task", "resident"],
+          description: "task (default): one task, one result. resident: stays alive for more messages",
+        }),
+      ),
+      label: Type.Optional(Type.String({ description: `Residents only: a short name to tell it apart (at most ${LABEL_MAX} characters)` })),
       scenario: Type.Optional(
         Type.Unsafe<string>({ type: "string", enum: names, description: "Scenario the subagent runs; leave out for a general pi agent" }),
       ),
-      task: Type.String({ description: "The complete task: goal, context, constraints, what to report" }),
+      task: Type.String({ description: "The complete task: goal, context, constraints, what to report (a resident's first message)" }),
       project: Type.Optional(Type.String({ description: "Project (--project) for the subagent: a folder, or <repo-url>@<tag>[:<path>] for a repository pinned to a tag" })),
       model: Type.Optional(
         Type.String({ description: "Exact provider/id of the model to run on, e.g. anthropic/claude-sonnet-4-5; default: your own model" }),
@@ -476,18 +867,32 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
     }),
     async execute(
       _id,
-      params: { scenario?: string; task: string; project?: string; model?: string; thinking?: ThinkingLevel },
+      params: { kind?: "task" | "resident"; label?: string; scenario?: string; task: string; project?: string; model?: string; thinking?: ThinkingLevel },
       _signal,
       _update,
       c,
     ) {
+      const resident = params.kind === "resident";
+      if (params.kind !== undefined && params.kind !== "task" && !resident) throw new Error(`Unknown kind "${params.kind}". Kinds: task, resident`);
+      if (!resident && params.label !== undefined) throw new Error("label is only for residents");
+      // Nothing to hibernate into without a session file.
+      if (resident && !c.sessionManager.getSessionFile()) throw new Error("residents need a leader session file");
+      const label = resident ? checkLabel(params.label) : undefined;
       if (params.scenario !== undefined && !names.includes(params.scenario)) throw new Error(`Unknown scenario "${params.scenario}". Scenarios: ${names.join(", ")}`);
       if (params.thinking !== undefined && !THINKING_LEVELS.includes(params.thinking)) {
         throw new Error(`Unknown thinking level "${params.thinking}". Levels: ${THINKING_LEVELS.join(", ")}`);
       }
       // Models with credentials, and the leader's own (it runs, also when not listed there).
       if (params.model !== undefined) checkModel(params.model, [...(c.model ? [c.model] : []), ...c.modelRegistry.getAvailable()]);
-      const id = spawn(c, params, "model");
+      if (resident) {
+        // Checked before anything is recorded (the manager checks again).
+        if (residents.count() >= MAX_RESIDENTS) throw new Error(`resident cap reached (${MAX_RESIDENTS}): kill a resident first`);
+        const { kind: _kind, label: _label, ...spec } = params;
+        const id = spawnResident(c, { ...spec, ...(label !== undefined && { label }) });
+        return text(residentStartedText(agentId(id), label, params.scenario));
+      }
+      const { kind: _kind, label: _label, ...spec } = params;
+      const id = spawn(c, spec, "model");
       return text(
         `Started subagent ${agentId(id)} (${scenarioLabel(params.scenario)}${params.model ? `, ${params.model}` : ""}${params.thinking ? `, thinking ${params.thinking}` : ""}). Its result arrives later as a [subagent ${agentId(id)}] message and starts a new turn; ` +
           "do not wait or poll: continue with other work or end your turn.",
@@ -498,7 +903,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
   pi.registerTool({
     name: TOOL.kill,
     label: "Subagent: kill",
-    description: "Kill a running subagent. It ends with a `killed` result.",
+    description: "Kill a running subagent. It ends with a `killed` result. A resident ends for good (hibernated ones too).",
     parameters: Type.Object({ id: ID }),
     async execute(_id, params: { id: string }, _signal, _update, c) {
       const n = parseAgentId(params.id);
@@ -510,7 +915,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
   pi.registerTool({
     name: TOOL.restart,
     label: "Subagent: restart",
-    description: "Start a finished subagent's task again in a fresh subagent (same scenario, task and project; new ID).",
+    description: "Start a finished subagent's task again in a fresh subagent (same scenario, task and project; new ID). Tasks only.",
     parameters: Type.Object({ id: ID }),
     async execute(_id, params: { id: string }, _signal, _update, c) {
       const n = parseAgentId(params.id);
@@ -524,9 +929,10 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
     label: "Subagent: get",
     description:
       "Show subagent results by ID: task, summary and structured detail, with numbered lines. A running subagent shows its state. " +
+      "A resident (a4) shows its conversation; a resident message (a4.3) shows that message with its full detail. " +
       "Use `lines` for a range and `maxChars` to see more.",
     parameters: Type.Object({
-      ids: Type.Array(ID, { minItems: 1, maxItems: MAX_IDS, description: `Agent IDs (at most ${MAX_IDS})` }),
+      ids: Type.Array(Type.String({ description: "Agent ID (a3) or resident message ID (a4.3)" }), { minItems: 1, maxItems: MAX_IDS, description: `IDs (at most ${MAX_IDS})` }),
       lines: Type.Optional(
         Type.Array(Type.Integer(), { minItems: 2, maxItems: 2, description: "Line range, 1-based and inclusive; negative counts from the end" }),
       ),
@@ -535,9 +941,14 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
     annotations: { readOnlyHint: true },
     async execute(_id, params: { ids: string[]; lines?: [number, number]; maxChars?: number }, _signal, _update, c) {
       const idx = index(c);
+      const ridx = residentIndex(c);
       const out = params.ids.map((raw) => {
-        const n = parseAgentId(raw);
-        if (n === undefined) return `${raw}: not an agent ID`;
+        const ref = parseMessageRef(raw);
+        if (ref === undefined) return `${raw}: not an agent or message ID`;
+        const n = ref.id;
+        const resident = ridx.get(n);
+        if (resident) return getResident(n, ref.n, resident, params);
+        if (ref.n !== undefined) return `${raw}: ${agentId(n)} is not a resident`;
         const live = manager.view(n);
         if (live) return `${liveHeader(live, now())} (no result yet)`;
         const r = idx.get(n);
@@ -555,7 +966,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
     name: TOOL.grep,
     label: "Subagent: grep",
     description:
-      "Find subagent results by regex over their task, summary and detail, newest first, with line numbers for subagent_get. " +
+      "Find subagent results by regex over their task, summary and detail, and resident messages by their text and detail, newest first, with line numbers for subagent_get. " +
       'Case-insensitive unless the pattern has an uppercase letter. `pattern: "."` lists the results.',
     parameters: Type.Object({
       pattern: Type.String({ description: "JavaScript regex, matched line by line" }),
@@ -570,12 +981,96 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
       } catch (err) {
         throw new Error(`Invalid pattern: ${(err as Error).message}`);
       }
-      const only = params.ids && new Set(params.ids.map(parseAgentId).filter((n) => n !== undefined));
-      const results = [...index(c)].flatMap(([n, r]) => {
+      // `a4.3` narrows to its resident, like `a4`.
+      const only = params.ids && new Set(params.ids.map((raw) => parseMessageRef(raw)?.id).filter((n) => n !== undefined));
+      const docs: Array<GrepDoc & { ts: number }> = [];
+      for (const [n, r] of index(c)) {
         const result = r.result ?? waiting(n);
-        return result && (!only || only.has(n)) ? [result] : [];
-      });
-      return text(formatGrep(grepResults(results, re, params.context ?? 0)));
+        // Ordered by start: task results keep the v1 order (spawn order).
+        if (result && (!only || only.has(n))) {
+          docs.push({ id: result.resultId, agent: result.agentId, header: resultHeader(result), lines: resultLines(result), ts: result.startedAt });
+        }
+      }
+      // Agent messages only: the leader's sends are its own words (as v1 searches results, not tasks sent).
+      for (const [n, r] of residentIndex(c)) {
+        if (only && !only.has(n)) continue;
+        for (const { message: m, undelivered } of shownMessages(r)) {
+          docs.push({ id: m.messageId, agent: m.agentId, header: messageHeader(m) + (undelivered ? " (not delivered yet)" : ""), lines: messageLines(m), ts: m.ts });
+        }
+      }
+      docs.sort((a, b) => a.ts - b.ts);
+      return text(formatGrep(grepDocs(docs, re, params.context ?? 0)));
+    },
+  } as ToolDefinition<TSchema>);
+
+  pi.registerTool({
+    name: TOOL.send,
+    label: "Subagent: send",
+    description:
+      "Send a message to a resident subagent. Idle or hibernated: it starts its next turn (a hibernated one is woken first). " +
+      "Busy: `deliver` steer (default; reaches it before its next model call) or followUp (after its current turn). " +
+      "Its answer arrives later as a [subagent aN.M] message; do not poll.",
+    parameters: Type.Object({
+      id: Type.String({ description: "Resident ID, e.g. a4" }),
+      message: Type.String({ description: "The message" }),
+      deliver: Type.Optional(
+        Type.Unsafe<"steer" | "followUp">({ type: "string", enum: ["steer", "followUp"], description: "When the resident is busy: steer (default) or followUp" }),
+      ),
+    }),
+    async execute(_id, params: { id: string; message: string; deliver?: "steer" | "followUp" }, _signal, _update, c) {
+      ctx = c;
+      const n = residentId(params.id, c, TOOL.send);
+      const deliver = params.deliver ?? "steer";
+      if (deliver !== "steer" && deliver !== "followUp") throw new Error(`Unknown deliver "${String(deliver)}": steer or followUp`);
+      const outcome = await residents.send(n, params.message, deliver);
+      // Recorded once RPC accepted it, so the record says what really happened.
+      const k = known.get(n);
+      const seq = k ? k.seq++ : 1;
+      const send: ResidentSendRecord = { id: n, seq, text: params.message, deliver: outcome.deliver, woke: outcome.woke, ts: now() };
+      pi.appendEntry(RESIDENT_ENTRY.send, send);
+      return text(sentText(agentId(n), outcome));
+    },
+  } as ToolDefinition<TSchema>);
+
+  pi.registerTool({
+    name: TOOL.abort,
+    label: "Subagent: abort",
+    description: "Stop a resident subagent's current turn; the resident stays (kill it with subagent_kill to end it).",
+    parameters: Type.Object({ id: Type.String({ description: "Resident ID, e.g. a4" }) }),
+    async execute(_id, params: { id: string }, _signal, _update, c) {
+      const n = residentId(params.id, c, TOOL.abort);
+      return text((await residents.abort(n)) ? `Aborted ${agentId(n)}'s turn.` : `${agentId(n)} is not busy.`);
+    },
+  } as ToolDefinition<TSchema>);
+
+  pi.registerTool({
+    name: TOOL.list,
+    label: "Subagent: list",
+    description: "List the alive resident subagents and the running tasks: ID, label, scenario, state, messages, cost.",
+    parameters: Type.Object({}),
+    annotations: { readOnlyHint: true },
+    async execute(_id, _params, _signal, _update, c) {
+      const ridx = residentIndex(c);
+      const rows: Array<[number, ListItem]> = [];
+      for (const v of residents.views()) {
+        const n = parseAgentId(v.id)!;
+        const r = ridx.get(n);
+        const shown = r ? shownMessages(r) : [];
+        const cost = lastCost(shown);
+        rows.push([n, {
+          kind: "resident",
+          id: v.id,
+          ...(v.label !== undefined && { label: v.label }),
+          scenario: v.scenario,
+          state: v.state,
+          since: stateSince(v, r),
+          messages: shown.length,
+          ...(cost !== undefined && { costUsd: cost }),
+        }]);
+      }
+      for (const v of manager.views()) rows.push([parseAgentId(v.id)!, { kind: "task", id: v.id, scenario: v.scenario, state: v.state, since: v.startedAt }]);
+      rows.sort(([a], [b]) => a - b);
+      return text(listText(rows.map(([, item]) => item), residents.count(), MAX_RESIDENTS, now()));
     },
   } as ToolDefinition<TSchema>);
 
