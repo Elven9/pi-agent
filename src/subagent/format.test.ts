@@ -18,7 +18,12 @@ import {
   livePage,
   widgetLines,
   type LiveView,
+  combinedWidgetLines,
+  residentPage,
+  residentWidgetLines,
 } from "./format.ts";
+import type { ResidentState, ResidentView } from "./resident.ts";
+import type { ResidentRecorded } from "./resident-records.ts";
 import { getScenario } from "../shared/scenarios/index.ts";
 import type { ResultBody, ResultDetails } from "./protocol.ts";
 
@@ -159,4 +164,112 @@ test("grep: newest first, case rule, context, caps", () => {
   assert.deepEqual(ctx, ["summary:", "nothing found"]);
   assert.equal(formatGrep({ hits: [], omitted: 0 }), "No matches.");
   assert.match(formatGrep(hits), /^a2 · review · ok · 2m14s\n  5: for token reuse/);
+});
+
+// --- Residents: ui ---
+
+const resident = (n: number, state: ResidentState, extra: Partial<ResidentView> = {}): ResidentView => ({
+  id: `a${n}`,
+  scenario: "code-writer",
+  state,
+  startedAt: 0,
+  stateSince: 0,
+  line: `a${n} line`,
+  progress: [],
+  ...extra,
+});
+
+test("resident widget rows: busy with its progress line, idle with the hibernation countdown", () => {
+  assert.deepEqual(
+    residentWidgetLines([resident(4, "busy", { label: "auth-reviewer" }), resident(9, "idle", { scenario: "debugger" })], 120_000).slice(0, 2),
+    ["● a4 auth-reviewer  busy      2m00s  a4 line", "○ a9 (debugger)     idle         2m  idle · hibernates in 3m"],
+  );
+});
+
+test("hibernated residents are one summary row; killed and failed ones are not shown", () => {
+  const views = [resident(1, "hibernated"), resident(2, "hibernated"), resident(3, "killed"), resident(4, "failed")];
+  assert.deepEqual(residentWidgetLines(views, 0), ["💤 2 hibernated residents"]);
+  assert.deepEqual(residentWidgetLines([resident(1, "hibernated")], 0), ["💤 1 hibernated resident"]);
+});
+
+const fifteen = (): ResidentView[] => [
+  resident(2, "busy"),
+  resident(3, "busy"),
+  resident(4, "idle"),
+  ...Array.from({ length: 12 }, (_, i) => resident(10 + i, "hibernated")),
+];
+
+test("3 running and 12 hibernated residents with 1 task: 4 rows and the hibernated row", () => {
+  const lines = combinedWidgetLines([live("a1", "busy")], fifteen(), 60_000);
+  assert.equal(lines.length, 5);
+  assert.deepEqual(lines.slice(0, 4).map((l) => l.split(" ")[1]), ["a1", "a2", "a3", "a4"]);
+  assert.equal(lines[4], "💤 12 hibernated residents");
+});
+
+test("3 running and 12 hibernated residents with 1 task: the footer counts busy, idle and asleep", () => {
+  assert.equal(statusText([live("a1", "busy")], fifteen()), "🤖 3 busy · 1 idle · 12 asleep");
+});
+
+test("the combined widget caps running rows at WIDGET_ROWS; the hibernated row is not cut", () => {
+  const lines = combinedWidgetLines([live("a1", "busy"), live("a2", "busy")], [...Array.from({ length: 5 }, (_, i) => resident(3 + i, "busy")), resident(9, "hibernated")], 0);
+  assert.deepEqual(lines.slice(4), ["+3 more (/agent)", "💤 1 hibernated resident"]);
+});
+
+test("without residents the combined widget is v1's widgetLines", () => {
+  const tasks = [live("a3", "busy"), live("a5", "spawning", "code-writer"), live("a6", "waiting")];
+  assert.deepEqual(combinedWidgetLines(tasks, [], 80_000), widgetLines(tasks, 80_000));
+});
+
+test("with no residents and no tasks the widget is empty and the footer cleared", () => {
+  assert.deepEqual(combinedWidgetLines([], [], 0), []);
+  assert.equal(statusText([], []), undefined);
+  assert.equal(statusText([], [resident(1, "killed")]), undefined, "ended residents count for nothing");
+});
+
+test("footer: starting residents join the tasks' starting count; parts with 0 are left out", () => {
+  assert.equal(statusText([live("a1", "spawning")], [resident(2, "waking"), resident(3, "spawning")]), "🤖 3 starting");
+  assert.equal(statusText([], [resident(2, "hibernated")]), "🤖 1 asleep");
+});
+
+const ts = (h: number, m: number) => new Date(2026, 11, 30, h, m).getTime();
+
+const recorded = (extra: Partial<ResidentRecorded> = {}): ResidentRecorded => ({
+  start: { id: 4, kind: "resident", scenario: "code-writer", label: "auth-reviewer", model: "anthropic/claude-x", thinking: "high", startedAt: ts(12, 0), childSessionId: "c", leaderSessionId: "l", cwd: "/p" },
+  sends: [
+    { id: 4, seq: 1, text: "review auth", deliver: "prompt", woke: false, ts: ts(12, 0) },
+    { id: 4, seq: 2, text: "also check logout", deliver: "steer", woke: false, ts: ts(12, 1) },
+  ],
+  messages: [
+    { agentId: "a4", messageId: "a4.1", n: 1, kind: "question", text: "which branch?", ts: ts(12, 0) + 30_000, costUsd: 0.1 },
+    { agentId: "a4", messageId: "a4.2", n: 2, kind: "reply", text: "one bug\nin login", detail: { bugs: 1 }, detailKind: "review/v1", ts: ts(12, 3), costUsd: 0.42 },
+  ],
+  pending: [],
+  ...extra,
+});
+
+test("resident page header: ID, label, scenario, state and time in it, model and thinking, latest cost", () => {
+  const view = resident(4, "idle", { stateSince: ts(12, 3), model: "anthropic/claude-x", thinking: "high" });
+  assert.equal(residentPage(recorded(), view, ts(12, 5)).lines[0], "a4 · auth-reviewer · code-writer · idle 2m · anthropic/claude-x high · $0.42");
+  assert.match(residentPage(recorded(), undefined, 0).lines[0]!, /^a4 · auth-reviewer · code-writer · hibernated ·/);
+  const killed = recorded({ end: { id: 4, status: "killed", reason: "user", ts: 0 } });
+  assert.match(residentPage(killed, undefined, 0).lines[0]!, / · killed by user · /);
+});
+
+test("resident page: the conversation oldest first, sends and messages as headings, detail JSON after the text", () => {
+  const p = residentPage(recorded(), undefined, 0);
+  assert.deepEqual(p.headings.map((i) => p.lines[i]), [
+    "→ leader #1 (prompt) 12:00",
+    "← a4.1 question 12:00",
+    "→ leader #2 (steer) 12:01",
+    "← a4.2 reply 12:03",
+  ]);
+  const at = p.messages["a4.2"]!;
+  assert.deepEqual(p.lines.slice(at, at + 4), ["← a4.2 reply 12:03", "one bug", "in login", "detail (review/v1):"]);
+  assert.deepEqual(JSON.parse(p.lines.slice(at + 4).join("\n")), { bugs: 1 });
+});
+
+test("resident page: while it runs its last progress lines come at the end; not when hibernated", () => {
+  const busy = resident(4, "busy", { progress: ["read src/a.ts", "bash rg foo"] });
+  assert.deepEqual(residentPage(recorded(), busy, 0).lines.slice(-3), ["progress:", "  read src/a.ts", "  bash rg foo"]);
+  assert.ok(!residentPage(recorded(), resident(4, "hibernated"), 0).lines.includes("progress:"));
 });

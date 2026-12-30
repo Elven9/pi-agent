@@ -624,13 +624,14 @@ function widgetLines(children, now) {
   if (rows.length <= WIDGET_ROWS) return rows;
   return [...rows.slice(0, WIDGET_ROWS - 1), `+${rows.length - WIDGET_ROWS + 1} more (/agent)`];
 }
-function statusText(children) {
-  if (children.length === 0) return void 0;
+function statusText(children, residents = []) {
   const counts = /* @__PURE__ */ new Map();
   for (const c of children) {
     const word = c.state === "spawning" ? "starting" : c.state;
     counts.set(word, (counts.get(word) ?? 0) + 1);
   }
+  addResidentCounts(counts, residents);
+  if (counts.size === 0) return void 0;
   return `\u{1F916} ${[...counts].map(([w, n]) => `${n} ${w}`).join(" \xB7 ")}`;
 }
 function livePage(c, now) {
@@ -701,6 +702,24 @@ function formatGrep(r) {
   const out = r.hits.flatMap((h) => [h.header, ...h.matches.map((m) => `  ${m.line}: ${m.text}`)]);
   if (r.omitted) out.push(`(${r.omitted} more matches left out; narrow the pattern or pass ids)`);
   return out.join("\n");
+}
+function residentWord(state) {
+  if (state === "spawning" || state === "waking") return "starting";
+  if (state === "hibernated") return "asleep";
+  if (state === "killed" || state === "failed") return void 0;
+  return state;
+}
+var RESIDENT_WORDS = ["busy", "starting", "idle", "stopping", "asleep"];
+function addResidentCounts(counts, residents) {
+  const by = /* @__PURE__ */ new Map();
+  for (const r of residents) {
+    const word = residentWord(r.state);
+    if (word) by.set(word, (by.get(word) ?? 0) + 1);
+  }
+  for (const word of RESIDENT_WORDS) {
+    const n = by.get(word);
+    if (n) counts.set(word, (counts.get(word) ?? 0) + n);
+  }
 }
 
 // src/subagent/child.ts
@@ -1319,7 +1338,9 @@ var AgentViewer = class {
   tops = /* @__PURE__ */ new Map();
   built = /* @__PURE__ */ new Map();
   innerWidth = 80;
-  confirming = false;
+  confirming;
+  /** Line of the start page to scroll to on the first draw (`/agent a4.3`). */
+  anchor;
   status;
   timer;
   tui;
@@ -1338,6 +1359,7 @@ var AgentViewer = class {
     this.kill = kill;
     this.done = done;
     this.page = Math.max(0, Math.min(ids.length - 1, options.start ?? 0));
+    this.anchor = options.line;
     this.timer = setInterval(() => {
       if (this.current.live) this.tui.requestRender();
     }, REFRESH_MS);
@@ -1354,10 +1376,22 @@ var AgentViewer = class {
   viewHeight() {
     return Math.max(3, Math.floor(this.tui.terminal.rows * VIEWER_HEIGHT) - CHROME_ROWS);
   }
-  wrapped(width) {
+  /** Display rows of each page line. */
+  wrappedByLine(width) {
     const page = this.current;
     const headings = new Set(page.headings ?? []);
-    return page.lines.flatMap((l, i) => headings.has(i) ? [headingRow(l, width, this.theme)] : l === "" ? [""] : wrapTextWithAnsi2(l, width));
+    return page.lines.map((l, i) => headings.has(i) ? [headingRow(l, width, this.theme)] : l === "" ? [""] : wrapTextWithAnsi2(l, width));
+  }
+  wrapped(width) {
+    return this.wrappedByLine(width).flat();
+  }
+  /** The page's actions, else v1's: `x` kill on a live page. */
+  actions() {
+    const page = this.current;
+    if (page.actions) return page.actions;
+    if (!page.live) return [];
+    const id = this.ids[this.page];
+    return [{ key: "x", label: "kill", confirm: `kill a${id}?`, running: `killing a${id}\u2026`, run: () => this.kill(id) }];
   }
   maxTop() {
     return Math.max(0, this.wrapped(this.innerWidth).length - this.viewHeight());
@@ -1368,6 +1402,10 @@ var AgentViewer = class {
     const page = this.current;
     const lines = this.wrapped(inner);
     const height = this.viewHeight();
+    if (this.anchor !== void 0) {
+      this.tops.set(this.page, this.wrappedByLine(inner).slice(0, this.anchor).reduce((n, rows) => n + rows.length, 0));
+      this.anchor = void 0;
+    }
     const top = Math.min(this.tops.get(this.page) ?? 0, Math.max(0, lines.length - height));
     this.tops.set(this.page, top);
     const end = Math.min(lines.length, top + height);
@@ -1381,23 +1419,17 @@ var AgentViewer = class {
     for (let i = top; i < end; i++) out.push(row(lines[i]));
     for (let i = end - top; i < height; i++) out.push(row(""));
     let footer;
-    if (this.confirming) footer = th.fg("warning", ` kill a${this.ids[this.page]}? y/n`);
+    if (this.confirming) footer = th.fg("warning", ` ${this.confirming.confirm} y/n`);
     else if (this.status) footer = th.fg(this.status.error ? "error" : "success", ` ${this.status.text}`);
-    else footer = th.fg("dim", (page.live ? " x kill \xB7" : "") + (many ? " \u2190\u2192/h l agent \xB7 \u21E7\u2190\u2192 first/last \xB7" : "") + HINT);
+    else footer = th.fg("dim", this.actions().map((a) => ` ${a.key} ${a.label} \xB7`).join("") + (many ? " \u2190\u2192/h l agent \xB7 \u21E7\u2190\u2192 first/last \xB7" : "") + HINT);
     out.push(row(footer), border(`\u2570${"\u2500".repeat(inner)}\u256F`));
     return out;
   }
   handleInput(data) {
     if (this.confirming) {
-      this.confirming = false;
-      if (data === "y" || data === "Y") {
-        const id = this.ids[this.page];
-        this.status = { text: `killing a${id}\u2026`, error: false };
-        this.kill(id).then(
-          (text2) => this.setStatus(text2, false),
-          (err) => this.setStatus(err.message, true)
-        );
-      }
+      const action2 = this.confirming;
+      this.confirming = void 0;
+      if (data === "y" || data === "Y") this.runAction(action2);
       this.tui.requestRender();
       return;
     }
@@ -1407,8 +1439,10 @@ var AgentViewer = class {
       this.done();
       return;
     }
-    if (data === "x" && this.current.live) {
-      this.confirming = true;
+    const action = this.actions().find((a) => a.key === data);
+    if (action) {
+      if (action.confirm) this.confirming = action;
+      else this.runAction(action);
       this.tui.requestRender();
       return;
     }
@@ -1435,9 +1469,17 @@ var AgentViewer = class {
     this.tops.set(this.page, top);
     this.tui.requestRender();
   }
-  setStatus(text2, error) {
+  runAction(action) {
+    this.status = { text: action.running ?? `${action.label}\u2026`, error: false };
+    const page = this.page;
+    action.run().then(
+      (text2) => this.setStatus(text2, false, page),
+      (err) => this.setStatus(err.message, true, page)
+    );
+  }
+  setStatus(text2, error, page = this.page) {
     this.status = { text: text2, error };
-    this.built.delete(this.page);
+    this.built.delete(page);
     this.tui.requestRender();
   }
   invalidate() {
