@@ -1,7 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { childSessionFiles, enteredWorktree, indexBranch, maxAgentId, pendingResults, type EntryLike } from "./records.ts";
-import { ENTRY, type ResultDetails, type StartRecord } from "./protocol.ts";
+import { ENTRY, RESIDENT_ENTRY, type ResidentStartRecord, type ResultDetails, type StartRecord } from "./protocol.ts";
+
+const residentStart = (id: number, extra: Partial<ResidentStartRecord> = {}): EntryLike => ({
+  type: "custom",
+  customType: RESIDENT_ENTRY.start,
+  data: { id, kind: "resident", startedAt: 1000, childSessionId: `c${id}`, leaderSessionId: "leader-1", cwd: "/w", ...extra } satisfies ResidentStartRecord,
+});
 
 const start = (id: number, extra: Partial<StartRecord> = {}): EntryLike => ({
   type: "custom",
@@ -108,4 +114,30 @@ test("childSessionFiles: from result and end records of every branch, else by ch
   ]);
   assert.deepEqual(listed, ["/s/subagents"], "the folder is listed once");
   assert.deepEqual(childSessionFiles(entries, undefined, fs).map((s) => s.agentId), ["a1", "a4"]);
+});
+
+test("maxAgentId: resident starts share the counter, on any branch and from any leader session", () => {
+  // task a1, resident a2 on another branch (the whole file is read), task a3
+  assert.equal(maxAgentId([start(1), residentStart(2), start(3)]), 3);
+  assert.equal(maxAgentId([start(1), residentStart(4, { leaderSessionId: "the-original" })]), 4);
+  assert.equal(maxAgentId([start(1), { type: "custom", customType: RESIDENT_ENTRY.start, data: { id: 6 } }]), 6, "an incomplete start still used its number");
+});
+
+test("childSessionFiles: resident files are found by childSessionId and listed in agent order with the tasks", () => {
+  const entries = [
+    start(1, { childSessionId: "c1" }),
+    residentStart(2),
+    residentStart(3), // no file yet: no assistant message so far
+    start(4, { childSessionId: "c4" }),
+    residentStart(5, { leaderSessionId: "the-original" }),
+  ];
+  const existing = new Set(["/s/subagents/t1_c1.jsonl", "/s/subagents/t2_c2.jsonl", "/s/subagents/t4_c4.jsonl", "/s/subagents/t5_c5.jsonl"]);
+  const fs = { exists: (p: string) => existing.has(p), list: () => [...existing].map((p) => p.slice("/s/subagents/".length)) };
+  assert.deepEqual(childSessionFiles(entries, "/s/subagents", fs), [
+    { agentId: "a1", file: "/s/subagents/t1_c1.jsonl" },
+    { agentId: "a2", file: "/s/subagents/t2_c2.jsonl" },
+    { agentId: "a4", file: "/s/subagents/t4_c4.jsonl" },
+    { agentId: "a5", file: "/s/subagents/t5_c5.jsonl" },
+  ]);
+  assert.deepEqual(childSessionFiles(entries, undefined, fs), []);
 });

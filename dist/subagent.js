@@ -324,6 +324,18 @@ var seq = 0;
 function messageId(now = Date.now()) {
   return `msg_${now.toString(36)}_${(++seq).toString(36)}`;
 }
+var RESIDENT_ENTRY = {
+  /** custom entry (out of context): a resident was spawned */
+  start: "subagent-resident-start",
+  /** custom entry: a leader message was handed to the resident */
+  send: "subagent-resident-send",
+  /** custom entry: the resident ended for good (killed | failed) */
+  end: "subagent-resident-end",
+  /** custom entry: an agent message not delivered at session end; becomes a message at next start */
+  pending: "subagent-resident-pending",
+  /** custom message (in context): one message from a resident, or a notice about it */
+  message: "subagent-message"
+};
 
 // src/subagent/child.ts
 var PARAMETERS = Type4.Object({
@@ -856,8 +868,32 @@ function exitText(exit) {
   return `exited with code ${exit.code}`;
 }
 
-// src/subagent/records.ts
+// src/subagent/resident-records.ts
 import { join } from "node:path";
+var isObject = (v) => typeof v === "object" && v !== null;
+var isAgentNumber = (v) => typeof v === "number" && Number.isInteger(v) && v > 0;
+var isCustom = (e, customType) => e.type === "custom" && e.customType === customType;
+function asStart(e) {
+  if (!isCustom(e, RESIDENT_ENTRY.start)) return void 0;
+  const d = e.data;
+  if (!isObject(d) || !isAgentNumber(d.id) || d.kind !== "resident" || typeof d.startedAt !== "number") return void 0;
+  if (typeof d.childSessionId !== "string" || d.childSessionId === "") return void 0;
+  if (typeof d.leaderSessionId !== "string" || typeof d.cwd !== "string") return void 0;
+  return d;
+}
+function residentStartId(e) {
+  if (!isCustom(e, RESIDENT_ENTRY.start) || !isObject(e.data)) return void 0;
+  return isAgentNumber(e.data.id) ? e.data.id : void 0;
+}
+function residentStartOf(e) {
+  return asStart(e);
+}
+function findChildSessionFile(childSessionId, dir, listed, fs) {
+  const name = listed.find((n) => n.endsWith(`_${childSessionId}.jsonl`));
+  return name && fs.exists(join(dir, name)) ? join(dir, name) : void 0;
+}
+
+// src/subagent/records.ts
 var isStart = (e) => e.type === "custom" && e.customType === ENTRY2.start && typeof e.data?.id === "number";
 var isEnd = (e) => e.type === "custom" && e.customType === ENTRY2.end && typeof e.data?.result?.agentId === "string";
 var isResult = (e) => e.type === "custom_message" && e.customType === ENTRY2.result && typeof e.details?.agentId === "string";
@@ -886,6 +922,10 @@ function childSessionFiles(entries, subagentsDir, fs) {
     if (isStart(e)) starts.set(e.data.id, e.data);
     else if (isEnd(e)) note(e.data.result);
     else if (isResult(e)) note(e.details);
+    else {
+      const resident = residentStartOf(e);
+      if (resident && !starts.has(resident.id)) starts.set(resident.id, resident);
+    }
   }
   let listed;
   const out = [];
@@ -894,8 +934,7 @@ function childSessionFiles(entries, subagentsDir, fs) {
     if (file && !fs.exists(file)) file = void 0;
     if (!file && start.childSessionId && subagentsDir) {
       listed ??= fs.list(subagentsDir);
-      const name = listed.find((n) => n.endsWith(`_${start.childSessionId}.jsonl`));
-      if (name && fs.exists(join(subagentsDir, name))) file = join(subagentsDir, name);
+      file = findChildSessionFile(start.childSessionId, subagentsDir, listed, fs);
     }
     if (file) out.push({ agentId: agentId(id), file });
   }
@@ -903,7 +942,10 @@ function childSessionFiles(entries, subagentsDir, fs) {
 }
 function maxAgentId(entries) {
   let max = 0;
-  for (const e of entries) if (isStart(e)) max = Math.max(max, e.data.id);
+  for (const e of entries) {
+    if (isStart(e)) max = Math.max(max, e.data.id);
+    else max = Math.max(max, residentStartId(e) ?? 0);
+  }
   return max;
 }
 function enteredWorktree(entries) {
