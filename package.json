@@ -25,6 +25,7 @@
       "./src/session-version/index.ts",
       "./dist/agent-docs.js",
       "./dist/subagent.js",
+      "./src/ask-user/index.ts",
       "./src/tool-ref/index.ts"
     ],
     "skills": [
