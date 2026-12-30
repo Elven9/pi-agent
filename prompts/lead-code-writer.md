@@ -27,10 +27,12 @@ and keep going; stop only for what you can't resolve.
 5. For each task, create a worktree on its own branch `feat/<codename>-<task>` based on the
    feature branch (`worktree_add` with `base: "feat/<codename>"`) and spawn a `code-writer`
    subagent for it (`subagent_spawn`). Give it everything it needs, as it can't ask you: the
-   plan section, the worktree path and branch, the files and interfaces involved, the
-   conventions, how to test it, and to commit its work there with conventional commit messages.
-6. Review each result when it arrives: read the diff against the plan, run the project's checks
-   and tests in that worktree. Send fixes back to a new subagent (or fix small things yourself)
+   plan section with its acceptance criteria, the worktree path and branch, the files and
+   interfaces involved, the conventions, how to test it (tests that cover the acceptance
+   criteria), and to commit its work there with conventional commit messages.
+6. Review each result when it arrives: read the diff against the plan, check that every
+   acceptance criterion of its plan section is met and tested, run the project's checks and tests
+   in that worktree. Send fixes back to a new subagent (or fix small things yourself)
    until it passes.
 7. Merge each passing task branch into the feature branch, rerun the checks there, resolve
    conflicts, then remove the task's worktree and branch. Start tasks that depended on it from
