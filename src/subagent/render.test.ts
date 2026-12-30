@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { capText, headerLine, resultRenderer, resultRowLines, TASK_CHARS } from "./render.ts";
-import type { ResultBody, ResultDetails } from "./protocol.ts";
+import { capText, headerLine, messageHeaderLine, messageRenderer, messageRowLines, resultRenderer, resultRowLines, TASK_CHARS } from "./render.ts";
+import type { MessageDetails, ResultBody, ResultDetails } from "./protocol.ts";
 
 const th = { fg: (color: string, text: string) => `<${color}>${text}`, bold: (text: string) => text };
 
@@ -76,4 +76,66 @@ test("a left click on a row opens that result", () => {
   assert.equal(r.render, false);
   assert.equal(r.target.component, row);
   assert.deepEqual(opened, ["a3"]);
+});
+
+const message = (d: Partial<MessageDetails> = {}): MessageDetails => ({
+  agentId: "a4",
+  messageId: "a4.3",
+  n: 3,
+  kind: "reply",
+  text: "the token is reused in login\nsecond line",
+  scenario: "code-writer",
+  label: "auth-reviewer",
+  ts: 0,
+  ...d,
+});
+
+const messageRow = (d: MessageDetails, open: (ref: string) => void = () => {}) =>
+  messageRenderer(open)(
+    { role: "custom", customType: "subagent-message", content: "x", display: true, details: d, timestamp: 0 } as any,
+    { expanded: false, outputPad: 1 } as any,
+    th as any,
+  ) as any;
+
+test("message row: header with message ID, label and kind, the text's first line, where the conversation is", () => {
+  assert.deepEqual(messageRowLines(message(), th), [
+    "<accent>[subagent] a4.3 <muted>· auth-reviewer <muted>· <success>reply",
+    "the token is reused in login...",
+    "",
+    "<dim>/agent a4 for the conversation",
+  ]);
+});
+
+test("message row: without a label the scenario names the agent; an implicit reply says so", () => {
+  assert.match(messageHeaderLine(message({ label: undefined, kind: "implicit" }), th), /· code-writer <muted>· <success>reply \(implicit\)$/);
+  assert.match(messageHeaderLine(message({ label: undefined, scenario: undefined }), th), /· general <muted>·/);
+});
+
+test("message row: the text is cut at TASK_CHARS with ...", () => {
+  const line = messageRowLines(message({ text: "word ".repeat(100) }), th)[1]!;
+  assert.ok(line.endsWith("..."));
+  assert.ok(line.length <= TASK_CHARS);
+  assert.equal(messageRowLines(message({ text: "\n  one line  \n" }), th)[1], "one line");
+});
+
+test("a question row is amber", () => {
+  assert.match(messageHeaderLine(message({ kind: "question" }), th), /<warning>question$/);
+});
+
+test("a failed notice is red, as are interrupted and killed", () => {
+  for (const kind of ["failed", "interrupted", "killed"] as const) {
+    assert.match(messageHeaderLine(message({ kind, text: "its session file is gone" }), th), new RegExp(`<error>${kind}$`));
+  }
+});
+
+test("a message row sits between amber rules and a left click opens its message", () => {
+  const opened: string[] = [];
+  const row = messageRow(message(), (ref) => opened.push(ref));
+  const lines = row.render(80);
+  assert.equal(lines.length, 6);
+  assert.equal(lines[0], "<warning>" + "─".repeat(80));
+  assert.match(lines[4]!, /^ <dim>\/agent a4 for the conversation/);
+  const r = row.handleMouse({ type: "click", button: "left", x: 0, y: 0, screenX: 0, screenY: 0, width: 80, height: 2, shift: false, alt: false, ctrl: false });
+  assert.equal(r.handled, true);
+  assert.deepEqual(opened, ["a4.3"]);
 });
