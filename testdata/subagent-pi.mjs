@@ -12,10 +12,10 @@ const MD_LOADER = here("../scripts/md-loader.mjs");
 const FAUX = here("./subagent-faux-ext.ts");
 const SUBAGENT = here("../src/subagent/index.ts");
 
-/** `steps`: the faux model's answers (FAUX_STEPS). */
-export function childPiArgs(steps, { subagent = false } = {}) {
+/** `steps`: the faux model's answers (FAUX_STEPS). `env`: extra environment (e.g. a resident's kind and ID). */
+export function childPiArgs(steps, { subagent = false, env: extra = {} } = {}) {
   const args = ["--import", MD_LOADER, PI_CLI, "--mode", "rpc", "--no-extensions", "-e", FAUX, ...(subagent ? ["-e", SUBAGENT] : []), "--provider", "faux", "--model", "m", "--no-session"];
   const agentDir = mkdtempSync(join(tmpdir(), "subagent-pi-"));
-  const env = { ...process.env, PI_CODING_AGENT_DIR: agentDir, PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1", PI_AGENT_SUBAGENT: "1", FAUX_STEPS: JSON.stringify(steps) };
+  const env = { ...process.env, PI_CODING_AGENT_DIR: agentDir, PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1", PI_AGENT_SUBAGENT: "1", FAUX_STEPS: JSON.stringify(steps), ...extra };
   return { args, options: { cwd: process.cwd(), env } };
 }

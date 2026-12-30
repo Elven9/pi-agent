@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { SubagentManager } from "./manager.ts";
-import type { ResultDetails } from "./protocol.ts";
-import { RpcChild } from "./rpc.ts";
+import { type ResultDetails, SUBAGENT_ID_ENV, SUBAGENT_KIND_ENV } from "./protocol.ts";
+import { type RpcRecord, RpcChild } from "./rpc.ts";
 // @ts-expect-error plain JS test helper
 import { childPiArgs } from "../../testdata/subagent-pi.mjs";
 
@@ -75,6 +75,42 @@ test("a real child: progress from its tool calls, its send_to_leader result, the
   assert.ok(lines.some((l) => l.startsWith("slow_tool")), lines.join(" | "));
   assert.ok(await until(() => manager.size === 0, 5000), "reaped");
   assert.equal(alive(child!.pid!), false);
+});
+
+test("a real resident child answers two prompts with one send_to_leader each and stays alive in between", { timeout: 30_000 }, async () => {
+  const { args, options } = childPiArgs(
+    [
+      { tool: "send_to_leader", args: { kind: "reply", text: "first done" } },
+      { tool: "send_to_leader", args: { kind: "question", text: "which one?" } },
+    ],
+    { subagent: true, env: { [SUBAGENT_KIND_ENV]: "resident", [SUBAGENT_ID_ENV]: "a4" } },
+  );
+  const child = new RpcChild(process.execPath, args, options);
+  let exited = false;
+  child.onExit(() => (exited = true));
+  const sends: RpcRecord[] = [];
+  let ends = 0;
+  child.onEvent((e) => {
+    if (e.type === "tool_execution_end" && e.toolName === "send_to_leader") sends.push(e);
+    if (e.type === "agent_end") ends++;
+  });
+  try {
+    await child.request("prompt", { message: "one" });
+    assert.ok(await until(() => ends === 1, 20_000), `no first turn end; stderr: ${child.stderrTail()}`);
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(exited, false, "the resident exited after its first turn");
+    assert.equal(alive(child.pid!), true);
+    await child.request("prompt", { message: "two" });
+    assert.ok(await until(() => ends === 2, 20_000), `no second turn end; stderr: ${child.stderrTail()}`);
+    const bodies = sends.map((e) => (e.result as { details: { body: unknown } }).details.body);
+    assert.deepEqual(bodies, [
+      { kind: "reply", text: "first done" },
+      { kind: "question", text: "which one?" },
+    ]);
+    assert.equal(exited, false);
+  } finally {
+    await child.stop(2000);
+  }
 });
 
 test("leader killed with SIGKILL: its children shut down by themselves (stdin EOF)", { timeout: 30_000 }, async () => {
