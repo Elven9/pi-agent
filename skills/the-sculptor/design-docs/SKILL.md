@@ -33,6 +33,8 @@ Every main design opens with this header:
   when you read it), and other designs it extends or replaces, pinned to the commit (or comment
   revision) you read. Give at least one entry, and update it when you re-read a newer state.
 - Every plan starts with the same codename, its own status and a link to the main design.
+- `ready` is set only when the user says so. When you think a plan or the design is ready (no open
+  questions, exact interfaces, acceptance criteria that can be checked), say so and ask.
 
 ## Start or continue
 
@@ -59,11 +61,24 @@ Both hold the same content:
 
 - **Main design**: kept high level. Header (above), goal, division of responsibility, system
   boundary (in scope / out of scope), architecture (modules, how they connect, the one question
-  each answers), key behaviors and open questions. It has a table linking every module plan
-  (mark the ones not drafted yet).
+  each answers), key behaviors, decisions and open questions. It has a table linking every module
+  plan (mark the ones not drafted yet).
 - **Module plans**: one per module. Sections: Responsibility (what it does and does not do),
   Interface (exact type and function definitions), Behavior, Errors (error, meaning, what the
-  caller does), Implementation plan and Open Questions. Add sections the module needs.
+  caller does), Decisions, Implementation plan (ordered steps, each ending in something that can
+  be built and tested), Acceptance criteria (checks and edge cases that prove the module works)
+  and Open Questions. Add sections the module needs.
+
+## Decisions
+
+Each design and plan has a short Decisions section: one line per decision, `<decision>: <reason>`.
+Decisions across modules go in the main design, the others in their plan. Add one when it is
+settled; an assumption is not a decision until the user confirms it.
+
+## Open questions
+
+Settle a plan's Open Questions with the user through `ask_user`: related ones in one call, each
+with your recommended option. Move every answer to Decisions and remove it from Open Questions.
 
 If the working directory already has design docs in another layout (e.g. versioned
 `doc/<version>-design.md`), continue in that layout and tell the user where it differs.
