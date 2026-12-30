@@ -1,6 +1,6 @@
 import { DynamicBorder, type MessageRenderer, type Theme } from "@earendil-works/pi-coding-agent";
 import { Container, Text, type TuiMouseEvent } from "@earendil-works/pi-tui";
-import { formatDuration, isAbnormal, messageKindLabel, scenarioLabel, statusLabel } from "./format.ts";
+import { formatDuration, isAbnormal, kindLabel, scenarioLabel, statusLabel } from "./format.ts";
 import { formatCost } from "./cost.ts";
 import type { AgentMessageKind, MessageDetails, ResultDetails } from "./protocol.ts";
 
@@ -91,7 +91,7 @@ export function messageHeaderLine(d: MessageDetails, th: Styler): string {
     th.fg("muted", "·"),
     d.label ?? scenarioLabel(d.scenario),
     th.fg("muted", "·"),
-    th.fg(messageKindColor(d.kind), messageKindLabel(d.kind)),
+    th.fg(messageKindColor(d.kind), kindLabel(d.kind)),
   ].join(" ");
 }
 
