@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.20.0](https://github.com/Elven9/pi-agent/compare/v0.19.0...v0.20.0) (2026-12-30)
+
+
+### Features
+
+* **ask-user:** add ask_user dialog tool for the model's questions ([9b1f073](https://github.com/Elven9/pi-agent/commit/9b1f07311e588dad57ae5b0e07f3e68593ef2dc8))
+* **design-docs:** add decisions, acceptance criteria and user-set ready ([999b14f](https://github.com/Elven9/pi-agent/commit/999b14f9a86b8c73b0e884c572b5f3fb57e7a718))
+* **project:** accept a git remote pinned to a tag in --project ([2fb4d5b](https://github.com/Elven9/pi-agent/commit/2fb4d5b4e238c6ce18e724778918b12588f68663))
+* **scenarios:** add a how-to-ask section to the-sculptor ([ffbf65d](https://github.com/Elven9/pi-agent/commit/ffbf65d9919e22fc1e5347eba09acbde891ea3f0))
+* **scenarios:** drop synotool from the-sculptor ([b01731d](https://github.com/Elven9/pi-agent/commit/b01731df8d75c48e9c9f210690e33e6ff4b7515e))
+* **scenarios:** let the-sculptor ask with ask_user ([59f6df1](https://github.com/Elven9/pi-agent/commit/59f6df194d2da7765efb1772f189502fc7f51fac))
+
+
+### Bug Fixes
+
+* **subagent:** show results waiting for a busy leader ([91c3e71](https://github.com/Elven9/pi-agent/commit/91c3e7184b9bd73e731f36016e8c8e68ef50304b))
+
 ## [0.19.0](https://github.com/Elven9/pi-agent/compare/v0.18.0...v0.19.0) (2026-12-27)
 
 
