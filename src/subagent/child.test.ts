@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { createCodemodeExtension, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { makeSession } from "../tool-ref/test-harness.ts";
 import subagent from "./index.ts";
 import { SCENARIO_CHANNEL } from "../shared/protocol.ts";
@@ -27,9 +27,12 @@ function fakePi() {
 test("no nesting: a child registers only codemode and send_to_leader (no leader tools, commands or handlers)", () => {
   const f = fakePi();
   subagent(f.pi, { child: true });
+  // pi's codemode extension registers its own handlers; the child adds none beyond them.
+  const codemodeOnly = fakePi();
+  createCodemodeExtension({ mode: "only" })(codemodeOnly.pi);
   assert.deepEqual([...f.tools.keys()], ["codemode", "send_to_leader"]);
   assert.deepEqual(f.commands, []);
-  assert.deepEqual(f.handlers, []);
+  assert.deepEqual(f.handlers, codemodeOnly.handlers);
 });
 
 test("a child is codemode-only even with codemode.mode \"on\": the model sees codemode and send_to_leader only", async () => {
