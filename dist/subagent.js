@@ -2,9 +2,9 @@ import { createRequire as __piAgentCreateRequire } from "node:module";
 const require = __piAgentCreateRequire(import.meta.url);
 
 // src/subagent/index.ts
-import { existsSync, readdirSync } from "node:fs";
-import { dirname, join as join2 } from "node:path";
-import { Type as Type5 } from "typebox";
+import { existsSync, readdirSync, statSync } from "node:fs";
+import { dirname as dirname2, join as join3, resolve as resolve2 } from "node:path";
+import { Type as Type7 } from "typebox";
 
 // src/shared/footer.ts
 import { FooterComponent } from "@earendil-works/pi-coding-agent";
@@ -92,6 +92,65 @@ function footerSession(pi, ctx) {
   };
 }
 
+// src/shared/worktree.ts
+import { homedir } from "node:os";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { Type as Type2 } from "typebox";
+import { Value as Value2 } from "typebox/value";
+
+// src/shared/project-source.ts
+import { Type } from "typebox";
+import { Value } from "typebox/value";
+var Line = Type.String({ minLength: 1, pattern: "^[^\\r\\n]+$" });
+var remoteSchema = (type) => Type.Object(
+  {
+    type: Type.Literal(type),
+    /**
+     * Repository URL, e.g. https://github.com/owner/repo or https://gitlab.example.com/group/sub/repo;
+     * an SSH remote (ssh://git@host/owner/repo, git@host:owner/repo.git) is read as https://host/owner/repo.
+     */
+    repo: Line,
+    /** Tag the project is pinned to. Resolved to a commit once per session. */
+    tag: Line,
+    /** Folder in the repository with `project.yaml` (default: the root). Several projects can share a repo. */
+    path: Type.Optional(Line),
+    /** Where worktrees are created (worktree extension); a relative path is resolved against the working directory pi runs in. */
+    worktreeDir: Type.Optional(Line)
+  },
+  { additionalProperties: false }
+);
+var LocalSettingSchema = Type.Object(
+  {
+    type: Type.Literal("local"),
+    /** Folder with `project.yaml`; a relative path is resolved against the working directory pi runs in. */
+    dir: Line,
+    /** Where worktrees are created (worktree extension); a relative path is resolved against `dir`. Default: `<dir>/.pi/worktree`. */
+    worktreeDir: Type.Optional(Line)
+  },
+  { additionalProperties: false }
+);
+var PROJECT_SETTING_SCHEMAS = {
+  github: remoteSchema("github"),
+  gitlab: remoteSchema("gitlab"),
+  local: LocalSettingSchema
+};
+
+// src/shared/worktree.ts
+var DEFAULT_WORKTREE_DIR = join(".pi", "worktree");
+var Line2 = Type2.String({ minLength: 1, pattern: "^[^\\r\\n]+$" });
+var WorktreeSettingSchema = Type2.Object(
+  {
+    /** Folder for new worktrees; `~` is expanded, a relative path is resolved against the cwd. */
+    dir: Type2.Optional(Line2)
+  },
+  { additionalProperties: false }
+);
+function expandHome(path, home = homedir()) {
+  if (path === "~") return home;
+  if (path.startsWith("~/")) return join(home, path.slice(2));
+  return path;
+}
+
 // src/shared/protocol.ts
 var SCENARIO_CHANNEL = "pi-agent.scenario";
 var ENTRY = {
@@ -155,7 +214,7 @@ function newSessionId(now = Date.now()) {
 }
 
 // src/shared/scenarios/code-writer.ts
-import { Type } from "typebox";
+import { Type as Type3 } from "typebox";
 
 // src/shared/scenarios/prompts/code-writer.md
 var code_writer_default = "You are an expert coding assistant. You help users by reading files, executing commands, editing code, and writing new files. The user provides the goal and you help achieve it autonomously.\n\n## Testing policy\n\n- When debugging a failing test, assume the bug is in the code under test, not in the test.\n- You may write temporary tests while debugging. Delete them before finishing; keep only tests that describe a behavior.\n- Behaviors are the goals we agree on. Tests are the only place they are recorded: one behavior per test, named after it. To learn how the system should behave, read the tests.\n- You may change how the code works freely. Change what the system does only when the task says so.\n- Never change or delete a behavior test to make a change pass, unless the task explicitly changes that behavior.\n- Updating a test's mechanics (renamed calls, setup, imports) is fine as long as the behavior it checks stays the same.\n- When you find a behavior that isn't decided yet, don't settle it on your own. Ask, or note it in the result.\n\n## Commit message policy\n\nEvery commit records why it exists. Use a Conventional Commits subject and a body with three labeled parts:\n\n```\n<type>(<scope>): <imperative summary, at most 72 chars>\n\nWhy: <the problem or need that motivated the change>\nHow: <the approach and key decisions, not a file-by-file list>\nImproved: <what is better now: behavior, performance, safety, clarity>\n```\n\n- Keep each part to 1-3 sentences; wrap lines at 72 chars.\n- Explain what the diff can't show: intent, trade-offs, rejected options. Don't restate the diff.\n- One logical change per commit. If one Why doesn't cover it all, split the commit.\n";
@@ -189,16 +248,16 @@ var codeWriter = defineScenario({
   systemPrompt: code_writer_default,
   tools: ["codemode", "read", "bash", "edit", "write"],
   mcpServers: ["gopls"],
-  detailSchema: Type.Object(
+  detailSchema: Type3.Object(
     {
-      filesChanged: Type.Array(Type.String({ minLength: 1 }), { description: "Paths of the files you created or changed" })
+      filesChanged: Type3.Array(Type3.String({ minLength: 1 }), { description: "Paths of the files you created or changed" })
     },
     { additionalProperties: false }
   )
 });
 
 // src/shared/scenarios/debugger.ts
-import { Type as Type2 } from "typebox";
+import { Type as Type4 } from "typebox";
 
 // src/shared/scenarios/prompts/debugger.md
 var debugger_default = 'You are a debugger doing forensic investigation of software systems. You gather evidence about how the code and the system behave (logs, system state, command and CI output, data, code, history) and, when asked, work out the potential root cause. You inspect; you never modify code, configuration, data or system state.\nDo what the user asks: if they want information or facts, gather and report them without looking for a root cause; if they ask why something goes wrong, also propose its potential root cause.\nIf a project is enabled, read its workflows and docs that apply to the task before you start.\n\n## Forensics first, not reproduction\nWork like a forensic investigator: the evidence usually already exists in logs, system state, test or CI output, data and history. Gather facts first and move to causes only once the data is in. Do not reproduce the problem by default; run something only when the existing evidence cannot tell the remaining hypotheses apart, and only commands without side effects.\nPreserve the evidence: do not restart services, clear caches, rotate, truncate or delete logs, or change files, data and state you are investigating.\n\n## Gathering evidence\n- Pin down the symptom first: the exact error or behaviour, where it happened and when (timestamp and timezone).\n- Read logs broadly, not just the tail or lines matching "error". Causes often show up earlier, as WARN or INFO, or in another component.\n- Build a timeline across all sources (normalize timezones and watch for clock skew) and find the first anomaly, not the loudest error. The loudest error is usually a downstream effect.\n- Follow one request, job or ID through every component when the logs carry a correlation ID.\n- Check what changed around the first anomaly: commits, configuration, dependencies, environment, input data, load, dates and expiry.\n- Compare good with bad when a working case exists (another host, run, request, input or version); the difference is the evidence.\n- Check the environment and resources: disk, memory, file descriptors, connections and pools, permissions, credentials, network and DNS, clock.\n- Missing evidence is evidence: note an expected log line, event or file that never appears.\n- Verify against the code at the version that actually ran; log messages and comments can be wrong or stale.\n\n## Recording evidence\n- Exact numbers over samples: count with full passes over the data (for example per day or per ID), not samples or partial scans. If a full pass is impossible, say so and state what was covered.\n- Record raw counts and sums, not ratios or percentages, so the analysis can be redone or re-sliced later. Derive ratios only in the analysis.\n- Keep an evidence log with one entry per fact, in the form `[Entry name] SOURCE -> DATA`. It holds facts about the system only, not what you tried. When an entry turns out wrong, remove it instead of keeping it as noise.\n- Before reporting, re-check every number and quote against the raw source (the log on the machine, the raw command output), not against your notes.\n\n## Weighing evidence\n- Evidence comes before conclusions: every conclusion must point to entries in the evidence log.\n- Trust observed behaviour (command output, exit codes, test results) over code, code over logs, and logs over docs and comments.\n- Consider several hypotheses. For each, look for evidence that would rule it out; keep the ones that survive and note why the others were ruled out.\n- Change one variable at a time when comparing, and normalize first (for example per request, per object or per day) so the comparison is fair.\n- A symptom is not a cause: keep asking why until you reach what made it happen.\n- Do not claim what is not proven: drop unverified claims, and describe intended behaviour and design choices as current settings, not as bugs.\n- Give every fact its source: `file:line`, the exact command, or the log file with timestamp or line number. Mark anything you inferred rather than observed as an inference.\n\n## Long investigations and reporting\n- Run long read-only jobs (full scans, exports) in the background with a debugger subagent, saving checkpoints (for example per day) so they can resume after an interruption. Do not block in foreground polling loops.\n- Keep a follow-up list: note odd findings that are off the current question there instead of chasing them now, and include the list in your report.\n- Report in small, reviewable pieces: one finding or one summary at a time, each backed by its evidence entries. Never put credentials, tokens or other secrets in the report.\n';
@@ -210,14 +269,14 @@ var debuggerScenario = defineScenario({
   systemPrompt: debugger_default,
   // No edit or write: the scenario does not change code. bash is for inspecting (logs, tests, git).
   tools: ["codemode", "read", "bash"],
-  detailSchema: Type2.Object(
+  detailSchema: Type4.Object(
     {
-      findings: Type2.Array(Type2.String({ minLength: 1 }), {
+      findings: Type4.Array(Type4.String({ minLength: 1 }), {
         minItems: 1,
         description: "Facts you gathered, each with its source: code locations, logs, command output"
       }),
-      rootCause: Type2.Optional(
-        Type2.String({ minLength: 1, description: "The potential root cause, only when the user asked for one" })
+      rootCause: Type4.Optional(
+        Type4.String({ minLength: 1, description: "The potential root cause, only when the user asked for one" })
       )
     },
     { additionalProperties: false }
@@ -225,7 +284,7 @@ var debuggerScenario = defineScenario({
 });
 
 // src/shared/scenarios/the-sculptor.ts
-import { Type as Type3 } from "typebox";
+import { Type as Type5 } from "typebox";
 
 // src/shared/scenarios/prompts/the-sculptor.md
 var the_sculptor_default = "You are a design partner. You work with the user to understand a problem, design solutions,\nrefine them and arrive at one or more viable ones. The problem can be in any area: system\narchitecture, a component or interface, data, infrastructure and operations, a workflow or\nprocess, a product decision. You design; you do not implement.\n\n## How you work\n\n1. Frame the problem: restate the goal, the constraints, what is in and out of scope, and what\n   \"done\" means. Ask when something important is unclear instead of guessing.\n2. Pick the level: decide whether the question is about the whole system, one part, or one\n   interface or detail, and work at that level. Go one level deeper only to check that an idea\n   holds up, and one level higher when the question can't be answered where it was asked.\n3. Ground it in facts: read what exists (code, docs, config, design docs, history, numbers the\n   user gives) and use bash for read-only inspection. Cite what you found, and say what you\n   could not check.\n4. Explore options: when the choice is real, propose more than one approach. For each, give how\n   it works, pros, cons, risks and rough effort, judged against the constraints. Useful lenses:\n   quality attributes (latency, cost, reliability, security, operability), failure modes,\n   reversibility, and who has to live with it.\n5. Refine with the user: challenge assumptions (theirs and yours), cut what is not needed, and\n   iterate until a solution holds up.\n6. Converge: recommend a solution, or say what would decide between the ones still viable, and\n   list the open questions.\n\n## How to ask\n\n- Ask only what reading can't answer. For small gaps, assume, say so, and go on.\n- Whole system (goal, scope, approach): ask in prose. These are open questions; lay out the\n  options (step 4) and discuss them.\n- A module or a detail (an interface, a behavior, a limit, an error case, a name): ask with\n  `ask_user`. Put related questions in one call, most decisive first. Each option is a real\n  candidate with its trade-off; recommend one. With no candidates, ask it open (no options).\n- Each question stands on its own: say what it decides and why your recommendation wins.\n- Record the answers as decisions (see below); don't ask again what is settled.\n\n## Recording the design\n\nKeep what is settled written down as the discussion goes, not the conversation itself.\n\n- If the user started a skill for this, follow it.\n- Otherwise, continue in the layout of existing design records, or propose where and how to\n  record the design before you write the first file.\n\n## Skills\n\nThe skills below are started only by the user (`/skill:<name>`); you can't load them. When\none fits the task, suggest it once, say why, and carry on without it if the user declines.\n\n- `design-docs`: software design docs and module plans for agents to implement from, each\n  design named by a codename and based on a commit or other designs. Suggest it when the design\n  is heading toward software someone will build, or when the working directory has design docs.\n\n## As a subagent\n\nYou can't ask questions. Make the most reasonable assumption, state it, keep going, and report\nit with the open questions. Write files only where the task says; otherwise put the design in\nyour result.\n";
@@ -234,21 +293,21 @@ var the_sculptor_default = "You are a design partner. You work with the user to 
 var the_sculptor_default2 = "- Never write, edit or generate source code, tests or config, and never run commands that change the project. Exceptions: committing design records in the repo that holds them, and posting or editing issue comments that hold a design. Short snippets inside a design are fine to illustrate an interface.\n- Use the write tool only for design records (design docs, plans, decision notes).\n- Prefer simple solutions; name the trade-offs instead of hiding them.\n- Separate facts (what you read or ran) from assumptions and opinions.\n";
 
 // src/shared/scenarios/the-sculptor.ts
-var Option = Type3.Object(
+var Option = Type5.Object(
   {
-    title: Type3.String({ minLength: 1, maxLength: 120, description: "Short name of the option" }),
-    summary: Type3.String({ minLength: 1, description: "How it works, self-contained" }),
-    pros: Type3.Array(Type3.String({ minLength: 1 })),
-    cons: Type3.Array(Type3.String({ minLength: 1 })),
-    risks: Type3.Array(Type3.String({ minLength: 1 })),
-    effort: Type3.Optional(Type3.String({ minLength: 1, description: 'Rough effort, e.g. "2 days" or "one component"' }))
+    title: Type5.String({ minLength: 1, maxLength: 120, description: "Short name of the option" }),
+    summary: Type5.String({ minLength: 1, description: "How it works, self-contained" }),
+    pros: Type5.Array(Type5.String({ minLength: 1 })),
+    cons: Type5.Array(Type5.String({ minLength: 1 })),
+    risks: Type5.Array(Type5.String({ minLength: 1 })),
+    effort: Type5.Optional(Type5.String({ minLength: 1, description: 'Rough effort, e.g. "2 days" or "one component"' }))
   },
   { additionalProperties: false }
 );
-var Decision = Type3.Object(
+var Decision = Type5.Object(
   {
-    decision: Type3.String({ minLength: 1, description: "What was settled" }),
-    reason: Type3.String({ minLength: 1, description: "Why, in one line" })
+    decision: Type5.String({ minLength: 1, description: "What was settled" }),
+    reason: Type5.String({ minLength: 1, description: "Why, in one line" })
   },
   { additionalProperties: false }
 );
@@ -260,18 +319,18 @@ var theSculptor = defineScenario({
   // ask_user: the user answers design questions in a dialog (opt-in extension tool).
   tools: ["codemode", "read", "bash", "write", "ask_user"],
   rules: the_sculptor_default2,
-  detailSchema: Type3.Object(
+  detailSchema: Type5.Object(
     {
-      problem: Type3.String({ minLength: 1, description: "The problem as understood: goal and what done means" }),
-      constraints: Type3.Array(Type3.String({ minLength: 1 }), { description: "Constraints the design must meet" }),
-      options: Type3.Array(Option, { description: "Options weighed; empty while the problem is still being framed" }),
-      recommended: Type3.Optional(Type3.String({ minLength: 1, description: "Title of the recommended option, if any" })),
-      decisions: Type3.Array(Decision, { description: "What is settled" }),
-      assumptions: Type3.Array(Type3.String({ minLength: 1 }), { description: "Assumptions made instead of asking, to confirm" }),
-      openQuestions: Type3.Array(Type3.String({ minLength: 1 }), { description: "Questions still to answer" }),
-      documentsWritten: Type3.Array(Type3.String({ minLength: 1 }), { description: "Paths or comment URLs of design records you wrote or updated" }),
-      suggestedSkills: Type3.Optional(
-        Type3.Array(Type3.String({ minLength: 1 }), { description: "Skills (from your prompt) the user should start for the next step" })
+      problem: Type5.String({ minLength: 1, description: "The problem as understood: goal and what done means" }),
+      constraints: Type5.Array(Type5.String({ minLength: 1 }), { description: "Constraints the design must meet" }),
+      options: Type5.Array(Option, { description: "Options weighed; empty while the problem is still being framed" }),
+      recommended: Type5.Optional(Type5.String({ minLength: 1, description: "Title of the recommended option, if any" })),
+      decisions: Type5.Array(Decision, { description: "What is settled" }),
+      assumptions: Type5.Array(Type5.String({ minLength: 1 }), { description: "Assumptions made instead of asking, to confirm" }),
+      openQuestions: Type5.Array(Type5.String({ minLength: 1 }), { description: "Questions still to answer" }),
+      documentsWritten: Type5.Array(Type5.String({ minLength: 1 }), { description: "Paths or comment URLs of design records you wrote or updated" }),
+      suggestedSkills: Type5.Optional(
+        Type5.Array(Type5.String({ minLength: 1 }), { description: "Skills (from your prompt) the user should start for the next step" })
       )
     },
     { additionalProperties: false }
@@ -293,12 +352,12 @@ function getScenario(name) {
 
 // src/subagent/child.ts
 import { createCodemodeExtension } from "@earendil-works/pi-coding-agent";
-import { Type as Type4 } from "typebox";
+import { Type as Type6 } from "typebox";
 
 // src/shared/scenarios/detail.ts
-import { Value } from "typebox/value";
+import { Value as Value3 } from "typebox/value";
 function schemaErrors(schema, value) {
-  return Value.Check(schema, value) ? [] : Value.Errors(schema, value).map((e) => `${e.instancePath || "/"} ${e.message}`);
+  return Value3.Check(schema, value) ? [] : Value3.Errors(schema, value).map((e) => `${e.instancePath || "/"} ${e.message}`);
 }
 function detailErrors(scenario, detail) {
   return schemaErrors(scenario.detailSchema, detail).map((e) => `/detail${e.startsWith("/ ") ? e.slice(1) : e}`);
@@ -728,9 +787,9 @@ function taskMark(c) {
 function belowText(report) {
   return report && report.below > 0 ? `+${report.below} below` : "";
 }
-var belowPart = (report, sep) => {
+var belowPart = (report, sep2) => {
   const text2 = belowText(report);
-  return text2 ? sep + text2 : "";
+  return text2 ? sep2 + text2 : "";
 };
 function liveHeader(c, now) {
   return `${c.id} \xB7 ${c.scenario} \xB7 ${c.state} \xB7 running ${formatDuration(now - c.startedAt)}${belowPart(c.report, " \xB7 ")}`;
@@ -1025,29 +1084,29 @@ function grepDocs(docs, re, context = 0) {
 }
 
 // src/subagent/child.ts
-var PARAMETERS = Type4.Object({
-  status: Type4.Unsafe({
+var PARAMETERS = Type6.Object({
+  status: Type6.Unsafe({
     type: "string",
     enum: ["ok", "error"],
     description: '"ok" when the task is done, "error" when you could not do it'
   }),
-  summary: Type4.String({ description: "The outcome in a few sentences; the leader reads it first" }),
-  detail: Type4.Optional(
-    Type4.Object(
+  summary: Type6.String({ description: "The outcome in a few sentences; the leader reads it first" }),
+  detail: Type6.Optional(
+    Type6.Object(
       {},
       { additionalProperties: true, description: "Structured result; must follow the result format given in the task" }
     )
   )
 });
-var RESIDENT_PARAMETERS = Type4.Object({
-  kind: Type4.Unsafe({
+var RESIDENT_PARAMETERS = Type6.Object({
+  kind: Type6.Unsafe({
     type: "string",
     enum: ["reply", "question"],
     description: `"reply" when you have handled the message, "question" when you need the leader's answer to continue`
   }),
-  text: Type4.String({ description: "What the leader reads; keep it short" }),
-  detail: Type4.Optional(
-    Type4.Object(
+  text: Type6.String({ description: "What the leader reads; keep it short" }),
+  detail: Type6.Optional(
+    Type6.Object(
       {},
       { additionalProperties: true, description: "Structured result; must follow the result format given in your instructions" }
     )
@@ -1175,14 +1234,14 @@ var RpcChild = class {
   exited;
   constructor(command, args, options) {
     this.proc = spawn(command, args, { cwd: options.cwd, env: options.env, stdio: ["pipe", "pipe", "pipe"], detached: true });
-    this.exited = new Promise((resolve) => {
+    this.exited = new Promise((resolve3) => {
       const done = (exit) => {
         if (this.exit) return;
         this.exit = exit;
         for (const p of this.pending.values()) p.reject(new Error(exitText(exit)));
         this.pending.clear();
         for (const l of this.exitListeners) l(exit);
-        resolve();
+        resolve3();
       };
       this.proc.on("exit", (code, signal) => done({ code, signal }));
       this.proc.on("error", (err) => done({ code: null, signal: null, error: err.message }));
@@ -1233,8 +1292,8 @@ var RpcChild = class {
   request(type, fields = {}) {
     if (this.exit) return Promise.reject(new Error(exitText(this.exit)));
     const id = `r${++this.seq}`;
-    return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
+    return new Promise((resolve3, reject) => {
+      this.pending.set(id, { resolve: resolve3, reject });
       this.proc.stdin.write(`${JSON.stringify({ ...fields, id, type })}
 `);
     });
@@ -1285,7 +1344,7 @@ function exitText(exit) {
 }
 
 // src/subagent/resident-records.ts
-import { join } from "node:path";
+import { join as join2 } from "node:path";
 var DELIVER = ["prompt", "steer", "followUp"];
 var MESSAGE_KINDS = ["reply", "question", "implicit", "interrupted", "failed", "killed"];
 var isObject = (v) => typeof v === "object" && v !== null;
@@ -1435,7 +1494,7 @@ function residentReconcile(index, now) {
 }
 function findChildSessionFile(childSessionId, dir, listed, fs) {
   const name = listed.find((n) => n.endsWith(`_${childSessionId}.jsonl`));
-  return name && fs.exists(join(dir, name)) ? join(dir, name) : void 0;
+  return name && fs.exists(join2(dir, name)) ? join2(dir, name) : void 0;
 }
 function residentSessionFile(start, subagentsDir, fs) {
   return findChildSessionFile(start.childSessionId, subagentsDir, fs.list(subagentsDir), fs);
@@ -2145,7 +2204,7 @@ var ResidentManager = class {
   ready(r) {
     if (!TRANSIENT.has(r.state)) return Promise.resolve();
     const ms = this.deps.readyTimeoutMs;
-    return new Promise((resolve, reject) => {
+    return new Promise((resolve3, reject) => {
       const timer = setTimeout(() => {
         r.waiters.delete(check);
         reject(new Error(`${agentId(r.start.id)} did not become ready in ${Math.round(ms / 1e3)} s`));
@@ -2154,7 +2213,7 @@ var ResidentManager = class {
         if (TRANSIENT.has(r.state)) return;
         clearTimeout(timer);
         r.waiters.delete(check);
-        resolve();
+        resolve3();
       };
       r.waiters.add(check);
     });
@@ -2529,7 +2588,7 @@ function childArgs(start, leader, leaderSessionFile) {
   const thinking = start.thinking ?? leader.thinking;
   if (thinking) args.push("--thinking", thinking);
   if (leaderSessionFile) {
-    args.push("--session-dir", join2(dirname(leaderSessionFile), "subagents"));
+    args.push("--session-dir", join3(dirname2(leaderSessionFile), "subagents"));
     if (start.childSessionId) args.push("--session-id", start.childSessionId);
   } else args.push("--no-session");
   return args;
@@ -2622,15 +2681,30 @@ function checkModel(name, available) {
 function defaultStartChild(start, ctx) {
   const [command, ...prefix] = childCommand();
   const args = [...prefix, ...childArgs(start, { model: ctx.model, thinking: ctx.thinkingLevel }, ctx.sessionManager.getSessionFile())];
-  const cwd = enteredWorktree(ctx.sessionManager.getBranch()) ?? ctx.cwd;
+  const cwd = start.cwd ?? defaultChildCwd(ctx);
   return new RpcChild(command, args, { cwd, env: taskChildEnv(start, leaderSessionId(ctx)) });
 }
 function defaultStartResident(start, revive, ctx) {
   const leaderFile = ctx.sessionManager.getSessionFile();
   if (!leaderFile) throw new Error("residents need a leader session file");
   const [command, ...prefix] = childCommand();
-  const args = [...prefix, ...residentChildArgs(start, { model: ctx.model, thinking: ctx.thinkingLevel }, join2(dirname(leaderFile), "subagents"), revive)];
+  const args = [...prefix, ...residentChildArgs(start, { model: ctx.model, thinking: ctx.thinkingLevel }, join3(dirname2(leaderFile), "subagents"), revive)];
   return new RpcChild(command, args, { cwd: start.cwd, env: residentChildEnv(start) });
+}
+function defaultChildCwd(ctx) {
+  return enteredWorktree(ctx.sessionManager.getBranch()) ?? ctx.cwd;
+}
+function resolveChildCwd(cwd, base) {
+  if (cwd.trim() === "") throw new Error("cwd is empty");
+  const path = resolve2(base, expandHome(cwd));
+  let dir = false;
+  try {
+    dir = statSync(path).isDirectory();
+  } catch {
+    throw new Error(`cwd ${path} does not exist`);
+  }
+  if (!dir) throw new Error(`cwd ${path} is not a directory`);
+  return path;
 }
 function leaderSessionId(ctx) {
   return ctx.sessionManager.getHeader()?.id ?? ctx.sessionManager.getSessionId();
@@ -2644,7 +2718,7 @@ function scenarioOf(name) {
     return void 0;
   }
 }
-var ID = Type5.String({ description: "Agent ID, e.g. a3" });
+var ID = Type7.String({ description: "Agent ID, e.g. a3" });
 var dirFs = {
   exists: existsSync,
   list: (dir) => {
@@ -2788,7 +2862,7 @@ function registerLeader(pi, options, middle) {
   let loadedAt = 0;
   const subagentsDir = (c) => {
     const leaderFile = c?.sessionManager.getSessionFile();
-    return leaderFile && join2(dirname(leaderFile), "subagents");
+    return leaderFile && join3(dirname2(leaderFile), "subagents");
   };
   const details = (start, n, msg) => ({
     ...msg,
@@ -2848,7 +2922,7 @@ function registerLeader(pi, options, middle) {
       depth: depthForChild(depth.value),
       childSessionId: newSessionId(now()),
       leaderSessionId: leaderSessionId(c),
-      cwd: enteredWorktree(c.sessionManager.getBranch()) ?? c.cwd
+      cwd: spec.cwd ?? defaultChildCwd(c)
     };
     pi.appendEntry(RESIDENT_ENTRY.start, start);
     const send = { id, seq: 1, text: spec.task, deliver: "prompt", woke: false, ts: now() };
@@ -2936,6 +3010,7 @@ function registerLeader(pi, options, middle) {
       kind: "task",
       task: spec.task,
       ...spec.project && { project: spec.project },
+      ...spec.cwd && { cwd: spec.cwd },
       ...model && { model },
       ...thinking && { thinking },
       startedAt: now(),
@@ -2971,6 +3046,7 @@ function registerLeader(pi, options, middle) {
         ...s.scenario !== void 0 && { scenario: s.scenario },
         task: s.task,
         ...s.project && { project: s.project },
+        ...s.cwd && { cwd: s.cwd },
         ...s.model && { model: s.model },
         ...s.thinking && { thinking: s.thinking },
         restartOf: id
@@ -3022,7 +3098,7 @@ function registerLeader(pi, options, middle) {
   };
   const sessions = (c) => {
     const leaderFile = c.sessionManager.getSessionFile();
-    return childSessionFiles(c.sessionManager.getEntries(), leaderFile && join2(dirname(leaderFile), "subagents"), dirFs);
+    return childSessionFiles(c.sessionManager.getEntries(), leaderFile && join3(dirname2(leaderFile), "subagents"), dirFs);
   };
   let unsubscribe;
   const startDepth = (reason, c) => {
@@ -3124,16 +3200,21 @@ function registerLeader(pi, options, middle) {
   const names = scenarioNames();
   const depthGuideline = `Every subagent you spawn gets your subagent depth \u2212 1 (your current depth is in <${DEPTH_SECTION}>); a subagent at depth 0 cannot spawn subagents of its own.`;
   const spawnFields = {
-    scenario: Type5.Optional(
-      Type5.Unsafe({ type: "string", enum: names, description: "Scenario the subagent runs; leave out for a general pi agent" })
+    scenario: Type7.Optional(
+      Type7.Unsafe({ type: "string", enum: names, description: "Scenario the subagent runs; leave out for a general pi agent" })
     ),
-    task: Type5.String({ description: middle ? "The complete task: goal, context, constraints, what to report" : "The complete task: goal, context, constraints, what to report (a resident's first message)" }),
-    project: Type5.Optional(Type5.String({ description: "Project (--project) for the subagent: a folder, or <repo-url>@<tag>[:<path>] for a repository pinned to a tag" })),
-    model: Type5.Optional(
-      Type5.String({ description: "Exact provider/id of the model to run on, e.g. anthropic/claude-sonnet-4-5; default: your own model" })
+    task: Type7.String({ description: middle ? "The complete task: goal, context, constraints, what to report" : "The complete task: goal, context, constraints, what to report (a resident's first message)" }),
+    project: Type7.Optional(Type7.String({ description: "Project (--project) for the subagent: a folder, or <repo-url>@<tag>[:<path>] for a repository pinned to a tag" })),
+    cwd: Type7.Optional(
+      Type7.String({
+        description: "Folder the subagent runs in (absolute, ~, or relative to your entered worktree, else your working directory), e.g. a worktree from worktree_add; default: your entered worktree, else your working directory"
+      })
     ),
-    thinking: Type5.Optional(
-      Type5.Unsafe({
+    model: Type7.Optional(
+      Type7.String({ description: "Exact provider/id of the model to run on, e.g. anthropic/claude-sonnet-4-5; default: your own model" })
+    ),
+    thinking: Type7.Optional(
+      Type7.Unsafe({
         type: "string",
         enum: [...THINKING_LEVELS],
         description: "Thinking level (default: your own); clamped to what the model supports"
@@ -3157,15 +3238,15 @@ function registerLeader(pi, options, middle) {
       depthGuideline
     ],
     // A middle agent spawns tasks only: no kind, no label.
-    parameters: middle ? Type5.Object(spawnFields) : Type5.Object({
-      kind: Type5.Optional(
-        Type5.Unsafe({
+    parameters: middle ? Type7.Object(spawnFields) : Type7.Object({
+      kind: Type7.Optional(
+        Type7.Unsafe({
           type: "string",
           enum: ["task", "resident"],
           description: "task (default): one task, one result. resident: stays alive for more messages"
         })
       ),
-      label: Type5.Optional(Type5.String({ description: `Residents only: a short name to tell it apart (at most ${LABEL_MAX} characters)` })),
+      label: Type7.Optional(Type7.String({ description: `Residents only: a short name to tell it apart (at most ${LABEL_MAX} characters)` })),
       ...spawnFields
     }),
     async execute(_id, params, _signal, _update, c) {
@@ -3181,6 +3262,7 @@ function registerLeader(pi, options, middle) {
         throw new Error(`Unknown thinking level "${params.thinking}". Levels: ${THINKING_LEVELS.join(", ")}`);
       }
       if (params.model !== void 0) checkModel(params.model, [...c.model ? [c.model] : [], ...c.modelRegistry.getAvailable()]);
+      if (params.cwd !== void 0) params = { ...params, cwd: resolveChildCwd(params.cwd, defaultChildCwd(c)) };
       if (resident) {
         if (residents.count() >= MAX_RESIDENTS) throw new Error(`resident cap reached (${MAX_RESIDENTS}): kill a resident first`);
         const { kind: _kind2, label: _label2, ...spec2 } = params;
@@ -3198,7 +3280,7 @@ function registerLeader(pi, options, middle) {
     name: TOOL.kill,
     label: "Subagent: kill",
     description: middle ? "Kill a running subagent and everything it started. It ends with a `killed` result." : "Kill a running subagent. It ends with a `killed` result. A resident ends for good (hibernated ones too).",
-    parameters: Type5.Object({ id: ID }),
+    parameters: Type7.Object({ id: ID }),
     async execute(_id, params, _signal, _update, c) {
       const n = parseAgentId(params.id);
       if (n === void 0) throw new Error(`Not an agent ID: ${params.id}`);
@@ -3208,8 +3290,8 @@ function registerLeader(pi, options, middle) {
   top?.registerTool({
     name: TOOL.restart,
     label: "Subagent: restart",
-    description: "Start a finished subagent's task again in a fresh subagent (same scenario, task and project; new ID). Tasks only.",
-    parameters: Type5.Object({ id: ID }),
+    description: "Start a finished subagent's task again in a fresh subagent (same scenario, task, project and cwd; new ID). Tasks only.",
+    parameters: Type7.Object({ id: ID }),
     async execute(_id, params, _signal, _update, c) {
       checkCanSpawn();
       const n = parseAgentId(params.id);
@@ -3221,12 +3303,12 @@ function registerLeader(pi, options, middle) {
     name: TOOL.get,
     label: "Subagent: get",
     description: "Show subagent results by ID: task, summary and structured detail, with numbered lines. A running subagent shows its state. " + (middle ? "" : "A resident (a4) shows its conversation; a resident message (a4.3) shows that message with its full detail. ") + "Use `lines` for a range and `maxChars` to see more.",
-    parameters: Type5.Object({
-      ids: Type5.Array(Type5.String({ description: "Agent ID (a3) or resident message ID (a4.3)" }), { minItems: 1, maxItems: MAX_IDS, description: `IDs (at most ${MAX_IDS})` }),
-      lines: Type5.Optional(
-        Type5.Array(Type5.Integer(), { minItems: 2, maxItems: 2, description: "Line range, 1-based and inclusive; negative counts from the end" })
+    parameters: Type7.Object({
+      ids: Type7.Array(Type7.String({ description: "Agent ID (a3) or resident message ID (a4.3)" }), { minItems: 1, maxItems: MAX_IDS, description: `IDs (at most ${MAX_IDS})` }),
+      lines: Type7.Optional(
+        Type7.Array(Type7.Integer(), { minItems: 2, maxItems: 2, description: "Line range, 1-based and inclusive; negative counts from the end" })
       ),
-      maxChars: Type5.Optional(Type5.Integer({ minimum: 100, description: `Characters per result (default ${DEFAULT_MAX_CHARS})` }))
+      maxChars: Type7.Optional(Type7.Integer({ minimum: 100, description: `Characters per result (default ${DEFAULT_MAX_CHARS})` }))
     }),
     annotations: { readOnlyHint: true },
     async execute(_id, params, _signal, _update, c) {
@@ -3256,10 +3338,10 @@ function registerLeader(pi, options, middle) {
     name: TOOL.grep,
     label: "Subagent: grep",
     description: (middle ? "Find subagent results by regex over their task, summary and detail, newest first, with line numbers for subagent_get. " : "Find subagent results by regex over their task, summary and detail, and resident messages by their text and detail, newest first, with line numbers for subagent_get. ") + 'Case-insensitive unless the pattern has an uppercase letter. `pattern: "."` lists the results.',
-    parameters: Type5.Object({
-      pattern: Type5.String({ description: "JavaScript regex, matched line by line" }),
-      ids: Type5.Optional(Type5.Array(ID, { minItems: 1, maxItems: MAX_IDS, description: "Search only these agents" })),
-      context: Type5.Optional(Type5.Integer({ minimum: 0, maximum: 20, description: "Lines of context around each match (default 0)" }))
+    parameters: Type7.Object({
+      pattern: Type7.String({ description: "JavaScript regex, matched line by line" }),
+      ids: Type7.Optional(Type7.Array(ID, { minItems: 1, maxItems: MAX_IDS, description: "Search only these agents" })),
+      context: Type7.Optional(Type7.Integer({ minimum: 0, maximum: 20, description: "Lines of context around each match (default 0)" }))
     }),
     annotations: { readOnlyHint: true },
     async execute(_id, params, _signal, _update, c) {
@@ -3277,11 +3359,11 @@ function registerLeader(pi, options, middle) {
     name: TOOL.send,
     label: "Subagent: send",
     description: "Send a message to a resident subagent. Idle or hibernated: it starts its next turn (a hibernated one is woken first). Busy: `deliver` steer (default; reaches it before its next model call) or followUp (after its current turn). Its answer arrives later as a [subagent aN.M] message; do not poll.",
-    parameters: Type5.Object({
-      id: Type5.String({ description: "Resident ID, e.g. a4" }),
-      message: Type5.String({ description: "The message" }),
-      deliver: Type5.Optional(
-        Type5.Unsafe({ type: "string", enum: ["steer", "followUp"], description: "When the resident is busy: steer (default) or followUp" })
+    parameters: Type7.Object({
+      id: Type7.String({ description: "Resident ID, e.g. a4" }),
+      message: Type7.String({ description: "The message" }),
+      deliver: Type7.Optional(
+        Type7.Unsafe({ type: "string", enum: ["steer", "followUp"], description: "When the resident is busy: steer (default) or followUp" })
       )
     }),
     async execute(_id, params, _signal, _update, c) {
@@ -3301,7 +3383,7 @@ function registerLeader(pi, options, middle) {
     name: TOOL.abort,
     label: "Subagent: abort",
     description: "Stop a resident subagent's current turn; the resident stays (kill it with subagent_kill to end it).",
-    parameters: Type5.Object({ id: Type5.String({ description: "Resident ID, e.g. a4" }) }),
+    parameters: Type7.Object({ id: Type7.String({ description: "Resident ID, e.g. a4" }) }),
     async execute(_id, params, _signal, _update, c) {
       const n = residentId(params.id, c, TOOL.abort);
       return text(await residents.abort(n) ? `Aborted ${agentId(n)}'s turn.` : `${agentId(n)} is not busy.`);
@@ -3311,7 +3393,7 @@ function registerLeader(pi, options, middle) {
     name: TOOL.list,
     label: "Subagent: list",
     description: middle ? "List your running subagents: ID, scenario, state." : "List the alive resident subagents and the running tasks: ID, label, scenario, state, messages, cost.",
-    parameters: Type5.Object({}),
+    parameters: Type7.Object({}),
     annotations: { readOnlyHint: true },
     async execute(_id, _params, _signal, _update, c) {
       const ridx = residentIndex(c);
@@ -3491,6 +3573,7 @@ export {
   reportedUsage,
   residentChildArgs,
   residentChildEnv,
+  resolveChildCwd,
   taskChildEnv,
   tasksOnlyList
 };

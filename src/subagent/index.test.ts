@@ -3,9 +3,10 @@ import assert from "node:assert/strict";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { makeSession as makeHarnessSession, type TestSessionOptions } from "../tool-ref/test-harness.ts";
-import subagent, { checkModel, childArgs, childCommand, type SubagentOptions } from "./index.ts";
+import subagent, { checkModel, childArgs, childCommand, resolveChildCwd, type SubagentOptions } from "./index.ts";
 import { ENTRY, SUBAGENT_COMMAND_ENV, SUBTREE_STATUS_KEY, type ResultDetails, type StartRecord } from "./protocol.ts";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { SUBAGENT_SESSIONS_CHANNEL, type SubagentSession, type SubagentSessionsRequest } from "../shared/protocol.ts";
 import { FakeChild } from "./test-child.ts";
@@ -193,6 +194,45 @@ test("restart: a fresh child with a new ID, the same task, and restartOf", async
     ],
   );
   session.dispose();
+});
+
+test("cwd: recorded absolute, kept by a restart; a missing folder is refused", async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "subagent-cwd-")));
+  mkdirSync(join(dir, "wt"));
+  const { session, faux, children, starts } = await makeSession();
+  faux.setResponses([
+    call("subagent_spawn", { task: "in wt", cwd: join(dir, "wt") }, "s1"),
+    call("subagent_spawn", { task: "nowhere", cwd: join(dir, "missing") }, "s2"),
+    fauxAssistantMessage(fauxText("ok")),
+  ]);
+  await session.prompt("go");
+  const refused = session.messages.filter((m: any) => m.role === "toolResult").at(-1) as any;
+  assert.equal(refused.isError, true);
+  assert.match(refused.content[0].text, /does not exist/);
+  faux.setResponses([fauxAssistantMessage(fauxText("hm"))]);
+  children.get(1)!.exitNow({ code: 1, signal: null });
+  await until(() => faux.getPendingResponseCount() === 0);
+  await new Promise((r) => setTimeout(r, 50));
+  faux.setResponses([call("subagent_restart", { id: "a1" }, "r1"), fauxAssistantMessage(fauxText("restarted"))]);
+  await session.prompt("again");
+  assert.deepEqual(
+    starts.map((s) => [s.id, s.cwd]),
+    [
+      [1, join(dir, "wt")],
+      [2, join(dir, "wt")],
+    ],
+  );
+  session.dispose();
+});
+
+test("resolveChildCwd: ~ and relative paths, files refused", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "subagent-cwd-")));
+  mkdirSync(join(dir, "a"));
+  writeFileSync(join(dir, "f"), "");
+  assert.equal(resolveChildCwd("a", dir), join(dir, "a"));
+  assert.equal(resolveChildCwd(dir, "/elsewhere"), dir);
+  assert.throws(() => resolveChildCwd("f", dir), /not a directory/);
+  assert.throws(() => resolveChildCwd(" ", dir), /empty/);
 });
 
 test("/agent restart by the user: a notice in context without a turn; the result says restart and user", async () => {

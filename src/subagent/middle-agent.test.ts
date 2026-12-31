@@ -125,7 +125,7 @@ test("a middle agent's subagent_spawn takes no kind and no label, and speaks of 
   const f = fakePi();
   subagent(f.pi, { child: true, env: { PI_AGENT_DEPTH: "2" } });
   const spawn = f.tools.get("subagent_spawn");
-  assert.deepEqual(Object.keys(spawn.parameters.properties), ["scenario", "task", "project", "model", "thinking"]);
+  assert.deepEqual(Object.keys(spawn.parameters.properties), ["scenario", "task", "project", "cwd", "model", "thinking"]);
   assert.doesNotMatch(spawn.description + spawn.promptGuidelines.join("\n"), /resident/);
   for (const name of ["subagent_kill", "subagent_get", "subagent_grep", "subagent_list"]) assert.doesNotMatch(f.tools.get(name).description, /resident/, name);
 });

@@ -1,9 +1,10 @@
-import { existsSync, readdirSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readdirSync, statSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { Usage } from "@earendil-works/pi-ai";
 import { Type, type TSchema } from "typebox";
 import { footerSessionStart, setFooterPart } from "../shared/footer.ts";
+import { expandHome } from "../shared/worktree.ts";
 import { abortSession } from "../shared/abort.ts";
 import { SCENARIO_CHANNEL, type ScenarioSelected, SUBAGENT_SESSIONS_CHANNEL, type SubagentSession, type SubagentSessionsRequest } from "../shared/protocol.ts";
 import { newSessionId, PARENT_AGENT_ENV, PARENT_SESSION_ENV, parentLinkEnv } from "../shared/parent-link.ts";
@@ -384,8 +385,8 @@ export function checkModel(name: string, available: readonly { provider: string;
 function defaultStartChild(start: StartRecord, ctx: ExtensionContext): ChildHandle {
   const [command, ...prefix] = childCommand();
   const args = [...prefix, ...childArgs(start, { model: ctx.model, thinking: ctx.thinkingLevel }, ctx.sessionManager.getSessionFile())];
-  // In the leader's entered worktree, if any (the worktree extension keeps ctx.cwd unchanged).
-  const cwd = enteredWorktree(ctx.sessionManager.getBranch() as unknown as EntryLike[]) ?? ctx.cwd;
+  // The chosen folder, else the leader's entered worktree, if any (the worktree extension keeps ctx.cwd unchanged).
+  const cwd = start.cwd ?? defaultChildCwd(ctx);
   return new RpcChild(command!, args, { cwd, env: taskChildEnv(start, leaderSessionId(ctx)) });
 }
 
@@ -396,6 +397,28 @@ function defaultStartResident(start: ResidentStartRecord, revive: { file: string
   const args = [...prefix, ...residentChildArgs(start, { model: ctx.model, thinking: ctx.thinkingLevel }, join(dirname(leaderFile), "subagents"), revive)];
   // The recorded cwd, also on revive: the resident keeps working where it started.
   return new RpcChild(command!, args, { cwd: start.cwd, env: residentChildEnv(start) });
+}
+
+/** Where a child runs without a chosen `cwd`: the leader's entered worktree, else its cwd. */
+function defaultChildCwd(ctx: ExtensionContext): string {
+  return enteredWorktree(ctx.sessionManager.getBranch() as unknown as EntryLike[]) ?? ctx.cwd;
+}
+
+/**
+ * The absolute folder for a spawn's `cwd` (`~` expanded, relative to where the child would run
+ * without it). Throws unless it is an existing directory.
+ */
+export function resolveChildCwd(cwd: string, base: string): string {
+  if (cwd.trim() === "") throw new Error("cwd is empty");
+  const path = resolve(base, expandHome(cwd));
+  let dir = false;
+  try {
+    dir = statSync(path).isDirectory();
+  } catch {
+    throw new Error(`cwd ${path} does not exist`);
+  }
+  if (!dir) throw new Error(`cwd ${path} is not a directory`);
+  return path;
 }
 
 /** The leader's session ID: its header's, as session-upload uses. */
@@ -714,7 +737,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
   /** Records and starts a resident; its first message is recorded as send #1 (`prompt`). */
   const spawnResident = (
     c: ExtensionContext,
-    spec: { scenario?: string; task: string; label?: string; project?: string; model?: string; thinking?: ThinkingLevel },
+    spec: { scenario?: string; task: string; label?: string; project?: string; cwd?: string; model?: string; thinking?: ThinkingLevel },
   ): number => {
     ctx = c;
     const id = nextId++;
@@ -733,7 +756,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
       depth: depthForChild(depth.value),
       childSessionId: newSessionId(now()),
       leaderSessionId: leaderSessionId(c),
-      cwd: enteredWorktree(c.sessionManager.getBranch() as unknown as EntryLike[]) ?? c.cwd,
+      cwd: spec.cwd ?? defaultChildCwd(c),
     };
     pi.appendEntry(RESIDENT_ENTRY.start, start);
     const send: ResidentSendRecord = { id, seq: 1, text: spec.task, deliver: "prompt", woke: false, ts: now() };
@@ -840,7 +863,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
   /** Records and starts a child. */
   const spawn = (
     c: ExtensionContext,
-    spec: { scenario?: string; task: string; project?: string; model?: string; thinking?: ThinkingLevel; restartOf?: number },
+    spec: { scenario?: string; task: string; project?: string; cwd?: string; model?: string; thinking?: ThinkingLevel; restartOf?: number },
     startedBy: StartedBy,
   ): number => {
     ctx = c;
@@ -854,6 +877,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
       kind: "task",
       task: spec.task,
       ...(spec.project && { project: spec.project }),
+      ...(spec.cwd && { cwd: spec.cwd }),
       ...(model && { model }),
       ...(thinking && { thinking }),
       startedAt: now(),
@@ -893,6 +917,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
         ...(s.scenario !== undefined && { scenario: s.scenario }),
         task: s.task,
         ...(s.project && { project: s.project }),
+        ...(s.cwd && { cwd: s.cwd }),
         ...(s.model && { model: s.model }),
         ...(s.thinking && { thinking: s.thinking }),
         restartOf: id,
@@ -1102,6 +1127,12 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
     ),
     task: Type.String({ description: middle ? "The complete task: goal, context, constraints, what to report" : "The complete task: goal, context, constraints, what to report (a resident's first message)" }),
     project: Type.Optional(Type.String({ description: "Project (--project) for the subagent: a folder, or <repo-url>@<tag>[:<path>] for a repository pinned to a tag" })),
+    cwd: Type.Optional(
+      Type.String({
+        description:
+          "Folder the subagent runs in (absolute, ~, or relative to your entered worktree, else your working directory), e.g. a worktree from worktree_add; default: your entered worktree, else your working directory",
+      }),
+    ),
     model: Type.Optional(
       Type.String({ description: "Exact provider/id of the model to run on, e.g. anthropic/claude-sonnet-4-5; default: your own model" }),
     ),
@@ -1155,7 +1186,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
         }),
     async execute(
       _id,
-      params: { kind?: "task" | "resident"; label?: string; scenario?: string; task: string; project?: string; model?: string; thinking?: ThinkingLevel },
+      params: { kind?: "task" | "resident"; label?: string; scenario?: string; task: string; project?: string; cwd?: string; model?: string; thinking?: ThinkingLevel },
       _signal,
       _update,
       c,
@@ -1174,6 +1205,8 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
       }
       // Models with credentials, and the leader's own (it runs, also when not listed there).
       if (params.model !== undefined) checkModel(params.model, [...(c.model ? [c.model] : []), ...c.modelRegistry.getAvailable()]);
+      // Absolute in the record, so a restart or revive runs in the same folder.
+      if (params.cwd !== undefined) params = { ...params, cwd: resolveChildCwd(params.cwd, defaultChildCwd(c)) };
       if (resident) {
         // Checked before anything is recorded (the manager checks again).
         if (residents.count() >= MAX_RESIDENTS) throw new Error(`resident cap reached (${MAX_RESIDENTS}): kill a resident first`);
@@ -1207,7 +1240,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
   top?.registerTool({
     name: TOOL.restart,
     label: "Subagent: restart",
-    description: "Start a finished subagent's task again in a fresh subagent (same scenario, task and project; new ID). Tasks only.",
+    description: "Start a finished subagent's task again in a fresh subagent (same scenario, task, project and cwd; new ID). Tasks only.",
     parameters: Type.Object({ id: ID }),
     async execute(_id, params: { id: string }, _signal, _update, c) {
       checkCanSpawn();
