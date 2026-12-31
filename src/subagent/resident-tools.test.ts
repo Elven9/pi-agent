@@ -1020,7 +1020,7 @@ test("/agent grep finds resident messages and shows their agent's page", async (
   const s = await makeSession({ bindings: { uiContext: r.ui, mode: "rpc" } });
   await spawnAndReply(s, "the token is reused in login");
   await s.session.prompt("/agent grep reused");
-  assert.match(r.notified.at(-1)!, /^a1 · code-writer · idle .*\n[\s\S]*the token is reused in login/);
+  assert.match(r.notified.at(-1)!, /^depth 1\n\na1 · code-writer · idle .*\n[\s\S]*the token is reused in login/);
   s.session.dispose();
 });
 
@@ -1030,7 +1030,7 @@ test("/agent lists residents with tasks in ID order", async () => {
   s.faux.setResponses([call("subagent_spawn", { task: "one-off" }, "t1"), call("subagent_spawn", { kind: "resident", task: "t" }, "s1"), fauxAssistantMessage(fauxText("ok"))]);
   await s.session.prompt("go");
   await s.session.prompt("/agent");
-  assert.match(r.shown(), /\/agent · ‹ 2\/2 › · a2 · code-writer|\/agent · ‹ 2\/2 › · a2 · general/);
+  assert.match(r.shown(), /\/agent · depth 1 · ‹ 2\/2 › · a2 · code-writer|\/agent · depth 1 · ‹ 2\/2 › · a2 · general/);
   r.panel().dispose();
   s.session.dispose();
 });

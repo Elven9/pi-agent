@@ -1,6 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { childDepth, DEFAULT_DEPTH, DEPTH_ENTRY, depthForChild, depthSetText, lastDepthEntry, parseDepth, topLevelDepth } from "./depth.ts";
+import { agentDepthText, childDepth, DEFAULT_DEPTH, DEPTH_ENTRY, depthForChild, depthSetText, lastDepthEntry, parseDepth, topLevelDepth } from "./depth.ts";
+
+test("the /agent depth text: depth 1 by default, with the source otherwise (depth 3 (flag))", () => {
+  assert.equal(agentDepthText({ value: 1, source: "default" }), "depth 1");
+  assert.equal(agentDepthText({ value: 3, source: "flag" }), "depth 3 (flag)");
+  assert.equal(agentDepthText({ value: 1, source: "session" }), "depth 1 (session)");
+});
 
 test("parseDepth accepts non-negative integers only", () => {
   assert.equal(parseDepth("0"), 0);
