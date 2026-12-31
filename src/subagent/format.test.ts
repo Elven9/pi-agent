@@ -19,6 +19,7 @@ import {
   widgetLines,
   type LiveView,
   combinedWidgetLines,
+  liveHeader,
   residentPage,
   residentWidgetLines,
 } from "./format.ts";
@@ -142,6 +143,14 @@ test("widgetLines and statusText", () => {
   // A result waiting for a busy leader.
   assert.deepEqual(widgetLines([live("a4", "waiting")], 5_000), ["✓ a4 review  waiting      5s  a4 line"]);
   assert.equal(statusText([live("a1", "busy"), live("a4", "waiting")]), "🤖 1 busy · 1 waiting");
+});
+
+test("a task waiting for its own subagents shows the word waiting, not the done mark of an inbox result", () => {
+  const waiting: LiveView = { ...live("a2", "waiting"), line: "waiting for 2 subagents", report: { v: 1, running: 2, below: 3 } };
+  assert.deepEqual(widgetLines([waiting], 5_000), ["◌ a2 review  waiting      5s  waiting for 2 subagents"]);
+  assert.deepEqual(combinedWidgetLines([waiting], [], 5_000), ["◌ a2 review  waiting      5s  waiting for 2 subagents"]);
+  assert.match(liveHeader(waiting, 5_000), /^a2 · review · waiting · /);
+  assert.equal(statusText([waiting]), "🤖 1 waiting");
 });
 
 test("formatGet: numbered lines, ranges and the character cap", () => {

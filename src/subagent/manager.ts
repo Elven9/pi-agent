@@ -2,10 +2,16 @@ import { exitText, type ChildExit, type ChildHandle, type RpcRecord } from "./rp
 import { PROGRESS_KEEP, type LiveView, progressLine, scenarioLabel } from "./format.ts";
 import { abortedResult, baseDetails } from "./records.ts";
 import { type ModelUsage, type SessionUsage, sessionUsage } from "./cost.ts";
-import { agentId, messageId, type ResultBody, type ResultDetails, SEND_TO_LEADER, type StartRecord } from "./protocol.ts";
+import { agentId, messageId, type ResultBody, type ResultDetails, SEND_TO_LEADER, type StartRecord, type SubtreeReport, subtreeReportOf } from "./protocol.ts";
 
-/** States of a live child (design: "States"). Finished children leave the manager. */
-export type LiveState = "spawning" | "busy" | "stopping";
+/**
+ * States of a live child (design: "States"). Finished children leave the manager. `waiting`: the
+ * child's turn ended while its own tasks run (a middle agent); their results start its next turn.
+ */
+export type LiveState = "spawning" | "busy" | "stopping" | "waiting";
+
+/** Line of a waiting child. */
+const waitingLine = (report: SubtreeReport): string => `waiting for ${report.running} subagent${report.running === 1 ? "" : "s"}`;
 
 /** How a child that is being stopped ends if it sends no result first. */
 type Ending = { status: "killed"; by: "user" | "leader" } | { status: "aborted"; reason: string };
@@ -17,6 +23,8 @@ interface Live {
   progress: string[];
   child: ChildHandle;
   sessionFile?: string;
+  /** The child's last good subtree report (none: it never reported, e.g. depth 0). */
+  report?: SubtreeReport;
   ending?: Ending;
   result?: ResultDetails;
   /** The child's usage was read and reported (once, with its result). */
@@ -84,7 +92,18 @@ export class SubagentManager {
       ...(l.start.restartOf !== undefined && { restartOf: agentId(l.start.restartOf) }),
       ...(l.start.model !== undefined && { model: l.start.model }),
       ...(l.start.thinking !== undefined && { thinking: l.start.thinking }),
+      ...(l.report && { report: l.report }),
     }));
+  }
+
+  /** Tasks not ended (spawning, busy, stopping, waiting): `running` of this agent's report. */
+  running(): number {
+    return this.live.size;
+  }
+
+  /** The last report of each live child that reported (for this agent's own `below`). */
+  reports(): SubtreeReport[] {
+    return [...this.live.values()].flatMap((l) => (l.report ? [l.report] : []));
   }
 
   view(id: number): LiveView | undefined {
@@ -97,6 +116,7 @@ export class SubagentManager {
     const live: Live = { start, state: "spawning", line: `starting ${scenarioLabel(start.scenario)}…`, progress: [], child, exited: false };
     this.live.set(start.id, live);
     child.onEvent((event) => this.event(live, event));
+    child.onUiRequest((req) => this.uiRequest(live, req));
     child.onExit((exit) => this.exit(live, exit));
     child.request("prompt", { message: this.deps.prompt(start) }).then(
       () => {
@@ -124,19 +144,37 @@ export class SubagentManager {
       live.line = progressLine(String(event.toolName), event.args);
       live.progress.push(live.line);
       if (live.progress.length > PROGRESS_KEEP) live.progress.shift();
-      if (live.state === "spawning") live.state = "busy";
+      if (live.state === "spawning" || live.state === "waiting") live.state = "busy";
       this.deps.onChange();
     } else if (event.type === "tool_execution_end" && event.toolName === SEND_TO_LEADER && event.isError !== true) {
       const body = ((event.result as { details?: { body?: ResultBody } } | undefined)?.details)?.body;
       if (body && (body.status === "ok" || body.status === "error")) this.finish(live, body);
     } else if (event.type === "agent_settled") {
-      if (!live.result && !live.ending) this.fail(live, `ended without calling ${SEND_TO_LEADER}${event.aborted ? " (aborted)" : ""}`);
+      if (live.result || live.ending) return;
+      // stdout is ordered: a report sent at spawn arrives before this settle.
+      if ((live.report?.running ?? 0) > 0) {
+        live.state = "waiting";
+        live.line = waitingLine(live.report!);
+        this.deps.onChange();
+      } else {
+        this.fail(live, `ended without calling ${SEND_TO_LEADER}${event.aborted ? " (aborted)" : ""}`);
+      }
     } else if (event.type === "turn_start" || event.type === "message_start") {
-      if (live.state === "spawning") {
+      if (live.state === "spawning" || live.state === "waiting") {
+        if (live.state === "waiting") live.line = "thinking…";
         live.state = "busy";
         this.deps.onChange();
       }
     }
+  }
+
+  /** A subtree report updates the child's report (malformed: ignored); other requests are ignored. */
+  private uiRequest(live: Live, req: RpcRecord): void {
+    const report = subtreeReportOf(req);
+    if (!report) return;
+    live.report = report;
+    if (live.state === "waiting" && report.running > 0) live.line = waitingLine(report);
+    this.deps.onChange();
   }
 
   private exit(live: Live, exit: ChildExit): void {

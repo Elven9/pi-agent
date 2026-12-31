@@ -1,6 +1,6 @@
 import { inputSummary, oneLine, scriptIntent } from "../tool-ref/format.ts";
 import type { Scenario } from "../shared/scenarios/index.ts";
-import { type Deliver, type MessageDetails, RESIDENT_IDLE_MS, type ResidentSendRecord, type ResultDetails, SEND_TO_LEADER, TOOL } from "./protocol.ts";
+import { type Deliver, type MessageDetails, RESIDENT_IDLE_MS, type ResidentSendRecord, type ResultDetails, SEND_TO_LEADER, type SubtreeReport, TOOL } from "./protocol.ts";
 import { formatCost } from "./cost.ts";
 import type { ResidentState, ResidentView } from "./resident.ts";
 import type { ResidentRecorded } from "./resident-records.ts";
@@ -189,6 +189,18 @@ export interface LiveView {
   restartOf?: string;
   model?: string;
   thinking?: string;
+  /** The child's last subtree report (none: it never reported). */
+  report?: SubtreeReport;
+}
+
+/**
+ * Row mark of a task: busy `●`, a result waiting for delivery `✓`, anything else `◌`. Both an
+ * inbox result and a live middle agent waiting for its own tasks have state `waiting`; only the
+ * live one has a subtree report, and it is not done.
+ */
+function taskMark(c: LiveView): string {
+  if (c.state === "busy") return "●";
+  return c.state === "waiting" && !c.report ? "✓" : "◌";
 }
 
 export function liveHeader(c: LiveView, now: number): string {
@@ -200,7 +212,7 @@ export function widgetLines(children: readonly LiveView[], now: number): string[
   if (children.length === 0) return [];
   const width = Math.max(...children.map((c) => c.scenario.length));
   const rows = children.map((c) => {
-    const mark = c.state === "busy" ? "●" : c.state === "waiting" ? "✓" : "◌";
+    const mark = taskMark(c);
     return `${mark} ${c.id} ${c.scenario.padEnd(width)}  ${c.state.padEnd(8)} ${formatDuration(now - c.startedAt).padStart(6)}  ${c.line}`;
   });
   if (rows.length <= WIDGET_ROWS) return rows;
@@ -360,7 +372,7 @@ interface WidgetRow {
 }
 
 function taskRow(c: LiveView, now: number): WidgetRow {
-  const mark = c.state === "busy" ? "●" : c.state === "waiting" ? "✓" : "◌";
+  const mark = taskMark(c);
   return { mark, id: c.id, name: c.scenario, state: c.state, time: formatDuration(now - c.startedAt), line: c.line };
 }
 

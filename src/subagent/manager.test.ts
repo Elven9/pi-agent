@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { SubagentManager } from "./manager.ts";
 import type { ModelUsage, SessionUsage } from "./cost.ts";
-import type { ResultDetails, StartRecord } from "./protocol.ts";
+import { type ResultDetails, type StartRecord, SUBTREE_STATUS_KEY } from "./protocol.ts";
 import { FakeChild } from "./test-child.ts";
 
 function setup(sessionUsage?: (file: string, fallbackModel?: string) => SessionUsage | undefined) {
@@ -159,4 +159,95 @@ test("shutdown: unfinished children end aborted with the reason, not through onR
   assert.equal(by.a1!.reason, "reload");
   assert.equal(by.a2!.status, "error");
   assert.equal(manager.size, 0);
+});
+
+// --- subtree reports and waiting (middle agents) -------------------------------------------------
+
+/** A child's subtree report, as pi writes `ctx.ui.setStatus(SUBTREE_STATUS_KEY, …)`. */
+const report = (c: FakeChild, running: number, below = running) =>
+  c.emitUi({ method: "setStatus", statusKey: SUBTREE_STATUS_KEY, statusText: JSON.stringify({ v: 1, running, below }) });
+
+test("a subtree report updates the child's view and calls onChange", async () => {
+  const { manager, children, start, changes } = setup();
+  manager.spawn(start(1));
+  await tick();
+  assert.equal(manager.view(1)!.report, undefined);
+  const before = changes();
+  report(children.get(1)!, 2, 5);
+  assert.deepEqual(manager.view(1)!.report, { v: 1, running: 2, below: 5 });
+  assert.equal(changes(), before + 1);
+});
+
+test("a malformed report and other UI requests are ignored; the last good report is kept", async () => {
+  const { manager, children, results, start } = setup();
+  manager.spawn(start(1));
+  await tick();
+  const c = children.get(1)!;
+  report(c, 1, 2);
+  c.emitUi({ method: "setStatus", statusKey: SUBTREE_STATUS_KEY, statusText: "{not json" });
+  c.emitUi({ method: "setStatus", statusKey: SUBTREE_STATUS_KEY, statusText: JSON.stringify({ v: 1, running: -1, below: 0 }) });
+  c.emitUi({ method: "setStatus", statusKey: SUBTREE_STATUS_KEY });
+  c.emitUi({ method: "setStatus", statusKey: "other", statusText: JSON.stringify({ v: 1, running: 9, below: 9 }) });
+  c.emitUi({ method: "notify", message: "hi" });
+  assert.deepEqual(manager.view(1)!.report, { v: 1, running: 1, below: 2 });
+  assert.equal(results.length, 0, "reports produce no result");
+});
+
+test("a child that settles without a result while its report has running tasks is waiting, not failed", async () => {
+  const { manager, children, results, start } = setup();
+  manager.spawn(start(1));
+  await tick();
+  const c = children.get(1)!;
+  report(c, 2);
+  c.emit({ type: "agent_settled", aborted: false });
+  assert.equal(results.length, 0);
+  assert.equal(manager.view(1)!.state, "waiting");
+  assert.equal(manager.view(1)!.line, "waiting for 2 subagents");
+  assert.equal(c.stopped, 0, "the process keeps running");
+});
+
+test("a waiting child's later result is its result", async () => {
+  const { manager, children, results, start } = setup();
+  manager.spawn(start(1));
+  await tick();
+  const c = children.get(1)!;
+  report(c, 1);
+  c.emit({ type: "agent_settled", aborted: false });
+  report(c, 0);
+  c.emit({ type: "turn_start" });
+  assert.equal(manager.view(1)!.state, "busy");
+  c.sendResult("ok", "all subtasks done");
+  c.emit({ type: "agent_settled", aborted: false });
+  assert.deepEqual(results.map((r) => [r.envelope.body.status, r.envelope.body.summary]), [["ok", "all subtasks done"]]);
+});
+
+test("a waiting child that later settles with running 0 and no result fails as before", async () => {
+  const { manager, children, results, start } = setup();
+  manager.spawn(start(1));
+  await tick();
+  const c = children.get(1)!;
+  report(c, 1);
+  c.emit({ type: "agent_settled", aborted: false });
+  report(c, 0);
+  c.emit({ type: "turn_start" });
+  c.emit({ type: "agent_settled", aborted: false });
+  assert.equal(results.length, 1);
+  assert.equal(results[0]!.envelope.body.status, "failed");
+  assert.match(results[0]!.envelope.body.summary, /ended without calling send_to_leader/);
+});
+
+test("running counts every live task, waiting ones included; reports lists the children's last reports", async () => {
+  const { manager, children, start } = setup();
+  manager.spawn(start(1));
+  manager.spawn(start(2));
+  manager.spawn(start(3));
+  await tick();
+  report(children.get(1)!, 1, 4);
+  children.get(1)!.emit({ type: "agent_settled", aborted: false });
+  report(children.get(2)!, 0, 0);
+  assert.equal(manager.view(1)!.state, "waiting");
+  assert.equal(manager.running(), 3);
+  assert.deepEqual(manager.reports(), [{ v: 1, running: 1, below: 4 }, { v: 1, running: 0, below: 0 }]);
+  children.get(3)!.sendResult("ok", "done");
+  assert.equal(manager.running(), 2);
 });
