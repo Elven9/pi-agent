@@ -11,6 +11,9 @@
 //   crash        exit with this code right after the prompt
 //   sessionFile  returned by get_state
 //   unicode      a text with U+2028 to put in an event (framing test)
+//   ui           [record] extension_ui_request fields written at the start of the run
+//   grandchild   { ignoreTerm } start a process below this one at once (same process group) and
+//                write { type: "grandchild", pid } (process-group tests)
 //
 // stdin EOF ends the process (code 0), like pi's orderly shutdown.
 const spec = JSON.parse(process.env.FAKE_RPC ?? "{}");
@@ -18,6 +21,13 @@ const out = (record) => process.stdout.write(`${JSON.stringify(record)}\n`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 if (spec.ignoreTerm) process.on("SIGTERM", () => {});
+if (spec.grandchild) {
+  const { spawn } = await import("node:child_process");
+  // The pid is written once the grandchild is ready (its SIGTERM handler installed).
+  const code = `${spec.grandchild.ignoreTerm ? "process.on('SIGTERM', () => {});" : ""} setInterval(() => {}, 1000); process.stdout.write("ready\\n");`;
+  const gc = spawn(process.execPath, ["-e", code], { stdio: ["ignore", "pipe", "ignore"] });
+  gc.stdout.once("data", () => out({ type: "grandchild", pid: gc.pid }));
+}
 // Keep the process alive while it waits for commands.
 const keepAlive = setInterval(() => {}, 1000);
 
@@ -55,6 +65,7 @@ async function run(message) {
     process.exit(spec.crash);
   }
   out({ type: "agent_start" });
+  for (const req of spec.ui ?? []) out({ type: "extension_ui_request", ...req });
   if (spec.unicode) out({ type: "message_update", text: spec.unicode });
   for (const [i, step] of (spec.steps ?? []).entries()) {
     await sleep(spec.delayMs ?? 10);
