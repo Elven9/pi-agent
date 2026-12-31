@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.22.0](https://github.com/Elven9/pi-agent/compare/v0.21.0...v0.22.0) (2026-12-31)
+
+
+### Features
+
+* **scenarios:** add a subagentDepth preset to scenarios ([7c48cae](https://github.com/Elven9/pi-agent/commit/7c48cae1c80d48b6889075288e612475773dadaa))
+* **subagent:** add a cwd parameter to subagent_spawn ([666a8f8](https://github.com/Elven9/pi-agent/commit/666a8f85111670f49c7146deb7383f04a820e3cb))
+* **subagent:** add subtree report protocol for middle agents ([423b38b](https://github.com/Elven9/pi-agent/commit/423b38b2698f58bb303c4e2d237ef2f41f9b5ebd))
+* **subagent:** add the depth rules for nested subagents ([cee9213](https://github.com/Elven9/pi-agent/commit/cee921328abd1f0612339dcd5d02e43a4152e86f))
+* **subagent:** decide, record and pass on each agent's depth ([dd2f871](https://github.com/Elven9/pi-agent/commit/dd2f8710b76e2e274d3b40d7863832ea834a25f9))
+* **subagent:** keep middle residents awake while their tasks run ([d1876ab](https://github.com/Elven9/pi-agent/commit/d1876aba29fab05b6b3c921c8d800aebd92d7000))
+* **subagent:** let a subagent with depth &gt;= 1 lead tasks ([8e5a906](https://github.com/Elven9/pi-agent/commit/8e5a9063256c6c7f12c6c807abee2619df79ef72))
+* **subagent:** read subtree reports and keep middle tasks waiting ([a7470cb](https://github.com/Elven9/pi-agent/commit/a7470cbf8532f21e7023b0feff45267d16729218))
+* **subagent:** refuse the model's spawns at top-level depth 0 ([3064f6f](https://github.com/Elven9/pi-agent/commit/3064f6fd9d091ceecae7ce649b497d34a09c409b))
+* **subagent:** report a middle agent's subtree to its parent ([d22652c](https://github.com/Elven9/pi-agent/commit/d22652c6a06baf7a50089584aa07c601ac90cf7b))
+* **subagent:** run children in their own process group ([7afabb3](https://github.com/Elven9/pi-agent/commit/7afabb31e5ec4d4b9465fd972b58621d20e859bb))
+* **subagent:** show the agents running below each direct child ([16ab72e](https://github.com/Elven9/pi-agent/commit/16ab72eeb9ea8379dd2d916ea85534255722b13b))
+* **subagent:** show the session's depth in the /agent header ([50e6a01](https://github.com/Elven9/pi-agent/commit/50e6a01c0493ea581fd1c22d216bcbdaf104b512))
+* **subagent:** state the agent's depth in its system prompt ([714edd5](https://github.com/Elven9/pi-agent/commit/714edd589a4db4259538cd1f5c34f484d6d6ecb9))
+
+
+### Bug Fixes
+
+* **subagent:** keep a middle agent's identity out of its tasks' env ([5b38e75](https://github.com/Elven9/pi-agent/commit/5b38e7542fc0cb6824380200805431cf05d03900))
+
 ## [0.21.0](https://github.com/Elven9/pi-agent/compare/v0.20.0...v0.21.0) (2026-12-30)
 
 
