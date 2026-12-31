@@ -281,3 +281,61 @@ export function parseMessageRef(text: string): { id: number; n?: number } | unde
   const n = Number(m[2]);
   return n > 0 ? { id, n } : undefined;
 }
+
+// ---------------------------------------------------------------------------------------------
+// Middle agents (design 2026-12-ember-wren): a subagent that leads tasks reports its subtree to
+// its parent over pi's extension-UI subprotocol (`ctx.ui.setStatus`), handled by the parent's
+// manager and never put in the parent model's context.
+
+/** statusKey of a child's subtree report (`extension_ui_request` method `setStatus`). */
+export const SUBTREE_STATUS_KEY = "pi-agent.subtree";
+/** A subagent runs at most this many tasks at once; the top-level session has no cap. */
+export const MAX_RUNNING_TASKS_SUBAGENT = 10;
+
+/** statusText of a SUBTREE_STATUS_KEY report: JSON of this. */
+export interface SubtreeReport {
+  v: 1;
+  /** This agent's own tasks not ended (spawning, busy, stopping, waiting). */
+  running: number;
+  /** All agents running below this one: running + the sum of its children's `below`. */
+  below: number;
+}
+
+const isCount = (x: unknown): x is number => typeof x === "number" && Number.isInteger(x) && x >= 0;
+
+/**
+ * Parses a report's statusText; undefined when not valid JSON of the shape above. Callers ignore
+ * an undefined result and keep the last good report: a bad report must not erase what is known.
+ */
+export function parseSubtreeReport(text: string | undefined): SubtreeReport | undefined {
+  if (typeof text !== "string") return undefined;
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  if (typeof data !== "object" || data === null) return undefined;
+  const { v, running, below } = data as Record<string, unknown>;
+  if (v !== 1 || !isCount(running) || !isCount(below)) return undefined;
+  return { v: 1, running, below };
+}
+
+/**
+ * The subtree report carried by one `extension_ui_request` record of a child, or undefined when
+ * the record is anything else (another method or key) or its text is malformed.
+ */
+export function subtreeReportOf(req: { [key: string]: unknown }): SubtreeReport | undefined {
+  if (req.method !== "setStatus" || req.statusKey !== SUBTREE_STATUS_KEY) return undefined;
+  return parseSubtreeReport(typeof req.statusText === "string" ? req.statusText : undefined);
+}
+
+/**
+ * An agent's own report: `running` are its tasks not ended, `below` adds every direct child's
+ * `below` (a child that never reported counts 0: depth-0 children do not report).
+ */
+export function subtreeReport(running: number, children: Iterable<SubtreeReport | undefined>): SubtreeReport {
+  let below = running;
+  for (const c of children) below += c?.below ?? 0;
+  return { v: 1, running, below };
+}
