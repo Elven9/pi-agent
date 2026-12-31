@@ -82,6 +82,8 @@ import {
   SEND_TO_LEADER,
   type StartRecord,
   type StartedBy,
+  SUBTREE_STATUS_KEY,
+  subtreeReport,
   SUBAGENT_COMMAND_ENV,
   SUBAGENT_ENV,
   THINKING_LEVELS,
@@ -144,7 +146,8 @@ import { type AgentPage, AgentViewer, type PageAction, VIEWER_OVERLAY } from "./
  * Middle agents (design 2026-12-ember-wren, plan middle-agent): a subagent with depth ≥ 1 also
  * gets the task tools (registerLeader with a MiddleRole): it spawns tasks only (at most
  * MAX_RUNNING_TASKS_SUBAGENT at once), waits for their results like a leader, may not end its
- * task while they run, and draws no widget or footer.
+ * task while they run, and reports its subtree to its parent (SUBTREE_STATUS_KEY) instead of
+ * drawing a widget or footer.
  */
 
 export interface SubagentOptions {
@@ -464,8 +467,8 @@ interface MiddleRole {
  * own. A middle agent shares the task machinery (manager, records, inbox and delivery, session end)
  * but has only `subagent_spawn` (tasks), `subagent_get`, `subagent_grep`, `subagent_kill` and
  * `subagent_list`: no residents, restart, `/agent`, `/depth`, renderers, widget or footer (nobody
- * watches an RPC child).
- * Its depth is the child's (child.ts), and it runs at most MAX_RUNNING_TASKS_SUBAGENT tasks.
+ * watches an RPC child). Instead of drawing, it reports its subtree to its parent (sendReport);
+ * its depth is the child's (child.ts), and it runs at most MAX_RUNNING_TASKS_SUBAGENT tasks.
  */
 function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: MiddleRole): LeaderTasks {
   /** Registrations only the top level has (`undefined` in a middle agent). */
@@ -569,9 +572,28 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
     ticker = undefined;
   };
 
+  /**
+   * A middle agent's subtree report to its parent (SUBTREE_STATUS_KEY), sent whenever it changes:
+   * at spawn (inside subagent_spawn, so before the turn's agent_settled), at each task end and
+   * each change of a child's report. Identical consecutive reports are not sent; nothing is sent
+   * before the first task (a parent takes no report as nothing below), nor while the session ends.
+   */
+  let lastReport = JSON.stringify(subtreeReport(0, []));
+  const sendReport = () => {
+    const c = ctx;
+    if (closing || !c) return;
+    const report = JSON.stringify(subtreeReport(manager.running(), manager.reports()));
+    if (report === lastReport) return;
+    try {
+      c.ui.setStatus(SUBTREE_STATUS_KEY, report);
+      lastReport = report;
+    } catch {
+      // The session was replaced: its UI is gone.
+    }
+  };
+
   const updateUI = () => {
-    // A middle agent draws nothing.
-    if (middle) return;
+    if (middle) return sendReport();
     let hasUI: boolean;
     try {
       hasUI = !!ctx?.hasUI;

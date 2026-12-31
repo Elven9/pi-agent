@@ -239,7 +239,26 @@ test("a middle agent whose scenario lowers its depth to 0 keeps the tools, but s
   s.session.dispose();
 });
 
-// ── UI ──
+// ── reports ──
+
+test("reports: sent at spawn, on a child's report change and on task end; identical reports are not sent again", async () => {
+  const s = await middleSession();
+  s.faux.setResponses([call("subagent_spawn", { task: "one" }, "s1"), fauxAssistantMessage(fauxText("waiting"))]);
+  await s.session.prompt("go");
+  assert.deepEqual(s.ui.reports(), [{ v: 1, running: 1, below: 1 }], "the spawn report, before the turn ended");
+  const child = s.children.get(1)!;
+  child.emit({ type: "tool_execution_start", toolName: "read", args: { path: "x" } });
+  const report = (running: number, below: number) => child.emitUi({ method: "setStatus", statusKey: SUBTREE_STATUS_KEY, statusText: JSON.stringify({ v: 1, running, below }) });
+  report(2, 3);
+  report(2, 3);
+  child.exitNow();
+  assert.deepEqual(s.ui.reports(), [
+    { v: 1, running: 1, below: 1 },
+    { v: 1, running: 1, below: 4 },
+    { v: 1, running: 0, below: 0 },
+  ]);
+  s.session.dispose();
+});
 
 for (const mode of ["rpc", "tui"] as const) {
   test(`a middle agent (${mode} mode) emits no setStatus, setWidget or setFooter other than its subtree report`, async () => {
@@ -251,6 +270,7 @@ for (const mode of ["rpc", "tui"] as const) {
     await until(() => s.faux.getPendingResponseCount() === 0);
     await s.session.agent.waitForIdle?.();
     await s.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" } as any);
+    assert.ok(s.ui.calls.length > 0);
     assert.deepEqual(s.ui.calls.filter(([m, k]) => !(m === "setStatus" && k === SUBTREE_STATUS_KEY)), []);
     s.session.dispose();
   });
@@ -264,5 +284,13 @@ test("a middle agent's subagent_list shows its tasks and no residents line", asy
   assert.equal(lists[0], "No running subagents.");
   assert.match(lists[1], /^a1 task \(general\) · /);
   assert.doesNotMatch(lists[1], /residents/);
+  s.session.dispose();
+});
+
+test("a depth-0 subagent never reports", async () => {
+  const s = await middleSession({ depth: "0", tools: ["send_to_leader"] });
+  s.faux.setResponses([call("send_to_leader", { status: "ok", summary: "done" }, "r1")]);
+  await s.session.prompt("go");
+  assert.deepEqual(s.ui.calls, []);
   s.session.dispose();
 });
