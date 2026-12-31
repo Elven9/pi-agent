@@ -25,6 +25,10 @@ function defineScenario(scenario) {
   if (rules === "") {
     throw new Error(`Scenario "${scenario.name}": rules must not be empty`);
   }
+  const depth = scenario.subagentDepth;
+  if (depth !== void 0 && !(Number.isSafeInteger(depth) && depth >= 0)) {
+    throw new Error(`Scenario "${scenario.name}": subagentDepth must be an integer \u2265 0`);
+  }
   return { ...scenario, systemPrompt: scenario.systemPrompt.trim(), ...rules && { rules } };
 }
 

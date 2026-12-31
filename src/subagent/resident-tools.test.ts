@@ -164,6 +164,7 @@ test("a resident child's environment marks it a resident with its ID, label and 
     PI_AGENT_SUBAGENT_KIND: "resident",
     PI_AGENT_SUBAGENT_ID: "a4",
     PI_AGENT_SUBAGENT_LABEL: "auth-reviewer",
+    PI_AGENT_DEPTH: "0",
     PI_AGENT_PARENT_SESSION: "lead-1",
     PI_AGENT_PARENT_AGENT: "a4",
   });

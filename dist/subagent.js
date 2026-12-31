@@ -114,7 +114,15 @@ var ENTRY = {
   /** `custom` entry with `ParentLink` data (subagent extension, child side): the leader session that started this one. */
   parent: "pi-agent.parent"
 };
+var SESSION_ABORTED_CHANNEL = "pi-agent.session-aborted";
 var SUBAGENT_SESSIONS_CHANNEL = "pi-agent.subagent-sessions";
+
+// src/shared/abort.ts
+function abortSession(pi, ctx, message) {
+  pi.appendEntry(ENTRY.error, { message });
+  pi.events.emit(SESSION_ABORTED_CHANNEL, { message });
+  ctx.shutdown();
+}
 
 // src/shared/parent-link.ts
 import { randomBytes } from "node:crypto";
@@ -166,6 +174,10 @@ function defineScenario(scenario) {
   const rules = scenario.rules?.trim();
   if (rules === "") {
     throw new Error(`Scenario "${scenario.name}": rules must not be empty`);
+  }
+  const depth = scenario.subagentDepth;
+  if (depth !== void 0 && !(Number.isSafeInteger(depth) && depth >= 0)) {
+    throw new Error(`Scenario "${scenario.name}": subagentDepth must be an integer \u2265 0`);
   }
   return { ...scenario, systemPrompt: scenario.systemPrompt.trim(), ...rules && { rules } };
 }
@@ -291,6 +303,59 @@ function schemaErrors(schema, value) {
 function detailErrors(scenario, detail) {
   return schemaErrors(scenario.detailSchema, detail).map((e) => `/detail${e.startsWith("/ ") ? e.slice(1) : e}`);
 }
+
+// src/subagent/depth.ts
+var DEPTH_FLAG = "depth";
+var DEPTH_ENV = "PI_AGENT_DEPTH";
+var DEPTH_ENTRY = "subagent-depth";
+var DEFAULT_DEPTH = 1;
+var DEPTH_FLAG_ERROR = `--${DEPTH_FLAG} must be an integer \u2265 0`;
+function parseDepth(text2) {
+  if (text2 === void 0) return void 0;
+  const trimmed = text2.trim();
+  if (!/^\d+$/.test(trimmed)) return void 0;
+  const n = Number(trimmed);
+  return Number.isSafeInteger(n) ? n : void 0;
+}
+function childDepth(env, scenarioPreset) {
+  const value = parseDepth(env) ?? 0;
+  if (scenarioPreset !== void 0 && scenarioPreset < value) return { value: scenarioPreset, source: "scenario" };
+  return { value, source: "env" };
+}
+function topLevelDepth(input) {
+  if (input.flag !== void 0) {
+    const value = parseDepth(input.flag);
+    if (value === void 0) throw new Error(DEPTH_FLAG_ERROR);
+    return { value, source: "flag" };
+  }
+  if (input.lastEntry) return { value: input.lastEntry.depth, source: "session" };
+  if (input.scenarioPreset !== void 0) return { value: input.scenarioPreset, source: "scenario" };
+  return { value: DEFAULT_DEPTH, source: "default" };
+}
+function depthForChild(parent) {
+  return Math.max(0, parent - 1);
+}
+function lastDepthEntry(entries) {
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const e = entries[i];
+    if (e?.type !== "custom" || e.customType !== DEPTH_ENTRY) continue;
+    const d = e.data?.depth;
+    if (typeof d === "number" && Number.isSafeInteger(d) && d >= 0) return e.data;
+  }
+  return void 0;
+}
+function depthSetText(depth) {
+  return depth === 0 ? "depth 0: spawning is off" : `depth ${depth}: children get ${depthForChild(depth)}`;
+}
+var DEPTH_SECTION = "pi-agent-depth";
+function depthSection(depth, where) {
+  if (depth === 0) {
+    return where === "top" ? "Your subagent depth is 0: spawning is off (the user sets it with /depth)." : "Your subagent depth is 0: you cannot spawn subagents.";
+  }
+  const child = depthForChild(depth);
+  return `Your subagent depth is ${depth}: every subagent you spawn gets depth ${child}${child === 0 ? " and cannot spawn subagents of its own" : `, and each level below gets one less (depth 0 cannot spawn)`}.`;
+}
+var depthText = (d) => `depth ${d.value} (${d.source})`;
 
 // src/tool-ref/format.ts
 var SUMMARY_CHARS = 100;
@@ -999,24 +1064,37 @@ var sent = (body) => ({
   // Done: no further model request after this tool batch.
   terminate: true
 });
-function registerChild(pi, env = process.env) {
+function registerChild(pi, env = process.env, deps = {}) {
+  const lookup = deps.scenario ?? getScenario;
+  const stderr = deps.stderr ?? ((line) => console.error(line));
   createCodemodeExtension({ mode: "only" })(pi);
-  const link = parentLinkFromEnv(env);
-  if (link) {
-    pi.on("session_start", (_event, ctx) => {
-      if (!sessionParentLink(ctx.sessionManager.getEntries())) pi.appendEntry(ENTRY.parent, link);
-    });
-  }
   let scenario;
+  const depth = () => childDepth(env[DEPTH_ENV], scenario?.subagentDepth);
+  const link = parentLinkFromEnv(env);
+  let warned = false;
+  pi.on("session_start", (_event, ctx) => {
+    if (link && !sessionParentLink(ctx.sessionManager.getEntries())) pi.appendEntry(ENTRY.parent, link);
+    if (!warned && typeof pi.getFlag(DEPTH_FLAG) === "string") {
+      warned = true;
+      stderr(`[pi-agent] --${DEPTH_FLAG} ignored in a subagent (depth ${depth().value} from the parent)`);
+    }
+  });
   pi.events.on(SCENARIO_CHANNEL, (data) => {
     try {
-      scenario = getScenario(data.name);
+      scenario = lookup(data.name);
     } catch {
       scenario = void 0;
     }
   });
+  if ((parseDepth(env[DEPTH_ENV]) ?? 0) >= 1) {
+    pi.on("before_agent_start", (event) => {
+      const d = depth().value;
+      if (d >= 1) event.systemPromptOptions.sections[DEPTH_SECTION] = depthSection(d, "subagent");
+    });
+  }
   if (env[SUBAGENT_KIND_ENV] === "resident") registerResident(pi, env, () => scenario);
   else registerTask(pi, () => scenario);
+  return { depth };
 }
 function registerTask(pi, scenario) {
   pi.registerTool({
@@ -2383,8 +2461,12 @@ var AgentViewer = class {
 var READY_TIMEOUT_MS = 3e4;
 var GRACE_MS = 2e3;
 function subagent(pi, options = {}) {
+  pi.registerFlag(DEPTH_FLAG, {
+    type: "string",
+    description: "Subagent depth: how many levels of subagents may run below this session (integer \u2265 0, default 1; /depth changes it). Ignored in a subagent"
+  });
   if (options.child ?? process.env[SUBAGENT_ENV] === "1") {
-    registerChild(pi, options.env);
+    registerChild(pi, options.env, { ...options.scenario && { scenario: options.scenario }, ...options.stderr && { stderr: options.stderr } });
     return;
   }
   registerLeader(pi, options);
@@ -2424,6 +2506,15 @@ function residentChildArgs(start, leader, subagentsDir, revive) {
   else args.push("--session-dir", subagentsDir, "--session-id", start.childSessionId);
   return args;
 }
+function taskChildEnv(start, leaderSessionId2, base = process.env) {
+  return {
+    ...base,
+    [SUBAGENT_ENV]: "1",
+    [DEPTH_ENV]: String(start.depth ?? 0),
+    // The child records the leader's session as its parent (child.ts); only when both have sessions.
+    ...start.childSessionId !== void 0 && parentLinkEnv({ sessionId: leaderSessionId2, agentId: agentId(start.id) })
+  };
+}
 function residentChildEnv(start, base = process.env) {
   const id = agentId(start.id);
   const env = {
@@ -2431,6 +2522,7 @@ function residentChildEnv(start, base = process.env) {
     [SUBAGENT_ENV]: "1",
     [SUBAGENT_KIND_ENV]: "resident",
     [SUBAGENT_ID_ENV]: id,
+    [DEPTH_ENV]: String(start.depth ?? 0),
     ...parentLinkEnv({ sessionId: start.leaderSessionId, agentId: id })
   };
   if (start.label) env[SUBAGENT_LABEL_ENV] = start.label;
@@ -2489,8 +2581,7 @@ function defaultStartChild(start, ctx) {
   const [command, ...prefix] = childCommand();
   const args = [...prefix, ...childArgs(start, { model: ctx.model, thinking: ctx.thinkingLevel }, ctx.sessionManager.getSessionFile())];
   const cwd = enteredWorktree(ctx.sessionManager.getBranch()) ?? ctx.cwd;
-  const link = start.childSessionId !== void 0 && { ...parentLinkEnv({ sessionId: leaderSessionId(ctx), agentId: agentId(start.id) }) };
-  return new RpcChild(command, args, { cwd, env: { ...process.env, [SUBAGENT_ENV]: "1", ...link } });
+  return new RpcChild(command, args, { cwd, env: taskChildEnv(start, leaderSessionId(ctx)) });
 }
 function defaultStartResident(start, revive, ctx) {
   const leaderFile = ctx.sessionManager.getSessionFile();
@@ -2528,6 +2619,19 @@ var AGENT_USAGE = "Usage: /agent [a3 a4.3 ...] \xB7 grep <regex> \xB7 kill <id> 
 function registerLeader(pi, options) {
   const now = options.now ?? (() => Date.now());
   const startChild = options.startChild ?? defaultStartChild;
+  const stderr = options.stderr ?? ((line) => console.error(line));
+  const lookupScenario = options.scenario ?? getScenario;
+  let depth = topLevelDepth({ flag: void 0, lastEntry: void 0, scenarioPreset: void 0 });
+  let announcedScenario;
+  pi.events.on(SCENARIO_CHANNEL, (data) => void (announcedScenario = data.name));
+  const scenarioPreset = (name) => {
+    if (name === void 0) return void 0;
+    try {
+      return lookupScenario(name).subagentDepth;
+    } catch {
+      return void 0;
+    }
+  };
   let ctx;
   let nextId = 1;
   let closing = false;
@@ -2677,6 +2781,8 @@ function registerLeader(pi, options) {
       ...model && { model },
       ...thinking && { thinking },
       startedAt: now(),
+      // Fixed at spawn: a revive runs at this depth whatever /depth says by then.
+      depth: depthForChild(depth.value),
       childSessionId: newSessionId(now()),
       leaderSessionId: leaderSessionId(c),
       cwd: enteredWorktree(c.sessionManager.getBranch()) ?? c.cwd
@@ -2770,6 +2876,7 @@ function registerLeader(pi, options) {
       ...model && { model },
       ...thinking && { thinking },
       startedAt: now(),
+      depth: depthForChild(depth.value),
       ...spec.restartOf !== void 0 && { restartOf: spec.restartOf },
       ...startedBy === "user" && { startedBy },
       taskMessageId: messageId(now()),
@@ -2854,7 +2961,27 @@ function registerLeader(pi, options) {
     return childSessionFiles(c.sessionManager.getEntries(), leaderFile && join2(dirname(leaderFile), "subagents"), dirFs);
   };
   let unsubscribe;
-  pi.on("session_start", (_event, c) => {
+  const startDepth = (reason, c) => {
+    const scenario = announcedScenario;
+    announcedScenario = void 0;
+    const raw = pi.getFlag(DEPTH_FLAG);
+    const flag = (reason === "startup" || reason === "new") && typeof raw === "string" ? raw : void 0;
+    const lastEntry = lastDepthEntry(c.sessionManager.getBranch());
+    try {
+      depth = topLevelDepth({ flag, lastEntry, scenarioPreset: scenarioPreset(scenario) });
+    } catch (err) {
+      const message2 = err.message;
+      stderr(`[pi-agent] ${message2}`);
+      abortSession(pi, c, message2);
+      return false;
+    }
+    if (depth.source === "flag" && lastEntry?.depth !== depth.value) {
+      pi.appendEntry(DEPTH_ENTRY, { depth: depth.value, by: "flag", ts: now() });
+    }
+    return true;
+  };
+  pi.on("session_start", (event, c) => {
+    if (!startDepth(event.reason, c)) return;
     ctx = c;
     closing = false;
     closed = void 0;
@@ -2933,7 +3060,8 @@ function registerLeader(pi, options) {
       `Use \`${TOOL.spawn}\` to delegate self-contained tasks that can run in parallel with your own work. Give the task everything it needs: the subagent cannot ask you questions.`,
       `Subagent results arrive by themselves as \`[subagent aN]\` messages; do not poll or wait for them. Look results up again with \`${TOOL.get}\` / \`${TOOL.grep}\`.`,
       `Spawn a resident (\`kind: "resident"\`) for an ongoing role that needs its context across several tasks (e.g. a reviewer you will ask again); use a task (the default) for one-off work.`,
-      `A resident's messages arrive as \`[subagent aN.M]\`; answer a \`question\` with \`${TOOL.send}\`. Kill residents you no longer need with \`${TOOL.kill}\`; \`${TOOL.list}\` lists them.`
+      `A resident's messages arrive as \`[subagent aN.M]\`; answer a \`question\` with \`${TOOL.send}\`. Kill residents you no longer need with \`${TOOL.kill}\`; \`${TOOL.list}\` lists them.`,
+      `Every subagent you spawn gets your subagent depth \u2212 1 (your current depth is in <${DEPTH_SECTION}>); a subagent at depth 0 cannot spawn subagents of its own.`
     ],
     parameters: Type5.Object({
       kind: Type5.Optional(
@@ -3126,6 +3254,21 @@ function registerLeader(pi, options) {
       return text(listText(rows.map(([, item]) => item), residents.count(), MAX_RESIDENTS, now()));
     }
   });
+  pi.on("before_agent_start", (event) => {
+    event.systemPromptOptions.sections[DEPTH_SECTION] = depthSection(depth.value, "top");
+  });
+  pi.registerCommand("depth", {
+    description: "Subagent depth: /depth (show) \xB7 /depth N (children spawned from now on get N\u22121; 0 turns spawning off)",
+    handler: async (args, c) => {
+      const arg = args.trim();
+      if (!arg) return c.ui.notify(depthText(depth), "info");
+      const n = parseDepth(arg);
+      if (n === void 0) return c.ui.notify("/depth: expected an integer \u2265 0", "error");
+      pi.appendEntry(DEPTH_ENTRY, { depth: n, by: "command", ts: now() });
+      depth = { value: n, source: "session" };
+      c.ui.notify(depthSetText(n), "info");
+    }
+  });
   const residentAgentPage = (c, id, r) => {
     const live = residents.views().find((v) => v.id === agentId(id));
     const p = residentPage({ ...r, messages: shownMessages(r).map((s) => s.message) }, live, now());
@@ -3257,6 +3400,7 @@ export {
   subagent as default,
   reportedUsage,
   residentChildArgs,
-  residentChildEnv
+  residentChildEnv,
+  taskChildEnv
 };
 //# sourceMappingURL=subagent.js.map

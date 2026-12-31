@@ -104,6 +104,8 @@ export interface StartRecord {
   thinking?: ThinkingLevel;
   /** Epoch ms. */
   startedAt: number;
+  /** The child's depth (PI_AGENT_DEPTH), fixed at spawn: the leader's depth − 1. Missing in older records: 0. */
+  depth?: number;
   /** Agent number this one restarts. */
   restartOf?: number;
   /** Missing in older records: the model. */
@@ -211,6 +213,8 @@ export interface ResidentStartRecord {
   startedAt: number;
   /** Missing: the model. */
   startedBy?: StartedBy;
+  /** The resident's depth (PI_AGENT_DEPTH), fixed at spawn and kept on revive. Missing in older records: 0. */
+  depth?: number;
   /** Required: residents need a leader session file. */
   childSessionId: string;
   /** The leader session's header id at spawn (fork rule: records with another id are ignored). */
