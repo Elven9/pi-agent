@@ -356,6 +356,7 @@ function depthSection(depth, where) {
   return `Your subagent depth is ${depth}: every subagent you spawn gets depth ${child}${child === 0 ? " and cannot spawn subagents of its own" : `, and each level below gets one less (depth 0 cannot spawn)`}.`;
 }
 var depthText = (d) => `depth ${d.value} (${d.source})`;
+var agentDepthText = (d) => d.source === "default" ? `depth ${d.value}` : depthText(d);
 
 // src/tool-ref/format.ts
 var SUMMARY_CHARS = 100;
@@ -718,8 +719,15 @@ function taskMark(c) {
   if (c.state === "busy") return "\u25CF";
   return c.state === "waiting" && !c.report ? "\u2713" : "\u25CC";
 }
+function belowText(report) {
+  return report && report.below > 0 ? `+${report.below} below` : "";
+}
+var belowPart = (report, sep) => {
+  const text2 = belowText(report);
+  return text2 ? sep + text2 : "";
+};
 function liveHeader(c, now) {
-  return `${c.id} \xB7 ${c.scenario} \xB7 ${c.state} \xB7 running ${formatDuration(now - c.startedAt)}`;
+  return `${c.id} \xB7 ${c.scenario} \xB7 ${c.state} \xB7 running ${formatDuration(now - c.startedAt)}${belowPart(c.report, " \xB7 ")}`;
 }
 function statusText(children, residents = []) {
   const counts = /* @__PURE__ */ new Map();
@@ -729,7 +737,8 @@ function statusText(children, residents = []) {
   }
   addResidentCounts(counts, residents);
   if (counts.size === 0) return void 0;
-  return `\u{1F916} ${[...counts].map(([w, n]) => `${n} ${w}`).join(" \xB7 ")}`;
+  const below = [...children, ...residents].reduce((n, c) => n + (c.report?.below ?? 0), 0);
+  return `\u{1F916} ${[...counts].map(([w, n]) => `${n} ${w}`).join(" \xB7 ")}${below > 0 ? ` \xB7 ${below} below` : ""}`;
 }
 function livePage(c, now) {
   const meta = [...c.restartOf ? [`restart of ${c.restartOf}`] : [], ...modelParts(c)].join(" \xB7 ");
@@ -798,20 +807,21 @@ function roughDuration(ms) {
 }
 function taskRow(c, now) {
   const mark = taskMark(c);
-  return { mark, id: c.id, name: c.scenario, state: c.state, time: formatDuration(now - c.startedAt), line: c.line };
+  return { mark, id: c.id, name: c.scenario, state: c.state, time: formatDuration(now - c.startedAt), line: c.line, below: belowText(c.report) };
 }
 function residentRow(r, now) {
   const since = now - r.stateSince;
+  const below = belowText(r.report);
   if (r.state === "idle") {
-    return { mark: "\u25CB", id: r.id, name: residentRowName(r), state: "idle", time: roughDuration(since), line: `idle \xB7 hibernates in ${roughDuration(RESIDENT_IDLE_MS - since)}` };
+    return { mark: "\u25CB", id: r.id, name: residentRowName(r), state: "idle", time: roughDuration(since), line: `idle \xB7 hibernates in ${roughDuration(RESIDENT_IDLE_MS - since)}`, below };
   }
   const mark = r.state === "busy" ? "\u25CF" : "\u25CC";
-  return { mark, id: r.id, name: residentRowName(r), state: r.state, time: formatDuration(since), line: r.line };
+  return { mark, id: r.id, name: residentRowName(r), state: r.state, time: formatDuration(since), line: r.line, below };
 }
 function alignRows(rows) {
   if (rows.length === 0) return [];
   const width = Math.max(...rows.map((r) => r.name.length));
-  return rows.map((r) => `${r.mark} ${r.id} ${r.name.padEnd(width)}  ${r.state.padEnd(8)} ${r.time.padStart(6)}  ${r.line}`);
+  return rows.map((r) => `${r.mark} ${r.id} ${r.name.padEnd(width)}  ${r.state.padEnd(8)} ${r.time.padStart(6)}  ${r.line}${r.below ? `  ${r.below}` : ""}`);
 }
 function hibernatedRow(residents) {
   const n = residents.filter((r) => r.state === "hibernated").length;
@@ -843,7 +853,9 @@ function residentHeader(r, live, now) {
     scenarioLabel(r.start.scenario),
     residentStatePart(r, live, now),
     ...model ? [model] : [],
-    ...cost !== void 0 ? [formatCost(cost)] : []
+    ...cost !== void 0 ? [formatCost(cost)] : [],
+    // An ended resident runs nothing below it, whatever it reported last.
+    ...!r.end && belowText(live?.report) ? [belowText(live?.report)] : []
   ].join(" \xB7 ");
 }
 function residentPage(r, live, now) {
@@ -919,10 +931,11 @@ function shortDuration(ms) {
 }
 function listText(items, residents, cap, now) {
   const rows = items.map((i) => {
-    if (i.kind === "task") return `${i.id} task (${i.scenario}) \xB7 ${i.state} ${shortDuration(now - i.since)}`;
+    const below = belowPart(i.report, " \xB7 ");
+    if (i.kind === "task") return `${i.id} task (${i.scenario}) \xB7 ${i.state} ${shortDuration(now - i.since)}${below}`;
     const cost = i.costUsd !== void 0 ? ` \xB7 ${formatCost(i.costUsd)}` : "";
     const plural = i.messages === 1 ? "message" : "messages";
-    return `${i.id} resident ${i.label ? `${i.label} ` : ""}(${i.scenario}) \xB7 ${i.state} ${shortDuration(now - i.since)} \xB7 ${i.messages} ${plural}${cost}`;
+    return `${i.id} resident ${i.label ? `${i.label} ` : ""}(${i.scenario}) \xB7 ${i.state} ${shortDuration(now - i.since)} \xB7 ${i.messages} ${plural}${cost}${below}`;
   });
   return [...rows.length ? rows : ["No residents or running tasks."], `residents: ${residents}/${cap}`].join("\n");
 }
@@ -3246,10 +3259,13 @@ function registerLeader(pi, options) {
           state: v.state,
           since: stateSince(v, r),
           messages: shown.length,
-          ...cost !== void 0 && { costUsd: cost }
+          ...cost !== void 0 && { costUsd: cost },
+          ...v.report && { report: v.report }
         }]);
       }
-      for (const v of manager.views()) rows.push([parseAgentId(v.id), { kind: "task", id: v.id, scenario: v.scenario, state: v.state, since: v.startedAt }]);
+      for (const v of manager.views()) {
+        rows.push([parseAgentId(v.id), { kind: "task", id: v.id, scenario: v.scenario, state: v.state, since: v.startedAt, ...v.report && { report: v.report } }]);
+      }
       rows.sort(([a], [b]) => a - b);
       return text(listText(rows.map(([, item]) => item), residents.count(), MAX_RESIDENTS, now()));
     }
@@ -3295,8 +3311,13 @@ function registerLeader(pi, options) {
     if (r) return { title: `${agentId(id)} \xB7 ${scenarioLabel(r.start.scenario)}`, ...noResultPage(r.start.task), live: false };
     return { title: agentId(id), lines: ["no such subagent on this branch"], live: false };
   };
+  const panelTitle = (title) => `${title} \xB7 ${agentDepthText(depth)}`;
+  const pagesText = (c, ids) => [agentDepthText(depth), ...ids.map((id) => {
+    const p = page(c, id);
+    return [p.title, ...p.lines].join("\n");
+  })].join("\n\n");
   const openPanel = (c, ids, title, start, line) => c.ui.custom(
-    (tui, theme, _keybindings, done) => new AgentViewer(tui, theme, title, ids, (id) => page(c, id), (id) => kill(id, "user", c), () => done(), {
+    (tui, theme, _keybindings, done) => new AgentViewer(tui, theme, panelTitle(title), ids, (id) => page(c, id), (id) => kill(id, "user", c), () => done(), {
       start,
       ...line !== void 0 && { line }
     }),
@@ -3325,10 +3346,7 @@ function registerLeader(pi, options) {
       }
     }
     if (c.mode !== "tui") {
-      c.ui.notify(ids.map((id) => {
-        const p = page(c, id);
-        return [p.title, ...p.lines].join("\n");
-      }).join("\n\n"), "info");
+      c.ui.notify(pagesText(c, ids), "info");
       return;
     }
     await openPanel(c, ids, title, 0, line);
@@ -3381,10 +3399,7 @@ function registerLeader(pi, options) {
       }
       if (c.mode !== "tui") {
         const shown = verb === "" ? ids.slice(-1) : ids;
-        c.ui.notify(shown.map((id) => {
-          const p = page(c, id);
-          return [p.title, ...p.lines].join("\n");
-        }).join("\n\n"), "info");
+        c.ui.notify(pagesText(c, shown), "info");
         return;
       }
       await openPanel(c, ids, title, start);
