@@ -10,9 +10,9 @@ A subagent works in the background and reports once; its result lands in the lea
 
 | Tool | Does |
 |---|---|
-| `subagent_spawn(task, scenario?, project?, model?, thinking?)` | Starts a subagent and returns its ID (`a3`) at once. The task must say everything: a subagent cannot ask questions. `model`: exact `provider/id` of a model with credentials (default: the leader's); `thinking`: `off` … `max` (default: the leader's, clamped to the model). |
+| `subagent_spawn(task, scenario?, project?, cwd?, model?, thinking?)` | Starts a subagent and returns its ID (`a3`) at once. The task must say everything: a subagent cannot ask questions. `cwd`: an existing folder it runs in, e.g. a worktree from `worktree_add` (absolute, `~`, or relative to the entered worktree, else the leader's cwd; default: the entered worktree, else the leader's cwd). `model`: exact `provider/id` of a model with credentials (default: the leader's); `thinking`: `off` … `max` (default: the leader's, clamped to the model). |
 | `subagent_kill(id)` | Kills a running subagent; it ends with a `killed` result. |
-| `subagent_restart(id)` | Runs a finished subagent's task again in a fresh subagent (new ID, same scenario, task, project, model and thinking level). |
+| `subagent_restart(id)` | Runs a finished subagent's task again in a fresh subagent (new ID, same scenario, task, project, cwd, model and thinking level). |
 | `subagent_get(ids, lines?, maxChars?)` | Shows results by ID: task, summary and structured detail, numbered lines. |
 | `subagent_grep(pattern, ids?, context?)` | Finds results by regex, newest first. |
 

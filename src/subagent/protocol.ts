@@ -98,6 +98,8 @@ export interface StartRecord {
   kind: "task";
   task: string;
   project?: string;
+  /** Absolute folder the child runs in, when chosen at spawn. Missing: the leader's entered worktree at child start, else its cwd. */
+  cwd?: string;
   /** `provider/id` the child runs on (the leader's at spawn unless chosen). Missing in older records: the leader's current one. */
   model?: string;
   /** Thinking level passed with `--thinking` (pi clamps it to the model). The leader's at spawn unless chosen; missing in older records: the leader's current one. */
@@ -219,7 +221,7 @@ export interface ResidentStartRecord {
   childSessionId: string;
   /** The leader session's header id at spawn (fork rule: records with another id are ignored). */
   leaderSessionId: string;
-  /** Child cwd at spawn (the entered worktree, else the leader's cwd). */
+  /** Child cwd at spawn (the chosen `cwd`, else the entered worktree, else the leader's cwd). */
   cwd: string;
 }
 
