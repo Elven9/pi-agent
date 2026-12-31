@@ -6,7 +6,7 @@ import { Type, type TSchema } from "typebox";
 import { footerSessionStart, setFooterPart } from "../shared/footer.ts";
 import { abortSession } from "../shared/abort.ts";
 import { SCENARIO_CHANNEL, type ScenarioSelected, SUBAGENT_SESSIONS_CHANNEL, type SubagentSession, type SubagentSessionsRequest } from "../shared/protocol.ts";
-import { newSessionId, parentLinkEnv } from "../shared/parent-link.ts";
+import { newSessionId, PARENT_AGENT_ENV, PARENT_SESSION_ENV, parentLinkEnv } from "../shared/parent-link.ts";
 import { getScenario, scenarioNames, type Scenario } from "../shared/scenarios/index.ts";
 import { registerChild } from "./child.ts";
 import {
@@ -249,15 +249,21 @@ export function residentChildArgs(
 /**
  * Environment of a task child: the child marker, its depth (recorded at spawn; older records: 0)
  * and, when the child gets a session file, the parent link to the leader session.
+ *
+ * A middle agent's environment is its own child environment: a resident's kind, ID and label and
+ * the link to its own parent are dropped, so its task is a task and never links to the wrong
+ * session.
  */
 export function taskChildEnv(start: StartRecord, leaderSessionId: string, base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  return {
+  const env: NodeJS.ProcessEnv = {
     ...base,
     [SUBAGENT_ENV]: "1",
     [DEPTH_ENV]: String(start.depth ?? 0),
-    // The child records the leader's session as its parent (child.ts); only when both have sessions.
-    ...(start.childSessionId !== undefined && parentLinkEnv({ sessionId: leaderSessionId, agentId: agentId(start.id) })),
   };
+  for (const name of [SUBAGENT_KIND_ENV, SUBAGENT_ID_ENV, SUBAGENT_LABEL_ENV, PARENT_SESSION_ENV, PARENT_AGENT_ENV]) delete env[name];
+  // The child records the leader's session as its parent (child.ts); only when both have sessions.
+  if (start.childSessionId !== undefined) Object.assign(env, parentLinkEnv({ sessionId: leaderSessionId, agentId: agentId(start.id) }));
+  return env;
 }
 
 /**

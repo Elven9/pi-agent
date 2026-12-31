@@ -261,6 +261,24 @@ test("a task child's environment: marker, recorded depth (older records 0, inher
   assert.deepEqual(taskChildEnv(old, "lead-1", {}), { PI_AGENT_SUBAGENT: "1", PI_AGENT_DEPTH: "0" });
 });
 
+test("a task spawned by a middle resident: no resident kind, ID or label, and no inherited parent link", () => {
+  const start: StartRecord = { id: 2, kind: "task", task: "t", startedAt: 0, taskMessageId: "m", depth: 0 };
+  const inherited = {
+    PI_AGENT_SUBAGENT_KIND: "resident",
+    PI_AGENT_SUBAGENT_ID: "a4",
+    PI_AGENT_SUBAGENT_LABEL: "reviewer",
+    PI_AGENT_PARENT_SESSION: "top-1",
+    PI_AGENT_PARENT_AGENT: "a4",
+  };
+  assert.deepEqual(taskChildEnv(start, "mid-1", inherited), { PI_AGENT_SUBAGENT: "1", PI_AGENT_DEPTH: "0" });
+  assert.deepEqual(taskChildEnv({ ...start, childSessionId: "c-2" }, "mid-1", inherited), {
+    PI_AGENT_SUBAGENT: "1",
+    PI_AGENT_DEPTH: "0",
+    PI_AGENT_PARENT_SESSION: "mid-1",
+    PI_AGENT_PARENT_AGENT: "a2",
+  });
+});
+
 // ── prompt ──
 
 test("the leader's system prompt states its depth and what children get, and follows /depth", async () => {
