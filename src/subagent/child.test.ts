@@ -9,9 +9,10 @@ import { detailErrors } from "../shared/scenarios/detail.ts";
 import { getScenario } from "../shared/scenarios/index.ts";
 import { RESIDENT_SECTION, residentSection } from "./child.ts";
 
-/** Records what an extension registers. */
-function fakePi() {
+/** Records what an extension registers. `flags`: values as on the command line. */
+function fakePi(flags: Record<string, string | boolean> = {}) {
   const tools = new Map<string, any>();
+  const registeredFlags: string[] = [];
   const commands: string[] = [];
   const handlers: string[] = [];
   const handlerFns = new Map<string, Array<(event: any, ctx?: any) => unknown>>();
@@ -19,6 +20,8 @@ function fakePi() {
   const pi = {
     registerTool: (t: any) => void tools.set(t.name, t),
     registerCommand: (name: string) => void commands.push(name),
+    registerFlag: (name: string) => void registeredFlags.push(name),
+    getFlag: (name: string) => (registeredFlags.includes(name) ? flags[name] : undefined),
     registerMessageRenderer: () => {},
     getActiveTools: () => [],
     getAllTools: () => [],
@@ -29,18 +32,18 @@ function fakePi() {
     events: { on: (channel: string, fn: (data: unknown) => void) => void listeners.set(channel, fn) },
   } as unknown as ExtensionAPI;
   const emit = (event: string, data: unknown) => (handlerFns.get(event) ?? []).forEach((fn) => fn(data, {}));
-  return { pi, tools, commands, handlers, emit, announce: (c: string, d: unknown) => listeners.get(c)?.(d) };
+  return { pi, tools, commands, handlers, registeredFlags, emit, announce: (c: string, d: unknown) => listeners.get(c)?.(d) };
 }
 
 test("no nesting: a child registers only codemode and send_to_leader (no leader tools, commands or handlers)", () => {
   const f = fakePi();
-  subagent(f.pi, { child: true });
-  // pi's codemode extension registers its own handlers; the child adds none beyond them.
+  subagent(f.pi, { child: true, env: {} });
+  // pi's codemode extension registers its own handlers; the child adds only session_start (parent link, --depth notice).
   const codemodeOnly = fakePi();
   createCodemodeExtension({ mode: "only" })(codemodeOnly.pi);
   assert.deepEqual([...f.tools.keys()], ["codemode", "send_to_leader"]);
   assert.deepEqual(f.commands, []);
-  assert.deepEqual(f.handlers, codemodeOnly.handlers);
+  assert.deepEqual(f.handlers, [...codemodeOnly.handlers, "session_start"]);
 });
 
 test("a child is codemode-only even with codemode.mode \"on\": the model sees codemode and send_to_leader only", async () => {
@@ -87,7 +90,7 @@ test("the leader has the leader tools and /agent, and no send_to_leader", () => 
     "subagent_send",
     "subagent_spawn",
   ]);
-  assert.deepEqual(f.commands, ["agent"]);
+  assert.deepEqual(f.commands.sort(), ["agent", "depth"]);
 });
 
 test("send_to_leader: the body goes into details, and the run ends", async () => {
@@ -138,7 +141,7 @@ test("an unknown PI_AGENT_SUBAGENT_KIND is a task child (v1 schema, no prompt se
   assert.deepEqual(f.tools.get("send_to_leader").parameters.required, ["status", "summary"]);
   const codemodeOnly = fakePi();
   createCodemodeExtension({ mode: "only" })(codemodeOnly.pi);
-  assert.deepEqual(f.handlers, codemodeOnly.handlers);
+  assert.deepEqual(f.handlers, [...codemodeOnly.handlers, "session_start"]);
 });
 
 test("a resident child registers codemode and send_to_leader with kind, text and detail (model-only)", () => {

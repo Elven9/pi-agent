@@ -4,6 +4,7 @@ import { parentLinkFromEnv, sessionParentLink } from "../shared/parent-link.ts";
 import { ENTRY, SCENARIO_CHANNEL, type ScenarioSelected } from "../shared/protocol.ts";
 import { detailErrors } from "../shared/scenarios/detail.ts";
 import { getScenario, type Scenario } from "../shared/scenarios/index.ts";
+import { childDepth, type Depth, DEPTH_ENV, DEPTH_FLAG } from "./depth.ts";
 import { detailLines } from "./format.ts";
 import { type ResultBody, SEND_TO_LEADER, SUBAGENT_ID_ENV, SUBAGENT_KIND_ENV, SUBAGENT_LABEL_ENV } from "./protocol.ts";
 
@@ -117,25 +118,42 @@ const sent = <B>(body: B) => ({
  * At session start the child records the leader session that started it (from `env`, set by the
  * leader) as a `pi-agent.parent` entry, once (shared/parent-link.ts); a revived resident's session
  * file already has it.
+ *
+ * Depth (design 2026-12-ember-wren): DEPTH_ENV from the parent, clamped by the scenario's preset
+ * (childDepth; missing or invalid: 0). Only the parent sets it: `--depth` is registered (pi fails
+ * on unknown flags, and a `pi` an agent starts must still run) but ignored with one stderr line,
+ * and `/depth` is not registered. The returned `depth()` is the child's depth (the scenario
+ * is announced at session start and does not change in a child).
  */
-export function registerChild(pi: ExtensionAPI, env: NodeJS.ProcessEnv = process.env): void {
+export function registerChild(
+  pi: ExtensionAPI,
+  env: NodeJS.ProcessEnv = process.env,
+  deps: { scenario?: (name: string) => Scenario; stderr?: (line: string) => void } = {},
+): { depth: () => Depth } {
+  const lookup = deps.scenario ?? getScenario;
+  const stderr = deps.stderr ?? ((line: string) => console.error(line));
   createCodemodeExtension({ mode: "only" })(pi);
-  const link = parentLinkFromEnv(env);
-  if (link) {
-    pi.on("session_start", (_event, ctx) => {
-      if (!sessionParentLink(ctx.sessionManager.getEntries())) pi.appendEntry(ENTRY.parent, link);
-    });
-  }
   let scenario: Scenario | undefined;
+  const depth = (): Depth => childDepth(env[DEPTH_ENV], scenario?.subagentDepth);
+  const link = parentLinkFromEnv(env);
+  let warned = false;
+  pi.on("session_start", (_event, ctx) => {
+    if (link && !sessionParentLink(ctx.sessionManager.getEntries())) pi.appendEntry(ENTRY.parent, link);
+    if (!warned && typeof pi.getFlag(DEPTH_FLAG) === "string") {
+      warned = true;
+      stderr(`[pi-agent] --${DEPTH_FLAG} ignored in a subagent (depth ${depth().value} from the parent)`);
+    }
+  });
   pi.events.on(SCENARIO_CHANNEL, (data) => {
     try {
-      scenario = getScenario((data as ScenarioSelected).name);
+      scenario = lookup((data as ScenarioSelected).name);
     } catch {
       scenario = undefined;
     }
   });
   if (env[SUBAGENT_KIND_ENV] === "resident") registerResident(pi, env, () => scenario);
   else registerTask(pi, () => scenario);
+  return { depth };
 }
 
 /** v1 task child: one `send_to_leader` with the task's result. */

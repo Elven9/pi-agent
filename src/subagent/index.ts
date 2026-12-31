@@ -4,10 +4,24 @@ import type { ExtensionAPI, ExtensionContext, ToolDefinition } from "@earendil-w
 import type { Usage } from "@earendil-works/pi-ai";
 import { Type, type TSchema } from "typebox";
 import { footerSessionStart, setFooterPart } from "../shared/footer.ts";
-import { SUBAGENT_SESSIONS_CHANNEL, type SubagentSession, type SubagentSessionsRequest } from "../shared/protocol.ts";
+import { abortSession } from "../shared/abort.ts";
+import { SCENARIO_CHANNEL, type ScenarioSelected, SUBAGENT_SESSIONS_CHANNEL, type SubagentSession, type SubagentSessionsRequest } from "../shared/protocol.ts";
 import { newSessionId, parentLinkEnv } from "../shared/parent-link.ts";
 import { getScenario, scenarioNames, type Scenario } from "../shared/scenarios/index.ts";
 import { registerChild } from "./child.ts";
+import {
+  type Depth,
+  DEPTH_ENTRY,
+  DEPTH_ENV,
+  DEPTH_FLAG,
+  type DepthEntry,
+  depthForChild,
+  depthSetText,
+  depthText,
+  lastDepthEntry,
+  parseDepth,
+  topLevelDepth,
+} from "./depth.ts";
 import {
   combinedWidgetLines,
   compilePattern,
@@ -117,6 +131,11 @@ import { type AgentPage, AgentViewer, type PageAction, VIEWER_OVERLAY } from "./
  * delivered like a task result. Session end hibernates them all (cut turns and undelivered
  * messages are recorded as pending); session start writes those and loads the alive residents
  * of this leader session (a fork has none).
+ *
+ * Depth (design 2026-12-ember-wren, depth.ts): the remaining spawn budget. The leader decides it
+ * at session start (`--depth` > its last `subagent-depth` entry > scenario preset > 1), the user
+ * changes it with `/depth`, and every child gets depth − 1 in PI_AGENT_DEPTH and its start
+ * record, fixed at spawn (a resident revives with its recorded depth).
  */
 
 export interface SubagentOptions {
@@ -139,6 +158,10 @@ export interface SubagentOptions {
   residentIdleMs?: number;
   /** Longest wait of a send for a starting, waking or stopping resident (default 30 s). */
   readyTimeoutMs?: number;
+  /** Looks up a scenario by name for its depth preset (tests inject; default: the registry). */
+  scenario?: (name: string) => Scenario;
+  /** Writes one line to stderr (tests inject; default: console.error). */
+  stderr?: (line: string) => void;
 }
 
 /** A send waits this long for a resident that is starting, waking or stopping. */
@@ -147,8 +170,13 @@ const READY_TIMEOUT_MS = 30_000;
 const GRACE_MS = 2000;
 
 export default function subagent(pi: ExtensionAPI, options: SubagentOptions = {}): void {
+  // In a subagent too: pi fails on an unknown flag, and a `pi --depth` an agent starts must still run (it is ignored there).
+  pi.registerFlag(DEPTH_FLAG, {
+    type: "string",
+    description: "Subagent depth: how many levels of subagents may run below this session (integer ≥ 0, default 1; /depth changes it). Ignored in a subagent",
+  });
   if (options.child ?? process.env[SUBAGENT_ENV] === "1") {
-    registerChild(pi, options.env);
+    registerChild(pi, options.env, { ...(options.scenario && { scenario: options.scenario }), ...(options.stderr && { stderr: options.stderr }) });
     return;
   }
   registerLeader(pi, options);
@@ -217,8 +245,23 @@ export function residentChildArgs(
 }
 
 /**
+ * Environment of a task child: the child marker, its depth (recorded at spawn; older records: 0)
+ * and, when the child gets a session file, the parent link to the leader session.
+ */
+export function taskChildEnv(start: StartRecord, leaderSessionId: string, base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  return {
+    ...base,
+    [SUBAGENT_ENV]: "1",
+    [DEPTH_ENV]: String(start.depth ?? 0),
+    // The child records the leader's session as its parent (child.ts); only when both have sessions.
+    ...(start.childSessionId !== undefined && parentLinkEnv({ sessionId: leaderSessionId, agentId: agentId(start.id) })),
+  };
+}
+
+/**
  * Environment of a resident child: the child marker, the resident kind, its ID and label (the
- * child's system prompt section names them) and the v1 parent link to the leader session.
+ * child's system prompt section names them), its depth recorded at spawn (a revived resident
+ * keeps it; records without one: 0) and the v1 parent link to the leader session.
  */
 export function residentChildEnv(start: ResidentStartRecord, base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const id = agentId(start.id);
@@ -227,6 +270,7 @@ export function residentChildEnv(start: ResidentStartRecord, base: NodeJS.Proces
     [SUBAGENT_ENV]: "1",
     [SUBAGENT_KIND_ENV]: "resident",
     [SUBAGENT_ID_ENV]: id,
+    [DEPTH_ENV]: String(start.depth ?? 0),
     ...parentLinkEnv({ sessionId: start.leaderSessionId, agentId: id }),
   };
   if (start.label) env[SUBAGENT_LABEL_ENV] = start.label;
@@ -304,9 +348,7 @@ function defaultStartChild(start: StartRecord, ctx: ExtensionContext): ChildHand
   const args = [...prefix, ...childArgs(start, { model: ctx.model, thinking: ctx.thinkingLevel }, ctx.sessionManager.getSessionFile())];
   // In the leader's entered worktree, if any (the worktree extension keeps ctx.cwd unchanged).
   const cwd = enteredWorktree(ctx.sessionManager.getBranch() as unknown as EntryLike[]) ?? ctx.cwd;
-  // The child records the leader's session as its parent (child.ts); only when both have sessions.
-  const link = start.childSessionId !== undefined && { ...parentLinkEnv({ sessionId: leaderSessionId(ctx), agentId: agentId(start.id) }) };
-  return new RpcChild(command!, args, { cwd, env: { ...process.env, [SUBAGENT_ENV]: "1", ...link } });
+  return new RpcChild(command!, args, { cwd, env: taskChildEnv(start, leaderSessionId(ctx)) });
 }
 
 function defaultStartResident(start: ResidentStartRecord, revive: { file: string } | undefined, ctx: ExtensionContext): ChildHandle {
@@ -363,6 +405,29 @@ const AGENT_USAGE = "Usage: /agent [a3 a4.3 ...] · grep <regex> · kill <id> ·
 function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
   const now = options.now ?? (() => Date.now());
   const startChild = options.startChild ?? defaultStartChild;
+  const stderr = options.stderr ?? ((line: string) => console.error(line));
+  const lookupScenario = options.scenario ?? getScenario;
+
+  /**
+   * This session's depth (design 2026-12-ember-wren), decided at session_start and changed by
+   * /depth. Every child spawned gets depthForChild of it, fixed at spawn.
+   */
+  let depth: Depth = topLevelDepth({ flag: undefined, lastEntry: undefined, scenarioPreset: undefined });
+  /**
+   * The scenario announced for the session starting (the scenario profile extension loads first
+   * and announces it in its session_start, before ours). Taken once per session start, so a later
+   * announcement does not change the depth.
+   */
+  let announcedScenario: string | undefined;
+  pi.events.on(SCENARIO_CHANNEL, (data) => void (announcedScenario = (data as ScenarioSelected).name));
+  const scenarioPreset = (name: string | undefined): number | undefined => {
+    if (name === undefined) return undefined;
+    try {
+      return lookupScenario(name).subagentDepth;
+    } catch {
+      return undefined;
+    }
+  };
 
   /** Latest context: session_start's, or the tool/command call that spawns. */
   let ctx: ExtensionContext | undefined;
@@ -567,6 +632,8 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
       ...(model && { model }),
       ...(thinking && { thinking }),
       startedAt: now(),
+      // Fixed at spawn: a revive runs at this depth whatever /depth says by then.
+      depth: depthForChild(depth.value),
       childSessionId: newSessionId(now()),
       leaderSessionId: leaderSessionId(c),
       cwd: enteredWorktree(c.sessionManager.getBranch() as unknown as EntryLike[]) ?? c.cwd,
@@ -693,6 +760,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
       ...(model && { model }),
       ...(thinking && { thinking }),
       startedAt: now(),
+      depth: depthForChild(depth.value),
       ...(spec.restartOf !== undefined && { restartOf: spec.restartOf }),
       ...(startedBy === "user" && { startedBy }),
       taskMessageId: messageId(now()),
@@ -793,7 +861,34 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
   };
   let unsubscribe: (() => void) | undefined;
 
-  pi.on("session_start", (_event, c) => {
+  /**
+   * The session's depth: flag > last entry on the branch > scenario preset > default. The flag is
+   * the user's intent when starting pi (startup, and /new, which has no entry yet); /resume,
+   * /fork and /reload keep the session's own choice. A valid flag that differs from the last
+   * entry is recorded, so a later resume without it keeps it. An invalid flag ends pi.
+   */
+  const startDepth = (reason: string, c: ExtensionContext): boolean => {
+    const scenario = announcedScenario;
+    announcedScenario = undefined;
+    const raw = pi.getFlag(DEPTH_FLAG);
+    const flag = (reason === "startup" || reason === "new") && typeof raw === "string" ? raw : undefined;
+    const lastEntry = lastDepthEntry(c.sessionManager.getBranch() as unknown[]);
+    try {
+      depth = topLevelDepth({ flag, lastEntry, scenarioPreset: scenarioPreset(scenario) });
+    } catch (err) {
+      const message = (err as Error).message;
+      stderr(`[pi-agent] ${message}`);
+      abortSession(pi, c, message);
+      return false;
+    }
+    if (depth.source === "flag" && lastEntry?.depth !== depth.value) {
+      pi.appendEntry<DepthEntry>(DEPTH_ENTRY, { depth: depth.value, by: "flag", ts: now() });
+    }
+    return true;
+  };
+
+  pi.on("session_start", (event, c) => {
+    if (!startDepth(event.reason, c)) return;
     ctx = c;
     closing = false;
     closed = undefined;
@@ -1120,6 +1215,21 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
       return text(listText(rows.map(([, item]) => item), residents.count(), MAX_RESIDENTS, now()));
     },
   } as ToolDefinition<TSchema>);
+
+  // ── depth ──
+
+  pi.registerCommand("depth", {
+    description: "Subagent depth: /depth (show) · /depth N (children spawned from now on get N−1; 0 turns spawning off)",
+    handler: async (args, c) => {
+      const arg = args.trim();
+      if (!arg) return c.ui.notify(depthText(depth), "info");
+      const n = parseDepth(arg);
+      if (n === undefined) return c.ui.notify("/depth: expected an integer ≥ 0", "error");
+      pi.appendEntry<DepthEntry>(DEPTH_ENTRY, { depth: n, by: "command", ts: now() });
+      depth = { value: n, source: "session" };
+      c.ui.notify(depthSetText(n), "info");
+    },
+  });
 
   // ── /agent ──
 
