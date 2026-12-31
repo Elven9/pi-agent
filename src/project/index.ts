@@ -73,7 +73,7 @@ export interface ProjectContextOptions {
 }
 
 /**
- * Project context extension (docs/project-context-design.md). Adds "block B" to the system
+ * Project context extension. Adds "block B" to the system
  * prompt: the project's sections from `project.yaml` and the `AGENTS.md` files of the workspace
  * and its parent folders, up to the filesystem root (readAgentsMdFiles).
  * Both are read once per session, so block B stays byte-identical for the whole session (and

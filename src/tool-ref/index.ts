@@ -27,8 +27,7 @@ import { RefViewer, VIEWER_OVERLAY } from "./viewer.ts";
  * tool-ref extension: every tool result gets a short handle (`[tool-ref #12]`, its own text
  * block at the end of the content), and two read-only tools look calls up by handle
  * (`tool_ref_get`) or by regex (`tool_ref_grep`). Data comes from the raw session entries of
- * the active branch, so compaction and context edits hide nothing. See
- * docs/tool-ref-design.md.
+ * the active branch, so compaction and context edits hide nothing.
  *
  * Load order: last, at least after every extension whose `message_end` handler replaces
  * tool results (they could drop the trailer). Checked for pi-agent extensions: they announce

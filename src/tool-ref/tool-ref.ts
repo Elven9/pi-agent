@@ -1,6 +1,6 @@
 /**
  * Tool-call handles (`[tool-ref #12]` trailers), shared by the tool-ref extension
- * (src/tool-ref/) and its tests. See docs/tool-ref-design.md.
+ * (src/tool-ref/) and its tests.
  */
 
 /** tool-ref's tools. */

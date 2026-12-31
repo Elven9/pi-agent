@@ -99,7 +99,7 @@ import { type ChildHandle, RpcChild } from "./rpc.ts";
 import { type AgentPage, AgentViewer, type PageAction, VIEWER_OVERLAY } from "./viewer.ts";
 
 /**
- * Subagent extension (docs/subagent-design.md). A leader session spawns one-shot task children,
+ * Subagent extension. A leader session spawns one-shot task children,
  * each `pi --mode rpc [--scenario <name>]` in its own process (without one: a general pi agent); a child reports once with
  * `send_to_leader`, and the result becomes a `subagent-result` custom message in the leader's
  * context. In a child (PI_AGENT_SUBAGENT=1) only `send_to_leader` is registered, so children

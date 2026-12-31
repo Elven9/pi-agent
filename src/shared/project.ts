@@ -8,7 +8,7 @@ import { localSource, projectPath, type ProjectSource } from "./project-source.t
 import { PROJECT_READ } from "./protocol.ts";
 
 /**
- * Project context (docs/project-context-design.md): `project.yaml` in a read-only project
+ * Project context: `project.yaml` in a read-only project
  * folder plus the `AGENTS.md` files of the workspace and its parent folders, rendered into
  * "block B" of the system prompt.
  * Commands are `just` recipes from the project's and the workspace's justfiles (just.ts).

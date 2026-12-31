@@ -1,5 +1,5 @@
 /**
- * Names and record shapes of the subagent extension (docs/subagent-design.md). Shared by the
+ * Names and record shapes of the subagent extension. Shared by the
  * leader side (spawns children, stores results) and the child side (`send_to_leader`).
  */
 

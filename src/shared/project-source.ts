@@ -5,7 +5,7 @@ import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
 
 /**
- * Where a project's files come from (docs/project-context-design.md, "Project source"): a local
+ * Where a project's files come from: a local
  * folder (`--project <dir>`, or a `local` `project` entry in pi's
  * settings.json) or a GitHub/GitLab repository pinned to a tag (`--project <repo>@<tag>[:<path>]`,
  * or a `github` / `gitlab` entry), read through the logged-in `gh` / `glab` CLI. Every project file is read through

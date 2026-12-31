@@ -3,7 +3,7 @@ import { parseHandle, TOOL_REF_GET, TOOL_REF_GREP, trailerIndex } from "./tool-r
 /**
  * Resolver: turns tool-ref handles into tool calls, from raw session entries. No pi state of its
  * own, so the extension, other extensions (report system) and tests use it the same way, live
- * (`ctx.sessionManager`) or offline (a session JSONL file). See docs/tool-ref-design.md.
+ * (`ctx.sessionManager`) or offline (a session JSONL file).
  */
 
 export { TOOL_REF_GET, TOOL_REF_GREP };

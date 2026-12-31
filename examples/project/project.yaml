@@ -1,5 +1,5 @@
 # Example project manifest for this repo (pi-agent). Pass --project examples/project and the
-# agent gets these sections at the end of its system prompt. Format: docs/project-context-design.md and README "Project context".
+# agent gets these sections at the end of its system prompt. Format: `pi --pi-agent-docs project`.
 version: 1
 name: pi-agent
 description: |
