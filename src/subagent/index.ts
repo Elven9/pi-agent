@@ -141,7 +141,8 @@ import { type AgentPage, AgentViewer, type PageAction, VIEWER_OVERLAY } from "./
  * Depth (design 2026-12-ember-wren, depth.ts): the remaining spawn budget. The leader decides it
  * at session start (`--depth` > its last `subagent-depth` entry > scenario preset > 1), the user
  * changes it with `/depth`, and every child gets depth − 1 in PI_AGENT_DEPTH and its start
- * record, fixed at spawn (a resident revives with its recorded depth).
+ * record, fixed at spawn (a resident revives with its recorded depth). At depth 0 the spawn
+ * tools stay registered and refuse.
  *
  * Middle agents (design 2026-12-ember-wren, plan middle-agent): a subagent with depth ≥ 1 also
  * gets the task tools (registerLeader with a MiddleRole): it spawns tasks only (at most
@@ -435,6 +436,8 @@ const WORKING: ReadonlySet<ResidentState> = new Set(["spawning", "waking", "busy
 /** Resident states with a process: a widget row, a live /agent page, and the ticker runs. */
 const RUNNING: ReadonlySet<ResidentState> = new Set(["spawning", "waking", "busy", "idle", "stopping"]);
 
+/** A top-level spawn by the model at depth 0. */
+export const DEPTH_ZERO_TOP_ERROR = "depth 0: spawning is off (the user sets it with /depth)";
 /** A middle agent's spawn after its scenario lowered its depth to 0 (its tools were registered at load). */
 export const DEPTH_ZERO_SUBAGENT_ERROR = "depth 0: you cannot spawn subagents";
 
@@ -1078,11 +1081,12 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
   // ── tools ──
 
   /**
-   * A middle agent's spawn: allowed by its depth (its tools were registered at load, its scenario
-   * may lower the depth to 0 later) and the running cap.
+   * Spawning allowed by depth and, in a middle agent, the running cap. Depth 0 keeps the tools
+   * registered (removing them mid-session would change the prompt) and makes every spawn by the
+   * model fail; a user's /agent restart is the user's own choice and is not refused.
    */
   const checkCanSpawn = () => {
-    if (middle && spawnDepth() === 0) throw new Error(DEPTH_ZERO_SUBAGENT_ERROR);
+    if (spawnDepth() === 0) throw new Error(middle ? DEPTH_ZERO_SUBAGENT_ERROR : DEPTH_ZERO_TOP_ERROR);
     if (middle && manager.running() >= MAX_RUNNING_TASKS_SUBAGENT) {
       throw new Error(`running-task cap reached (${MAX_RUNNING_TASKS_SUBAGENT}): wait for a result or kill a task`);
     }
@@ -1205,6 +1209,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
     description: "Start a finished subagent's task again in a fresh subagent (same scenario, task and project; new ID). Tasks only.",
     parameters: Type.Object({ id: ID }),
     async execute(_id, params: { id: string }, _signal, _update, c) {
+      checkCanSpawn();
       const n = parseAgentId(params.id);
       if (n === undefined) throw new Error(`Not an agent ID: ${params.id}`);
       return text(restart(c, n, "model"));
