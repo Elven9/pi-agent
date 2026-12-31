@@ -125,6 +125,22 @@ test("--depth 3: depth 3 (flag), recorded; a child gets 2 in its start record an
   s.session.dispose();
 });
 
+test("/agent shows depth 1 by default", async () => {
+  const s = await leader();
+  await spawnTask(s);
+  await s.session.prompt("/agent");
+  assert.match(s.ui.last()![0], /^depth 1\n\na1 · /);
+  s.session.dispose();
+});
+
+test("/agent shows depth 3 (flag) after --depth 3", async () => {
+  const s = await leader({ flags: { depth: "3" } });
+  await spawnTask(s);
+  await s.session.prompt("/agent");
+  assert.match(s.ui.last()![0], /^depth 3 \(flag\)\n\na1 · /);
+  s.session.dispose();
+});
+
 test("/depth 2 then resume without the flag: depth 2 (session)", async () => {
   const first = await leader();
   await first.session.prompt("/depth 2");

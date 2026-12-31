@@ -8,7 +8,7 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { makeSession as makeHarnessSession, type TestSessionOptions } from "../tool-ref/test-harness.ts";
 import { SUBAGENT_SESSIONS_CHANNEL, type SubagentSession, type SubagentSessionsRequest } from "../shared/protocol.ts";
 import subagent, { checkLabel, reportedUsage, residentChildArgs, residentChildEnv, type SubagentOptions } from "./index.ts";
-import { type MessageDetails, RESIDENT_ENTRY, type ResidentStartRecord, type StartRecord, UI_KEY } from "./protocol.ts";
+import { type MessageDetails, RESIDENT_ENTRY, type ResidentStartRecord, type StartRecord, SUBTREE_STATUS_KEY, UI_KEY } from "./protocol.ts";
 import { FakeChild } from "./test-child.ts";
 
 const TOOLS = ["subagent_spawn", "subagent_kill", "subagent_restart", "subagent_get", "subagent_grep", "subagent_send", "subagent_abort", "subagent_list"];
@@ -799,6 +799,40 @@ test("with 3 running and 12 hibernated residents and a task the widget shows 4 r
   s.session.dispose();
 });
 
+/** The child reports its subtree, as a middle agent does on the RPC stream. */
+const report = (child: FakeChild, running: number, below: number) =>
+  child.emitUi({ method: "setStatus", statusKey: SUBTREE_STATUS_KEY, statusText: JSON.stringify({ v: 1, running, below }) });
+
+test("a task's report {running: 2, below: 5} at once ends its widget row with +5 below and adds 5 below to the footer", async () => {
+  const r = recordingUi();
+  const s = await makeSession({ bindings: { uiContext: r.ui, mode: "rpc" } });
+  s.faux.setResponses([call("subagent_spawn", { task: "one-off" }, "t1"), fauxAssistantMessage(fauxText("ok"))]);
+  await s.session.prompt("go");
+  await tick();
+  assert.doesNotMatch(r.widgets.at(-1)![0]!, /below/, "nothing before it reported");
+  const before = r.widgets.length;
+  report(s.tasks.get(1)!, 2, 5);
+  // Redrawn by the report itself, not by the one-second ticker.
+  assert.equal(r.widgets.length, before + 1);
+  assert.match(r.widgets.at(-1)![0]!, /^● a1 general .* \+5 below$/);
+  assert.match(r.statuses.at(-1)!, /^🤖 1 busy · 5 below$/);
+  report(s.tasks.get(1)!, 0, 0);
+  assert.doesNotMatch(r.widgets.at(-1)![0]!, /below/);
+  assert.equal(r.statuses.at(-1), "🤖 1 busy");
+  s.session.dispose();
+});
+
+test("subagent_list: a task row with report {running: 2, below: 5} ends with +5 below", async () => {
+  const s = await makeSession();
+  s.faux.setResponses([call("subagent_spawn", { task: "one-off" }, "t1"), fauxAssistantMessage(fauxText("ok"))]);
+  await s.session.prompt("go");
+  report(s.tasks.get(1)!, 2, 5);
+  s.faux.setResponses([call("subagent_list", {}, "l1"), fauxAssistantMessage(fauxText("ok"))]);
+  await s.session.prompt("list");
+  assert.match(toolTexts(s.session).at(-1)!, /^a1 task \(general\) · busy \d+s · \+5 below$/m);
+  s.session.dispose();
+});
+
 test("with no residents and no tasks the widget and the footer count are cleared", async () => {
   const r = recordingUi();
   const s = await makeSession({ bindings: { uiContext: r.ui, mode: "rpc" } });
@@ -986,7 +1020,7 @@ test("/agent grep finds resident messages and shows their agent's page", async (
   const s = await makeSession({ bindings: { uiContext: r.ui, mode: "rpc" } });
   await spawnAndReply(s, "the token is reused in login");
   await s.session.prompt("/agent grep reused");
-  assert.match(r.notified.at(-1)!, /^a1 · code-writer · idle .*\n[\s\S]*the token is reused in login/);
+  assert.match(r.notified.at(-1)!, /^depth 1\n\na1 · code-writer · idle .*\n[\s\S]*the token is reused in login/);
   s.session.dispose();
 });
 
@@ -996,7 +1030,7 @@ test("/agent lists residents with tasks in ID order", async () => {
   s.faux.setResponses([call("subagent_spawn", { task: "one-off" }, "t1"), call("subagent_spawn", { kind: "resident", task: "t" }, "s1"), fauxAssistantMessage(fauxText("ok"))]);
   await s.session.prompt("go");
   await s.session.prompt("/agent");
-  assert.match(r.shown(), /\/agent · ‹ 2\/2 › · a2 · code-writer|\/agent · ‹ 2\/2 › · a2 · general/);
+  assert.match(r.shown(), /\/agent · depth 1 · ‹ 2\/2 › · a2 · code-writer|\/agent · depth 1 · ‹ 2\/2 › · a2 · general/);
   r.panel().dispose();
   s.session.dispose();
 });

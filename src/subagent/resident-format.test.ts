@@ -113,6 +113,32 @@ test("listText: resident and task rows, then the resident count", () => {
   );
 });
 
+test("listText: a task or resident row with report {running: 2, below: 5} ends with +5 below; below 0 or no report adds nothing", () => {
+  const now = 10 * 3_600_000;
+  const report = { v: 1, running: 2, below: 5 } as const;
+  const zero = { v: 1, running: 0, below: 0 } as const;
+  assert.equal(
+    listText(
+      [
+        { kind: "resident", id: "a4", scenario: "code-writer", state: "busy", since: now - 120_000, messages: 1, report },
+        { kind: "task", id: "a7", scenario: "debugger", state: "waiting", since: now - 80_000, report },
+        { kind: "task", id: "a8", scenario: "debugger", state: "busy", since: now - 80_000, report: zero },
+        { kind: "task", id: "a9", scenario: "debugger", state: "busy", since: now - 80_000 },
+      ],
+      1,
+      30,
+      now,
+    ),
+    [
+      "a4 resident (code-writer) · busy 2m · 1 message · +5 below",
+      "a7 task (debugger) · waiting 1m20s · +5 below",
+      "a8 task (debugger) · busy 1m20s",
+      "a9 task (debugger) · busy 1m20s",
+      "residents: 1/30",
+    ].join("\n"),
+  );
+});
+
 test("formatResidentGet interleaves sends and messages by time, oldest first", () => {
   const text = formatResidentGet(
     { id: "a4", label: "auth-reviewer", scenario: "code-writer", state: "idle 2m", model: "a/m", thinking: "high", costUsd: 0.42 },

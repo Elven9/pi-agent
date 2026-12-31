@@ -117,3 +117,9 @@ export function depthSection(depth: number, where: "top" | "subagent"): string {
 
 /** `/depth` without argument: `depth 2 (session)`. */
 export const depthText = (d: Depth): string => `depth ${d.value} (${d.source})`;
+
+/**
+ * The /agent header's depth (plan ui): `depth 1` by default, else with its source (`depth 3 (flag)`),
+ * so the user sees an unusual budget and where it came from next to the tree it allows.
+ */
+export const agentDepthText = (d: Depth): string => (d.source === "default" ? `depth ${d.value}` : depthText(d));

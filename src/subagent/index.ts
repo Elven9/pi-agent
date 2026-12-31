@@ -16,6 +16,7 @@ import {
   DEPTH_FLAG,
   DEPTH_SECTION,
   type DepthEntry,
+  agentDepthText,
   depthForChild,
   depthSection,
   depthSetText,
@@ -1211,9 +1212,12 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
           since: stateSince(v, r),
           messages: shown.length,
           ...(cost !== undefined && { costUsd: cost }),
+          ...(v.report && { report: v.report }),
         }]);
       }
-      for (const v of manager.views()) rows.push([parseAgentId(v.id)!, { kind: "task", id: v.id, scenario: v.scenario, state: v.state, since: v.startedAt }]);
+      for (const v of manager.views()) {
+        rows.push([parseAgentId(v.id)!, { kind: "task", id: v.id, scenario: v.scenario, state: v.state, since: v.startedAt, ...(v.report && { report: v.report }) }]);
+      }
       rows.sort(([a], [b]) => a - b);
       return text(listText(rows.map(([, item]) => item), residents.count(), MAX_RESIDENTS, now()));
     },
@@ -1277,10 +1281,17 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
     return { title: agentId(id), lines: ["no such subagent on this branch"], live: false };
   };
 
+  /** The /agent header line: the command, then this session's depth (plan ui). */
+  const panelTitle = (title: string) => `${title} · ${agentDepthText(depth)}`;
+
+  /** The pages as text for modes without a panel, under the same depth line as the panel's header. */
+  const pagesText = (c: ExtensionContext, ids: readonly number[]) =>
+    [agentDepthText(depth), ...ids.map((id) => { const p = page(c, id); return [p.title, ...p.lines].join("\n"); })].join("\n\n");
+
   const openPanel = (c: ExtensionContext, ids: number[], title: string, start: number, line?: number) =>
     c.ui.custom<void>(
       (tui, theme, _keybindings, done) =>
-        new AgentViewer(tui, theme, title, ids, (id) => page(c, id), (id) => kill(id, "user", c), () => done(), {
+        new AgentViewer(tui, theme, panelTitle(title), ids, (id) => page(c, id), (id) => kill(id, "user", c), () => done(), {
           start,
           ...(line !== undefined && { line }),
         }),
@@ -1317,7 +1328,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
       }
     }
     if (c.mode !== "tui") {
-      c.ui.notify(ids.map((id) => { const p = page(c, id); return [p.title, ...p.lines].join("\n"); }).join("\n\n"), "info");
+      c.ui.notify(pagesText(c, ids), "info");
       return;
     }
     await openPanel(c, ids, title, 0, line);
@@ -1374,7 +1385,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
       }
       if (c.mode !== "tui") {
         const shown = verb === "" ? ids.slice(-1) : ids;
-        c.ui.notify(shown.map((id) => { const p = page(c, id); return [p.title, ...p.lines].join("\n"); }).join("\n\n"), "info");
+        c.ui.notify(pagesText(c, shown), "info");
         return;
       }
       await openPanel(c, ids, title, start);
