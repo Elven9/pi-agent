@@ -389,6 +389,25 @@ function parseMessageRef(text2) {
   const n = Number(m[2]);
   return n > 0 ? { id, n } : void 0;
 }
+var SUBTREE_STATUS_KEY = "pi-agent.subtree";
+var isCount = (x) => typeof x === "number" && Number.isInteger(x) && x >= 0;
+function parseSubtreeReport(text2) {
+  if (typeof text2 !== "string") return void 0;
+  let data;
+  try {
+    data = JSON.parse(text2);
+  } catch {
+    return void 0;
+  }
+  if (typeof data !== "object" || data === null) return void 0;
+  const { v, running, below } = data;
+  if (v !== 1 || !isCount(running) || !isCount(below)) return void 0;
+  return { v: 1, running, below };
+}
+function subtreeReportOf(req) {
+  if (req.method !== "setStatus" || req.statusKey !== SUBTREE_STATUS_KEY) return void 0;
+  return parseSubtreeReport(typeof req.statusText === "string" ? req.statusText : void 0);
+}
 
 // src/subagent/cost.ts
 import { readFileSync } from "node:fs";
@@ -630,6 +649,10 @@ function noResultPage(task) {
   addSection(t, "task:", task.split("\n"));
   return t;
 }
+function taskMark(c) {
+  if (c.state === "busy") return "\u25CF";
+  return c.state === "waiting" && !c.report ? "\u2713" : "\u25CC";
+}
 function liveHeader(c, now) {
   return `${c.id} \xB7 ${c.scenario} \xB7 ${c.state} \xB7 running ${formatDuration(now - c.startedAt)}`;
 }
@@ -709,7 +732,7 @@ function roughDuration(ms) {
   return s < 60 ? `${s}s` : formatDuration(Math.round(s / 60) * 6e4).replace(/m00s$/, "m");
 }
 function taskRow(c, now) {
-  const mark = c.state === "busy" ? "\u25CF" : c.state === "waiting" ? "\u2713" : "\u25CC";
+  const mark = taskMark(c);
   return { mark, id: c.id, name: c.scenario, state: c.state, time: formatDuration(now - c.startedAt), line: c.line };
 }
 function residentRow(r, now) {
@@ -1041,11 +1064,12 @@ var RpcChild = class {
   seq = 0;
   pending = /* @__PURE__ */ new Map();
   eventListeners = [];
+  uiListeners = [];
   exitListeners = [];
   exit;
   exited;
   constructor(command, args, options) {
-    this.proc = spawn(command, args, { cwd: options.cwd, env: options.env, stdio: ["pipe", "pipe", "pipe"] });
+    this.proc = spawn(command, args, { cwd: options.cwd, env: options.env, stdio: ["pipe", "pipe", "pipe"], detached: true });
     this.exited = new Promise((resolve) => {
       const done = (exit) => {
         if (this.exit) return;
@@ -1095,6 +1119,10 @@ var RpcChild = class {
       else p.resolve(record.data);
       return;
     }
+    if (record.type === "extension_ui_request") {
+      for (const l of this.uiListeners) l(record);
+      return;
+    }
     for (const l of this.eventListeners) l(record);
   }
   request(type, fields = {}) {
@@ -1109,6 +1137,9 @@ var RpcChild = class {
   onEvent(listener) {
     this.eventListeners.push(listener);
   }
+  onUiRequest(listener) {
+    this.uiListeners.push(listener);
+  }
   onExit(listener) {
     if (this.exit) listener(this.exit);
     else this.exitListeners.push(listener);
@@ -1119,13 +1150,23 @@ var RpcChild = class {
     this.signal("SIGTERM");
     const timer = setTimeout(() => this.signal("SIGKILL"), graceMs);
     await this.exited;
-    clearTimeout(timer);
+    if (!this.groupAlive()) clearTimeout(timer);
   }
+  /** Signals the child's process group (the child leads it: pgid = pid). */
   signal(signal) {
-    if (this.exit || this.proc.pid === void 0) return;
+    if (this.proc.pid === void 0) return;
     try {
-      process.kill(this.proc.pid, signal);
+      process.kill(-this.proc.pid, signal);
     } catch {
+    }
+  }
+  groupAlive() {
+    if (this.proc.pid === void 0) return false;
+    try {
+      process.kill(-this.proc.pid, 0);
+      return true;
+    } catch (err) {
+      return err.code === "EPERM";
     }
   }
   stderrTail() {
@@ -1404,6 +1445,7 @@ function pendingResults(index, now, live = /* @__PURE__ */ new Set()) {
 }
 
 // src/subagent/manager.ts
+var waitingLine = (report) => `waiting for ${report.running} subagent${report.running === 1 ? "" : "s"}`;
 var SubagentManager = class {
   live = /* @__PURE__ */ new Map();
   deps;
@@ -1431,8 +1473,17 @@ var SubagentManager = class {
       progress: l.progress,
       ...l.start.restartOf !== void 0 && { restartOf: agentId(l.start.restartOf) },
       ...l.start.model !== void 0 && { model: l.start.model },
-      ...l.start.thinking !== void 0 && { thinking: l.start.thinking }
+      ...l.start.thinking !== void 0 && { thinking: l.start.thinking },
+      ...l.report && { report: l.report }
     }));
+  }
+  /** Tasks not ended (spawning, busy, stopping, waiting): `running` of this agent's report. */
+  running() {
+    return this.live.size;
+  }
+  /** The last report of each live child that reported (for this agent's own `below`). */
+  reports() {
+    return [...this.live.values()].flatMap((l) => l.report ? [l.report] : []);
   }
   view(id) {
     return this.views().find((v) => v.id === agentId(id));
@@ -1443,6 +1494,7 @@ var SubagentManager = class {
     const live = { start, state: "spawning", line: `starting ${scenarioLabel(start.scenario)}\u2026`, progress: [], child, exited: false };
     this.live.set(start.id, live);
     child.onEvent((event) => this.event(live, event));
+    child.onUiRequest((req) => this.uiRequest(live, req));
     child.onExit((exit) => this.exit(live, exit));
     child.request("prompt", { message: this.deps.prompt(start) }).then(
       () => {
@@ -1470,19 +1522,35 @@ var SubagentManager = class {
       live.line = progressLine(String(event.toolName), event.args);
       live.progress.push(live.line);
       if (live.progress.length > PROGRESS_KEEP) live.progress.shift();
-      if (live.state === "spawning") live.state = "busy";
+      if (live.state === "spawning" || live.state === "waiting") live.state = "busy";
       this.deps.onChange();
     } else if (event.type === "tool_execution_end" && event.toolName === SEND_TO_LEADER && event.isError !== true) {
       const body = event.result?.details?.body;
       if (body && (body.status === "ok" || body.status === "error")) this.finish(live, body);
     } else if (event.type === "agent_settled") {
-      if (!live.result && !live.ending) this.fail(live, `ended without calling ${SEND_TO_LEADER}${event.aborted ? " (aborted)" : ""}`);
+      if (live.result || live.ending) return;
+      if ((live.report?.running ?? 0) > 0) {
+        live.state = "waiting";
+        live.line = waitingLine(live.report);
+        this.deps.onChange();
+      } else {
+        this.fail(live, `ended without calling ${SEND_TO_LEADER}${event.aborted ? " (aborted)" : ""}`);
+      }
     } else if (event.type === "turn_start" || event.type === "message_start") {
-      if (live.state === "spawning") {
+      if (live.state === "spawning" || live.state === "waiting") {
+        if (live.state === "waiting") live.line = "thinking\u2026";
         live.state = "busy";
         this.deps.onChange();
       }
     }
+  }
+  /** A subtree report updates the child's report (malformed: ignored); other requests are ignored. */
+  uiRequest(live, req) {
+    const report = subtreeReportOf(req);
+    if (!report) return;
+    live.report = report;
+    if (live.state === "waiting" && report.running > 0) live.line = waitingLine(report);
+    this.deps.onChange();
   }
   exit(live, exit) {
     live.exited = true;
@@ -1661,8 +1729,13 @@ var ResidentManager = class {
       line: r.line,
       progress: r.progress,
       ...r.start.model !== void 0 && { model: r.start.model },
-      ...r.start.thinking !== void 0 && { thinking: r.start.thinking }
+      ...r.start.thinking !== void 0 && { thinking: r.start.thinking },
+      ...r.report && { report: r.report }
     }));
+  }
+  /** The last report of each running resident that reported (for this agent's own `below`). */
+  reports() {
+    return this.alive().flatMap((r) => r.report ? [r.report] : []);
   }
   /** Starts the child and sends the first message (prompt). Throws at the cap. */
   spawn(start, firstMessage) {
@@ -1798,9 +1871,18 @@ var ResidentManager = class {
     for (const w of [...r.waiters]) w();
     this.deps.onChange();
   }
+  /** Tasks of its own still run: hibernating or taking the turn as its reply would orphan them. */
+  leads(r) {
+    return (r.report?.running ?? 0) > 0;
+  }
   toIdle(r) {
     this.setState(r, "idle");
+    this.startIdle(r);
+  }
+  /** (Re)starts the idle → hibernate timer; not while the resident's own tasks run. */
+  startIdle(r) {
     this.clearIdle(r);
+    if (this.leads(r)) return;
     const timer = setTimeout(() => {
       if (r.idleTimer !== timer) return;
       r.idleTimer = void 0;
@@ -1824,6 +1906,9 @@ var ResidentManager = class {
   attach(r, child) {
     child.onEvent((event) => {
       if (r.child === child) this.event(r, event);
+    });
+    child.onUiRequest((req) => {
+      if (r.child === child) this.uiRequest(r, req);
     });
     child.onExit((exit) => this.exited(r, child, exit));
   }
@@ -1858,11 +1943,29 @@ var ResidentManager = class {
       }
     }
   }
-  /** A run ended: implicit reply when needed, usage delta, idle with the timer running. */
+  /**
+   * A subtree report updates the resident's report (malformed: ignored). While idle, the
+   * hibernate timer runs only when no own task runs: it starts when `running` drops to 0.
+   * Other requests are ignored.
+   */
+  uiRequest(r, req) {
+    const report = subtreeReportOf(req);
+    if (!report) return;
+    r.report = report;
+    if (r.state === "idle") {
+      if (report.running > 0) this.clearIdle(r);
+      else if (r.idleTimer === void 0) this.startIdle(r);
+    }
+    this.deps.onChange();
+  }
+  /**
+   * A run ended: implicit reply when needed (not while its own tasks run: it waits for them),
+   * usage delta, idle with the timer running.
+   */
   settled(r) {
     if (!IN_TURN.has(r.state) && r.state !== "stopping") return;
     r.settles++;
-    const implicit = !r.replied && !r.aborting;
+    const implicit = !r.replied && !r.aborting && !this.leads(r);
     r.replied = false;
     r.aborting = false;
     const child = r.child;
@@ -1880,6 +1983,7 @@ var ResidentManager = class {
   exited(r, child, exit) {
     if (r.child !== child) return;
     r.child = void 0;
+    r.report = void 0;
     this.clearIdle(r);
     this.reportUsage(r);
     if (r.killing) return;

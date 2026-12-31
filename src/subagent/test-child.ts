@@ -9,6 +9,7 @@ export class FakeChild implements ChildHandle {
   /** Exits on stop (default) or keeps running until `exitNow`. */
   exitOnStop = true;
   private events: Array<(e: RpcRecord) => void> = [];
+  private uiRequests: Array<(r: RpcRecord) => void> = [];
   private exits: Array<(e: ChildExit) => void> = [];
   private gone?: ChildExit;
   private waiting: Array<() => void> = [];
@@ -58,6 +59,13 @@ export class FakeChild implements ChildHandle {
   }
   emit(e: RpcRecord) {
     for (const l of this.events) l(e);
+  }
+  onUiRequest(l: (r: RpcRecord) => void) {
+    this.uiRequests.push(l);
+  }
+  /** An `extension_ui_request` record on the child's stdout (`type` is added). */
+  emitUi(fields: Record<string, unknown>) {
+    for (const l of this.uiRequests) l({ type: "extension_ui_request", id: "ui", ...fields });
   }
   exitNow(exit: ChildExit = { code: 0, signal: null }) {
     if (this.gone) return;
