@@ -63,7 +63,11 @@ interface Run {
   prompts: string[];
   started: Started[];
   messages: AgentMessage[];
-  /** Resident state after each send's reply and after each hibernation. */
+  /**
+   * Each transition to idle or hibernated, recorded in onChange. Not sampled when a reply
+   * arrives: the reply comes at send_to_leader's tool_execution_end, mid-turn, and the resident
+   * only turns idle on the later agent_settled, so a sample could still see busy.
+   */
   states: ResidentState[];
 }
 
@@ -130,6 +134,7 @@ async function scenario(): Promise<Run> {
       last = st;
       const cur = run.started.at(-1);
       if (st === "idle" && cur) cur.idleAt = Date.now();
+      if (st === "idle" || st === "hibernated") run.states.push(st);
     },
     now: () => Date.now(),
     graceMs: GRACE_MS,
@@ -139,9 +144,7 @@ async function scenario(): Promise<Run> {
   const stderr = () => run.started.at(-1)?.child.stderrTail() ?? "";
   const turn = async (i: number) => {
     assert.ok(await until(() => run.messages.length > i, 20_000), `no reply ${i + 1}; stderr: ${stderr()}`);
-    run.states.push(manager.state(7)!);
     assert.ok(await until(() => manager.state(7) === "hibernated", 5000), `not hibernated after reply ${i + 1}: ${manager.state(7)}`);
-    run.states.push(manager.state(7)!);
   };
   try {
     manager.spawn(start, prompts[0]!);
