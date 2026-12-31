@@ -1211,9 +1211,12 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
           since: stateSince(v, r),
           messages: shown.length,
           ...(cost !== undefined && { costUsd: cost }),
+          ...(v.report && { report: v.report }),
         }]);
       }
-      for (const v of manager.views()) rows.push([parseAgentId(v.id)!, { kind: "task", id: v.id, scenario: v.scenario, state: v.state, since: v.startedAt }]);
+      for (const v of manager.views()) {
+        rows.push([parseAgentId(v.id)!, { kind: "task", id: v.id, scenario: v.scenario, state: v.state, since: v.startedAt, ...(v.report && { report: v.report }) }]);
+      }
       rows.sort(([a], [b]) => a - b);
       return text(listText(rows.map(([, item]) => item), residents.count(), MAX_RESIDENTS, now()));
     },
