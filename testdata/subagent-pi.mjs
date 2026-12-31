@@ -12,6 +12,15 @@ const MD_LOADER = here("../scripts/md-loader.mjs");
 const FAUX = here("./subagent-faux-ext.ts");
 const SUBAGENT = here("../src/subagent/index.ts");
 
+/**
+ * PI_AGENT_SUBAGENT_COMMAND for a middle agent in these tests: its own children are the same
+ * pinned pi with the faux model and the subagent extension (the subagent adds RPC mode, model and
+ * session arguments, see childArgs). Steps per level: FAUX_STEPS_BY_DEPTH.
+ */
+export function subagentCommand() {
+  return JSON.stringify([process.execPath, "--import", MD_LOADER, PI_CLI, "--no-extensions", "-e", FAUX, "-e", SUBAGENT, "--provider", "faux"]);
+}
+
 /** `steps`: the faux model's answers (FAUX_STEPS). `env`: extra environment (e.g. a resident's kind and ID). */
 export function childPiArgs(steps, { subagent = false, env: extra = {} } = {}) {
   const args = ["--import", MD_LOADER, PI_CLI, "--mode", "rpc", "--no-extensions", "-e", FAUX, ...(subagent ? ["-e", SUBAGENT] : []), "--provider", "faux", "--model", "m", "--no-session"];

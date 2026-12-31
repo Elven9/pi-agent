@@ -100,8 +100,10 @@ const sent = <B>(body: B) => ({
 });
 
 /**
- * Child side of the subagent extension (process started with PI_AGENT_SUBAGENT=1): only
- * `send_to_leader`, no leader tools, commands or UI, so a child cannot spawn children. The leader
+ * Child side of the subagent extension (process started with PI_AGENT_SUBAGENT=1): `send_to_leader`,
+ * no commands or UI. A child at depth 0 has nothing else, so it cannot spawn; a middle agent
+ * (isMiddleAgent) also gets the task tools from index.ts, and its task's `send_to_leader` is
+ * refused while `deps.running` lists tasks of its own. The leader
  * reads the result from the tool's `details.body` in the child's RPC event stream
  * (`tool_execution_end`). `detail` is checked against the scenario's detail schema when the
  * scenario is known (SCENARIO_CHANNEL from the scenario profile extension).
@@ -129,7 +131,12 @@ const sent = <B>(body: B) => ({
 export function registerChild(
   pi: ExtensionAPI,
   env: NodeJS.ProcessEnv = process.env,
-  deps: { scenario?: (name: string) => Scenario; stderr?: (line: string) => void } = {},
+  deps: {
+    scenario?: (name: string) => Scenario;
+    stderr?: (line: string) => void;
+    /** A middle agent's own tasks without a result (`a2`): a task's send_to_leader is refused while any run. */
+    running?: () => string[];
+  } = {},
 ): { depth: () => Depth } {
   const lookup = deps.scenario ?? getScenario;
   const stderr = deps.stderr ?? ((line: string) => console.error(line));
@@ -153,19 +160,37 @@ export function registerChild(
     }
   });
   // Only a child the parent allows to spawn: a depth-0 child keeps today's prompt (the scenario can only lower it).
-  if ((parseDepth(env[DEPTH_ENV]) ?? 0) >= 1) {
+  if (isMiddleAgent(env)) {
     pi.on("before_agent_start", (event) => {
       const d = depth().value;
       if (d >= 1) event.systemPromptOptions.sections[DEPTH_SECTION] = depthSection(d, "subagent");
     });
   }
   if (env[SUBAGENT_KIND_ENV] === "resident") registerResident(pi, env, () => scenario);
-  else registerTask(pi, () => scenario);
+  else registerTask(pi, () => scenario, deps.running ?? (() => []));
   return { depth };
 }
 
-/** v1 task child: one `send_to_leader` with the task's result. */
-function registerTask(pi: ExtensionAPI, scenario: () => Scenario | undefined): void {
+/**
+ * A subagent the parent allows to spawn (PI_AGENT_DEPTH ≥ 1): a middle agent, with the task tools
+ * next to send_to_leader (index.ts). Decided from the environment at load, when tools are
+ * registered; a scenario preset can still lower the depth (spawning then fails at call time).
+ */
+export function isMiddleAgent(env: NodeJS.ProcessEnv): boolean {
+  return (parseDepth(env[DEPTH_ENV]) ?? 0) >= 1;
+}
+
+/** The error of a task's send_to_leader while its own tasks run (`ids` not empty). */
+export function stillRunningError(ids: readonly string[]): string {
+  return `${ids.length} subagent${ids.length === 1 ? "" : "s"} still running (${ids.join(", ")}): wait for their results or kill them first`;
+}
+
+/**
+ * v1 task child: one `send_to_leader` with the task's result. A middle agent's call is refused
+ * while its own tasks run (their results would be lost); the error is the tool result, so no
+ * result reaches the parent and the model waits or kills them first.
+ */
+function registerTask(pi: ExtensionAPI, scenario: () => Scenario | undefined, running: () => string[]): void {
   pi.registerTool({
     name: SEND_TO_LEADER,
     label: "Send to leader",
@@ -174,6 +199,8 @@ function registerTask(pi: ExtensionAPI, scenario: () => Scenario | undefined): v
     parameters: PARAMETERS,
     exposure: "model-only",
     async execute(_id, params: { status: "ok" | "error"; summary: string; detail?: unknown }) {
+      const ids = running();
+      if (ids.length) throw new Error(stillRunningError(ids));
       checkDetail(scenario(), params.detail);
       const body: ResultBody = { status: params.status, summary: params.summary, ...detailPart(scenario(), params.detail) };
       return sent(body);

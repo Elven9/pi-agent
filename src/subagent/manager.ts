@@ -101,6 +101,11 @@ export class SubagentManager {
     return this.live.size;
   }
 
+  /** Live children without a result yet, in spawn order: a middle agent may not end while any run. */
+  unfinished(): number[] {
+    return [...this.live.values()].filter((l) => !l.result).map((l) => l.start.id);
+  }
+
   /** The last report of each live child that reported (for this agent's own `below`). */
   reports(): SubtreeReport[] {
     return [...this.live.values()].flatMap((l) => (l.report ? [l.report] : []));

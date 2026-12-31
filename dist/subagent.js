@@ -456,6 +456,7 @@ function parseMessageRef(text2) {
   return n > 0 ? { id, n } : void 0;
 }
 var SUBTREE_STATUS_KEY = "pi-agent.subtree";
+var MAX_RUNNING_TASKS_SUBAGENT = 10;
 var isCount = (x) => typeof x === "number" && Number.isInteger(x) && x >= 0;
 function parseSubtreeReport(text2) {
   if (typeof text2 !== "string") return void 0;
@@ -473,6 +474,11 @@ function parseSubtreeReport(text2) {
 function subtreeReportOf(req) {
   if (req.method !== "setStatus" || req.statusKey !== SUBTREE_STATUS_KEY) return void 0;
   return parseSubtreeReport(typeof req.statusText === "string" ? req.statusText : void 0);
+}
+function subtreeReport(running, children) {
+  let below = running;
+  for (const c of children) below += c?.below ?? 0;
+  return { v: 1, running, below };
 }
 
 // src/subagent/cost.ts
@@ -1099,17 +1105,23 @@ function registerChild(pi, env = process.env, deps = {}) {
       scenario = void 0;
     }
   });
-  if ((parseDepth(env[DEPTH_ENV]) ?? 0) >= 1) {
+  if (isMiddleAgent(env)) {
     pi.on("before_agent_start", (event) => {
       const d = depth().value;
       if (d >= 1) event.systemPromptOptions.sections[DEPTH_SECTION] = depthSection(d, "subagent");
     });
   }
   if (env[SUBAGENT_KIND_ENV] === "resident") registerResident(pi, env, () => scenario);
-  else registerTask(pi, () => scenario);
+  else registerTask(pi, () => scenario, deps.running ?? (() => []));
   return { depth };
 }
-function registerTask(pi, scenario) {
+function isMiddleAgent(env) {
+  return (parseDepth(env[DEPTH_ENV]) ?? 0) >= 1;
+}
+function stillRunningError(ids) {
+  return `${ids.length} subagent${ids.length === 1 ? "" : "s"} still running (${ids.join(", ")}): wait for their results or kill them first`;
+}
+function registerTask(pi, scenario, running) {
   pi.registerTool({
     name: SEND_TO_LEADER,
     label: "Send to leader",
@@ -1117,6 +1129,8 @@ function registerTask(pi, scenario) {
     parameters: PARAMETERS,
     exposure: "model-only",
     async execute(_id, params) {
+      const ids = running();
+      if (ids.length) throw new Error(stillRunningError(ids));
       checkDetail(scenario(), params.detail);
       const body = { status: params.status, summary: params.summary, ...detailPart(scenario(), params.detail) };
       return sent(body);
@@ -1571,6 +1585,10 @@ var SubagentManager = class {
   /** Tasks not ended (spawning, busy, stopping, waiting): `running` of this agent's report. */
   running() {
     return this.live.size;
+  }
+  /** Live children without a result yet, in spawn order: a middle agent may not end while any run. */
+  unfinished() {
+    return [...this.live.values()].filter((l) => !l.result).map((l) => l.start.id);
   }
   /** The last report of each live child that reported (for this agent's own `below`). */
   reports() {
@@ -2479,10 +2497,20 @@ function subagent(pi, options = {}) {
     description: "Subagent depth: how many levels of subagents may run below this session (integer \u2265 0, default 1; /depth changes it). Ignored in a subagent"
   });
   if (options.child ?? process.env[SUBAGENT_ENV] === "1") {
-    registerChild(pi, options.env, { ...options.scenario && { scenario: options.scenario }, ...options.stderr && { stderr: options.stderr } });
+    const env = options.env ?? process.env;
+    let tasks;
+    const child = registerChild(pi, env, {
+      ...options.scenario && { scenario: options.scenario },
+      ...options.stderr && { stderr: options.stderr },
+      running: () => tasks?.unfinished() ?? []
+    });
+    if (isMiddleAgent(env)) tasks = registerLeader(pi, options, { depth: child.depth, envDepth: parseDepth(env[DEPTH_ENV]) });
     return;
   }
   registerLeader(pi, options);
+}
+function middleGraceMs(depth) {
+  return Math.round(GRACE_MS * depth / (depth + 1));
 }
 function childCommand(env = process.env, argv = process.argv) {
   const override = env[SUBAGENT_COMMAND_ENV];
@@ -2520,13 +2548,14 @@ function residentChildArgs(start, leader, subagentsDir, revive) {
   return args;
 }
 function taskChildEnv(start, leaderSessionId2, base = process.env) {
-  return {
+  const env = {
     ...base,
     [SUBAGENT_ENV]: "1",
-    [DEPTH_ENV]: String(start.depth ?? 0),
-    // The child records the leader's session as its parent (child.ts); only when both have sessions.
-    ...start.childSessionId !== void 0 && parentLinkEnv({ sessionId: leaderSessionId2, agentId: agentId(start.id) })
+    [DEPTH_ENV]: String(start.depth ?? 0)
   };
+  for (const name of [SUBAGENT_KIND_ENV, SUBAGENT_ID_ENV, SUBAGENT_LABEL_ENV, PARENT_SESSION_ENV, PARENT_AGENT_ENV]) delete env[name];
+  if (start.childSessionId !== void 0) Object.assign(env, parentLinkEnv({ sessionId: leaderSessionId2, agentId: agentId(start.id) }));
+  return env;
 }
 function residentChildEnv(start, base = process.env) {
   const id = agentId(start.id);
@@ -2628,13 +2657,21 @@ var dirFs = {
 };
 var WORKING = /* @__PURE__ */ new Set(["spawning", "waking", "busy"]);
 var RUNNING = /* @__PURE__ */ new Set(["spawning", "waking", "busy", "idle", "stopping"]);
+var DEPTH_ZERO_TOP_ERROR = "depth 0: spawning is off (the user sets it with /depth)";
+var DEPTH_ZERO_SUBAGENT_ERROR = "depth 0: you cannot spawn subagents";
+function tasksOnlyList(listed) {
+  const rows = listed.split("\n").slice(0, -1);
+  return rows.length === 1 && rows[0] === "No residents or running tasks." ? "No running subagents." : rows.join("\n");
+}
 var AGENT_USAGE = "Usage: /agent [a3 a4.3 ...] \xB7 grep <regex> \xB7 kill <id> \xB7 abort <id> \xB7 restart <id>";
-function registerLeader(pi, options) {
+function registerLeader(pi, options, middle) {
+  const top = middle ? void 0 : pi;
   const now = options.now ?? (() => Date.now());
   const startChild = options.startChild ?? defaultStartChild;
   const stderr = options.stderr ?? ((line) => console.error(line));
   const lookupScenario = options.scenario ?? getScenario;
   let depth = topLevelDepth({ flag: void 0, lastEntry: void 0, scenarioPreset: void 0 });
+  const spawnDepth = () => middle ? middle.depth().value : depth.value;
   let announcedScenario;
   pi.events.on(SCENARIO_CHANNEL, (data) => void (announcedScenario = data.name));
   const scenarioPreset = (name) => {
@@ -2689,7 +2726,20 @@ function registerLeader(pi, options) {
     if (ticker) clearInterval(ticker);
     ticker = void 0;
   };
+  let lastReport = JSON.stringify(subtreeReport(0, []));
+  const sendReport = () => {
+    const c = ctx;
+    if (closing || !c) return;
+    const report = JSON.stringify(subtreeReport(manager.running(), manager.reports()));
+    if (report === lastReport) return;
+    try {
+      c.ui.setStatus(SUBTREE_STATUS_KEY, report);
+      lastReport = report;
+    } catch {
+    }
+  };
   const updateUI = () => {
+    if (middle) return sendReport();
     let hasUI;
     try {
       hasUI = !!ctx?.hasUI;
@@ -2729,7 +2779,7 @@ function registerLeader(pi, options) {
     },
     onChange: () => updateUI(),
     now,
-    graceMs: options.graceMs ?? GRACE_MS,
+    graceMs: options.graceMs ?? (middle ? middleGraceMs(middle.envDepth) : GRACE_MS),
     ...options.sessionUsage && { sessionUsage: options.sessionUsage }
   });
   const index = (c) => indexBranch(c.sessionManager.getBranch());
@@ -2889,7 +2939,7 @@ function registerLeader(pi, options) {
       ...model && { model },
       ...thinking && { thinking },
       startedAt: now(),
-      depth: depthForChild(depth.value),
+      depth: depthForChild(spawnDepth()),
       ...spec.restartOf !== void 0 && { restartOf: spec.restartOf },
       ...startedBy === "user" && { startedBy },
       taskMessageId: messageId(now()),
@@ -2963,6 +3013,7 @@ function registerLeader(pi, options) {
       const m = details(k.start, nextN(k.start), { kind: "interrupted", text: INTERRUPTED_LEADER_EXIT, reason });
       pi.appendEntry(RESIDENT_ENTRY.pending, { message: m });
     }
+    if (middle) return;
     try {
       ctx?.ui.setWidget(UI_KEY, void 0);
       if (ctx) setStatus(ctx, void 0);
@@ -2994,7 +3045,7 @@ function registerLeader(pi, options) {
     return true;
   };
   pi.on("session_start", (event, c) => {
-    if (!startDepth(event.reason, c)) return;
+    if (!middle && !startDepth(event.reason, c)) return;
     ctx = c;
     closing = false;
     closed = void 0;
@@ -3009,11 +3060,11 @@ function registerLeader(pi, options) {
         })()
       );
     });
-    footerSessionStart(pi, c);
+    if (!middle) footerSessionStart(pi, c);
     nextId = maxAgentId(c.sessionManager.getEntries()) + 1;
     const pending = pendingResults(index(c), now(), manager.ids());
     for (const r of pending) pi.sendMessage(message(r));
-    if (pending.length && c.hasUI) {
+    if (!middle && pending.length && c.hasUI) {
       c.ui.notify(`Subagent results from the last session end: ${pending.map((r) => `${r.agentId} ${statusLabel(r)}`).join(", ")}`, "info");
     }
     loadResidents(c);
@@ -3035,7 +3086,7 @@ function registerLeader(pi, options) {
     const branch = c.sessionManager.getBranch();
     residents.load([...idx.values()].filter(isAlive).map((r) => ({ start: r.start, reportedUsage: reportedUsage(branch, r.start.id) })));
   };
-  pi.on("session_before_switch", async (event, c) => {
+  top?.on("session_before_switch", async (event, c) => {
     const working = [...residents.views().filter((v) => WORKING.has(v.state)), ...manager.views()].map((v) => v.id).sort((a, b) => parseAgentId(a) - parseAgentId(b));
     if (working.length === 0 || !c.hasUI) return;
     const action = event.reason === "new" ? "start a new session" : "switch sessions";
@@ -3048,8 +3099,8 @@ function registerLeader(pi, options) {
     unsubscribe = void 0;
   });
   pi.on("agent_settled", () => flush());
-  pi.registerMessageRenderer(ENTRY2.userStart, userStartRenderer);
-  pi.registerMessageRenderer(
+  top?.registerMessageRenderer(ENTRY2.userStart, userStartRenderer);
+  top?.registerMessageRenderer(
     ENTRY2.result,
     resultRenderer((resultId) => {
       const n = parseAgentId(resultId);
@@ -3057,26 +3108,56 @@ function registerLeader(pi, options) {
       void openPanel(ctx, [n], `/agent ${resultId}`, 0);
     })
   );
-  pi.registerMessageRenderer(
+  top?.registerMessageRenderer(
     RESIDENT_ENTRY.message,
     messageRenderer((ref) => {
       if (!ctx || ctx.mode !== "tui") return;
       void openRefs(ctx, [ref], `/agent ${ref}`);
     })
   );
+  const checkCanSpawn = () => {
+    if (spawnDepth() === 0) throw new Error(middle ? DEPTH_ZERO_SUBAGENT_ERROR : DEPTH_ZERO_TOP_ERROR);
+    if (middle && manager.running() >= MAX_RUNNING_TASKS_SUBAGENT) {
+      throw new Error(`running-task cap reached (${MAX_RUNNING_TASKS_SUBAGENT}): wait for a result or kill a task`);
+    }
+  };
   const names = scenarioNames();
+  const depthGuideline = `Every subagent you spawn gets your subagent depth \u2212 1 (your current depth is in <${DEPTH_SECTION}>); a subagent at depth 0 cannot spawn subagents of its own.`;
+  const spawnFields = {
+    scenario: Type5.Optional(
+      Type5.Unsafe({ type: "string", enum: names, description: "Scenario the subagent runs; leave out for a general pi agent" })
+    ),
+    task: Type5.String({ description: middle ? "The complete task: goal, context, constraints, what to report" : "The complete task: goal, context, constraints, what to report (a resident's first message)" }),
+    project: Type5.Optional(Type5.String({ description: "Project (--project) for the subagent: a folder, or <repo-url>@<tag>[:<path>] for a repository pinned to a tag" })),
+    model: Type5.Optional(
+      Type5.String({ description: "Exact provider/id of the model to run on, e.g. anthropic/claude-sonnet-4-5; default: your own model" })
+    ),
+    thinking: Type5.Optional(
+      Type5.Unsafe({
+        type: "string",
+        enum: [...THINKING_LEVELS],
+        description: "Thinking level (default: your own); clamped to what the model supports"
+      })
+    )
+  };
+  const spawnText = `Start a subagent: a separate pi agent that runs one task in the background, with a scenario's prompt and tools, or without a scenario as a general pi agent (pi's own prompt, tools and docs). Returns its ID (a3) at once; its result arrives later as a \`[subagent a3]\` message that starts a new turn. Scenarios: ${names.join(", ")}. Runs on your model and thinking level unless \`model\` (exact provider/id) or \`thinking\` is given.`;
   pi.registerTool({
     name: TOOL.spawn,
     label: "Subagent: spawn",
-    description: `Start a subagent: a separate pi agent that runs one task in the background, with a scenario's prompt and tools, or without a scenario as a general pi agent (pi's own prompt, tools and docs). Returns its ID (a3) at once; its result arrives later as a \`[subagent a3]\` message that starts a new turn. Scenarios: ${names.join(", ")}. Runs on your model and thinking level unless \`model\` (exact provider/id) or \`thinking\` is given. \`kind: "resident"\` starts a long-lived subagent instead: \`task\` is its first message, it stays alive for more messages (subagent_send) and its replies arrive as \`[subagent a3.N]\` messages.`,
-    promptGuidelines: [
+    description: middle ? `${spawnText} You run at most ${MAX_RUNNING_TASKS_SUBAGENT} at once, and end with ${SEND_TO_LEADER} only once all have ended.` : `${spawnText} \`kind: "resident"\` starts a long-lived subagent instead: \`task\` is its first message, it stays alive for more messages (subagent_send) and its replies arrive as \`[subagent a3.N]\` messages.`,
+    promptGuidelines: middle ? [
+      `Use \`${TOOL.spawn}\` to delegate self-contained parts of your task that can run in parallel. Give each everything it needs: the subagent cannot ask you questions.`,
+      `Subagent results arrive by themselves as \`[subagent aN]\` messages and start your next turn; do not poll: end your turn to wait. Call \`${SEND_TO_LEADER}\` only after all your subagents ended (or kill them with \`${TOOL.kill}\`).`,
+      depthGuideline
+    ] : [
       `Use \`${TOOL.spawn}\` to delegate self-contained tasks that can run in parallel with your own work. Give the task everything it needs: the subagent cannot ask you questions.`,
       `Subagent results arrive by themselves as \`[subagent aN]\` messages; do not poll or wait for them. Look results up again with \`${TOOL.get}\` / \`${TOOL.grep}\`.`,
       `Spawn a resident (\`kind: "resident"\`) for an ongoing role that needs its context across several tasks (e.g. a reviewer you will ask again); use a task (the default) for one-off work.`,
       `A resident's messages arrive as \`[subagent aN.M]\`; answer a \`question\` with \`${TOOL.send}\`. Kill residents you no longer need with \`${TOOL.kill}\`; \`${TOOL.list}\` lists them.`,
-      `Every subagent you spawn gets your subagent depth \u2212 1 (your current depth is in <${DEPTH_SECTION}>); a subagent at depth 0 cannot spawn subagents of its own.`
+      depthGuideline
     ],
-    parameters: Type5.Object({
+    // A middle agent spawns tasks only: no kind, no label.
+    parameters: middle ? Type5.Object(spawnFields) : Type5.Object({
       kind: Type5.Optional(
         Type5.Unsafe({
           type: "string",
@@ -3085,25 +3166,13 @@ function registerLeader(pi, options) {
         })
       ),
       label: Type5.Optional(Type5.String({ description: `Residents only: a short name to tell it apart (at most ${LABEL_MAX} characters)` })),
-      scenario: Type5.Optional(
-        Type5.Unsafe({ type: "string", enum: names, description: "Scenario the subagent runs; leave out for a general pi agent" })
-      ),
-      task: Type5.String({ description: "The complete task: goal, context, constraints, what to report (a resident's first message)" }),
-      project: Type5.Optional(Type5.String({ description: "Project (--project) for the subagent: a folder, or <repo-url>@<tag>[:<path>] for a repository pinned to a tag" })),
-      model: Type5.Optional(
-        Type5.String({ description: "Exact provider/id of the model to run on, e.g. anthropic/claude-sonnet-4-5; default: your own model" })
-      ),
-      thinking: Type5.Optional(
-        Type5.Unsafe({
-          type: "string",
-          enum: [...THINKING_LEVELS],
-          description: "Thinking level (default: your own); clamped to what the model supports"
-        })
-      )
+      ...spawnFields
     }),
     async execute(_id, params, _signal, _update, c) {
+      checkCanSpawn();
       const resident = params.kind === "resident";
       if (params.kind !== void 0 && params.kind !== "task" && !resident) throw new Error(`Unknown kind "${params.kind}". Kinds: task, resident`);
+      if (middle && resident) throw new Error("only tasks can be spawned below the top level");
       if (!resident && params.label !== void 0) throw new Error("label is only for residents");
       if (resident && !c.sessionManager.getSessionFile()) throw new Error("residents need a leader session file");
       const label = resident ? checkLabel(params.label) : void 0;
@@ -3128,7 +3197,7 @@ function registerLeader(pi, options) {
   pi.registerTool({
     name: TOOL.kill,
     label: "Subagent: kill",
-    description: "Kill a running subagent. It ends with a `killed` result. A resident ends for good (hibernated ones too).",
+    description: middle ? "Kill a running subagent and everything it started. It ends with a `killed` result." : "Kill a running subagent. It ends with a `killed` result. A resident ends for good (hibernated ones too).",
     parameters: Type5.Object({ id: ID }),
     async execute(_id, params, _signal, _update, c) {
       const n = parseAgentId(params.id);
@@ -3136,12 +3205,13 @@ function registerLeader(pi, options) {
       return text(await kill(n, "leader", c));
     }
   });
-  pi.registerTool({
+  top?.registerTool({
     name: TOOL.restart,
     label: "Subagent: restart",
     description: "Start a finished subagent's task again in a fresh subagent (same scenario, task and project; new ID). Tasks only.",
     parameters: Type5.Object({ id: ID }),
     async execute(_id, params, _signal, _update, c) {
+      checkCanSpawn();
       const n = parseAgentId(params.id);
       if (n === void 0) throw new Error(`Not an agent ID: ${params.id}`);
       return text(restart(c, n, "model"));
@@ -3150,7 +3220,7 @@ function registerLeader(pi, options) {
   pi.registerTool({
     name: TOOL.get,
     label: "Subagent: get",
-    description: "Show subagent results by ID: task, summary and structured detail, with numbered lines. A running subagent shows its state. A resident (a4) shows its conversation; a resident message (a4.3) shows that message with its full detail. Use `lines` for a range and `maxChars` to see more.",
+    description: "Show subagent results by ID: task, summary and structured detail, with numbered lines. A running subagent shows its state. " + (middle ? "" : "A resident (a4) shows its conversation; a resident message (a4.3) shows that message with its full detail. ") + "Use `lines` for a range and `maxChars` to see more.",
     parameters: Type5.Object({
       ids: Type5.Array(Type5.String({ description: "Agent ID (a3) or resident message ID (a4.3)" }), { minItems: 1, maxItems: MAX_IDS, description: `IDs (at most ${MAX_IDS})` }),
       lines: Type5.Optional(
@@ -3185,7 +3255,7 @@ function registerLeader(pi, options) {
   pi.registerTool({
     name: TOOL.grep,
     label: "Subagent: grep",
-    description: 'Find subagent results by regex over their task, summary and detail, and resident messages by their text and detail, newest first, with line numbers for subagent_get. Case-insensitive unless the pattern has an uppercase letter. `pattern: "."` lists the results.',
+    description: (middle ? "Find subagent results by regex over their task, summary and detail, newest first, with line numbers for subagent_get. " : "Find subagent results by regex over their task, summary and detail, and resident messages by their text and detail, newest first, with line numbers for subagent_get. ") + 'Case-insensitive unless the pattern has an uppercase letter. `pattern: "."` lists the results.',
     parameters: Type5.Object({
       pattern: Type5.String({ description: "JavaScript regex, matched line by line" }),
       ids: Type5.Optional(Type5.Array(ID, { minItems: 1, maxItems: MAX_IDS, description: "Search only these agents" })),
@@ -3203,7 +3273,7 @@ function registerLeader(pi, options) {
       return text(formatGrep(grepDocs(searchDocs(c, only), re, params.context ?? 0)));
     }
   });
-  pi.registerTool({
+  top?.registerTool({
     name: TOOL.send,
     label: "Subagent: send",
     description: "Send a message to a resident subagent. Idle or hibernated: it starts its next turn (a hibernated one is woken first). Busy: `deliver` steer (default; reaches it before its next model call) or followUp (after its current turn). Its answer arrives later as a [subagent aN.M] message; do not poll.",
@@ -3227,7 +3297,7 @@ function registerLeader(pi, options) {
       return text(sentText(agentId(n), outcome));
     }
   });
-  pi.registerTool({
+  top?.registerTool({
     name: TOOL.abort,
     label: "Subagent: abort",
     description: "Stop a resident subagent's current turn; the resident stays (kill it with subagent_kill to end it).",
@@ -3240,7 +3310,7 @@ function registerLeader(pi, options) {
   pi.registerTool({
     name: TOOL.list,
     label: "Subagent: list",
-    description: "List the alive resident subagents and the running tasks: ID, label, scenario, state, messages, cost.",
+    description: middle ? "List your running subagents: ID, scenario, state." : "List the alive resident subagents and the running tasks: ID, label, scenario, state, messages, cost.",
     parameters: Type5.Object({}),
     annotations: { readOnlyHint: true },
     async execute(_id, _params, _signal, _update, c) {
@@ -3267,13 +3337,14 @@ function registerLeader(pi, options) {
         rows.push([parseAgentId(v.id), { kind: "task", id: v.id, scenario: v.scenario, state: v.state, since: v.startedAt, ...v.report && { report: v.report } }]);
       }
       rows.sort(([a], [b]) => a - b);
-      return text(listText(rows.map(([, item]) => item), residents.count(), MAX_RESIDENTS, now()));
+      const listed = listText(rows.map(([, item]) => item), residents.count(), MAX_RESIDENTS, now());
+      return text(middle ? tasksOnlyList(listed) : listed);
     }
   });
-  pi.on("before_agent_start", (event) => {
+  top?.on("before_agent_start", (event) => {
     event.systemPromptOptions.sections[DEPTH_SECTION] = depthSection(depth.value, "top");
   });
-  pi.registerCommand("depth", {
+  top?.registerCommand("depth", {
     description: "Subagent depth: /depth (show) \xB7 /depth N (children spawned from now on get N\u22121; 0 turns spawning off)",
     handler: async (args, c) => {
       const arg = args.trim();
@@ -3352,7 +3423,7 @@ function registerLeader(pi, options) {
     await openPanel(c, ids, title, 0, line);
   };
   const allIds = (c) => [.../* @__PURE__ */ new Set([...index(c).keys(), ...manager.ids(), ...residentIndex(c).keys()])].sort((a, b) => a - b);
-  pi.registerCommand("agent", {
+  top?.registerCommand("agent", {
     description: "Subagents: /agent (browse all) \xB7 /agent a3 \xB7 /agent a4.3 \xB7 /agent grep <regex> \xB7 /agent kill a3 \xB7 /agent abort a4 \xB7 /agent restart a3",
     handler: async (args, c) => {
       ctx = c;
@@ -3405,17 +3476,22 @@ function registerLeader(pi, options) {
       await openPanel(c, ids, title, start);
     }
   });
+  return { unfinished: () => manager.unfinished().map(agentId) };
 }
 export {
+  DEPTH_ZERO_SUBAGENT_ERROR,
+  DEPTH_ZERO_TOP_ERROR,
   addUsage,
   checkLabel,
   checkModel,
   childArgs,
   childCommand,
   subagent as default,
+  middleGraceMs,
   reportedUsage,
   residentChildArgs,
   residentChildEnv,
-  taskChildEnv
+  taskChildEnv,
+  tasksOnlyList
 };
 //# sourceMappingURL=subagent.js.map

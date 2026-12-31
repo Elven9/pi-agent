@@ -217,6 +217,36 @@ test("/depth 0 says spawning is off; children get 0", async () => {
   s.session.dispose();
 });
 
+test("top level at depth 0: the spawn tools stay, and subagent_spawn of a task or a resident fails with the depth-0 error", async () => {
+  const s = await leader({ flags: { depth: "0" } });
+  s.faux.setResponses([
+    call("subagent_spawn", { task: "t" }, "s1"),
+    call("subagent_spawn", { kind: "resident", task: "r" }, "s2"),
+    fauxAssistantMessage(fauxText("alone")),
+  ]);
+  await s.session.prompt("go");
+  const results = (s.session.messages as any[]).filter((m) => m.role === "toolResult").map((m) => [m.content[0].text, m.isError]);
+  const error = "depth 0: spawning is off (the user sets it with /depth)";
+  assert.deepEqual(results, [[error, true], [error, true]]);
+  // The tool ran (it is registered) and refused: nothing started.
+  assert.deepEqual([s.taskStarts.length, s.residentStarts.length], [0, 0]);
+  s.session.dispose();
+});
+
+test("top level after /depth 0: subagent_restart by the model fails with the depth-0 error; /agent restart by the user still runs", async () => {
+  const s = await leader();
+  await spawnTask(s);
+  await s.session.prompt("/depth 0");
+  s.faux.setResponses([call("subagent_kill", { id: "a1" }, "k1"), call("subagent_restart", { id: "a1" }, "r1"), fauxAssistantMessage(fauxText("alone"))]);
+  await s.session.prompt("again");
+  const restart = (s.session.messages as any[]).find((m) => m.role === "toolResult" && m.toolName === "subagent_restart");
+  assert.deepEqual([restart.content[0].text, restart.isError], ["depth 0: spawning is off (the user sets it with /depth)", true]);
+  assert.equal(s.taskStarts.length, 1);
+  await s.session.prompt("/agent restart a1");
+  assert.equal(s.taskStarts.length, 2);
+  s.session.dispose();
+});
+
 test("/depth with an invalid argument notifies an error and changes nothing", async () => {
   const s = await leader({ flags: { depth: "3" } });
   for (const arg of ["-1", "1.5", "abc"]) {
@@ -275,6 +305,24 @@ test("a task child's environment: marker, recorded depth (older records 0, inher
   });
   const { depth: _d, childSessionId: _c, ...old } = start;
   assert.deepEqual(taskChildEnv(old, "lead-1", {}), { PI_AGENT_SUBAGENT: "1", PI_AGENT_DEPTH: "0" });
+});
+
+test("a task spawned by a middle resident: no resident kind, ID or label, and no inherited parent link", () => {
+  const start: StartRecord = { id: 2, kind: "task", task: "t", startedAt: 0, taskMessageId: "m", depth: 0 };
+  const inherited = {
+    PI_AGENT_SUBAGENT_KIND: "resident",
+    PI_AGENT_SUBAGENT_ID: "a4",
+    PI_AGENT_SUBAGENT_LABEL: "reviewer",
+    PI_AGENT_PARENT_SESSION: "top-1",
+    PI_AGENT_PARENT_AGENT: "a4",
+  };
+  assert.deepEqual(taskChildEnv(start, "mid-1", inherited), { PI_AGENT_SUBAGENT: "1", PI_AGENT_DEPTH: "0" });
+  assert.deepEqual(taskChildEnv({ ...start, childSessionId: "c-2" }, "mid-1", inherited), {
+    PI_AGENT_SUBAGENT: "1",
+    PI_AGENT_DEPTH: "0",
+    PI_AGENT_PARENT_SESSION: "mid-1",
+    PI_AGENT_PARENT_AGENT: "a2",
+  });
 });
 
 // ── prompt ──

@@ -110,6 +110,16 @@ test("spawn → start record; the child's result becomes a custom message in con
   session.dispose();
 });
 
+test("the top level has no running-task cap: it spawns 11 tasks without error", async () => {
+  const { session, faux, starts } = await makeSession();
+  faux.setResponses([...Array.from({ length: 11 }, (_, i) => call("subagent_spawn", { task: `t${i}` }, `s${i}`)), fauxAssistantMessage(fauxText("waiting"))]);
+  await session.prompt("fan out");
+  assert.equal(starts.length, 11);
+  const errors = session.messages.filter((m: any) => m.role === "toolResult" && m.isError);
+  assert.deepEqual(errors, []);
+  session.dispose();
+});
+
 test("spawn without a scenario: a general subagent, no scenario in the start record or the prompt", async () => {
   const { session, faux, sessionManager, children, starts } = await makeSession();
   faux.setResponses([call("subagent_spawn", { task: "read your docs" }, "s1"), fauxAssistantMessage(fauxText("waiting"))]);
