@@ -1,6 +1,6 @@
 import { inputSummary, oneLine, scriptIntent } from "../tool-ref/format.ts";
 import type { Scenario } from "../shared/scenarios/index.ts";
-import { type Deliver, type MessageDetails, RESIDENT_IDLE_MS, type ResidentSendRecord, type ResultDetails, SEND_TO_LEADER, TOOL } from "./protocol.ts";
+import { type Deliver, type MessageDetails, RESIDENT_IDLE_MS, type ResidentSendRecord, type ResultDetails, SEND_TO_LEADER, type SubtreeReport, TOOL } from "./protocol.ts";
 import { formatCost } from "./cost.ts";
 import type { ResidentState, ResidentView } from "./resident.ts";
 import type { ResidentRecorded } from "./resident-records.ts";
@@ -189,27 +189,51 @@ export interface LiveView {
   restartOf?: string;
   model?: string;
   thinking?: string;
+  /** The child's last subtree report (none: it never reported). */
+  report?: SubtreeReport;
 }
 
+/**
+ * Row mark of a task: busy `●`, a result waiting for delivery `✓`, anything else `◌`. Both an
+ * inbox result and a live middle agent waiting for its own tasks have state `waiting`; only the
+ * live one has a subtree report, and it is not done.
+ */
+function taskMark(c: LiveView): string {
+  if (c.state === "busy") return "●";
+  return c.state === "waiting" && !c.report ? "✓" : "◌";
+}
+
+/**
+ * `+5 below`: how many agents run below a direct child (design 2026-12-ember-wren, plan ui), so
+ * the user sees the tree's size without a tree view. Empty when the child never reported (depth
+ * 0, an older pi-agent) or nothing runs below it: a child without a subtree looks as before.
+ */
+export function belowText(report?: SubtreeReport): string {
+  return report && report.below > 0 ? `+${report.below} below` : "";
+}
+
+/** belowText after `sep`, or nothing: the end of a row or header. */
+const belowPart = (report: SubtreeReport | undefined, sep: string): string => {
+  const text = belowText(report);
+  return text ? sep + text : "";
+};
+
+/** `a3 · review · waiting · running 2m14s · +5 below` */
 export function liveHeader(c: LiveView, now: number): string {
-  return `${c.id} · ${c.scenario} · ${c.state} · running ${formatDuration(now - c.startedAt)}`;
+  return `${c.id} · ${c.scenario} · ${c.state} · running ${formatDuration(now - c.startedAt)}${belowPart(c.report, " · ")}`;
 }
 
 /** Widget rows, one per live child (and per result waiting for delivery, state `waiting`), capped at WIDGET_ROWS with a `+k more` row. */
 export function widgetLines(children: readonly LiveView[], now: number): string[] {
-  if (children.length === 0) return [];
-  const width = Math.max(...children.map((c) => c.scenario.length));
-  const rows = children.map((c) => {
-    const mark = c.state === "busy" ? "●" : c.state === "waiting" ? "✓" : "◌";
-    return `${mark} ${c.id} ${c.scenario.padEnd(width)}  ${c.state.padEnd(8)} ${formatDuration(now - c.startedAt).padStart(6)}  ${c.line}`;
-  });
+  const rows = alignRows(children.map((c) => taskRow(c, now)));
   if (rows.length <= WIDGET_ROWS) return rows;
   return [...rows.slice(0, WIDGET_ROWS - 1), `+${rows.length - WIDGET_ROWS + 1} more (/agent)`];
 }
 
 /**
  * Footer status (right end of the cwd line): `🤖 2 busy · 1 starting`, with residents
- * `🤖 2 busy · 1 idle · 12 asleep`; undefined (cleared) when nothing runs or sleeps.
+ * `🤖 2 busy · 1 idle · 12 asleep`, then `· 5 below`: the agents running below all direct
+ * children (left out at 0); undefined (cleared) when nothing runs or sleeps.
  */
 export function statusText(children: readonly LiveView[], residents: readonly ResidentView[] = []): string | undefined {
   const counts = new Map<string, number>();
@@ -219,7 +243,8 @@ export function statusText(children: readonly LiveView[], residents: readonly Re
   }
   addResidentCounts(counts, residents);
   if (counts.size === 0) return undefined;
-  return `🤖 ${[...counts].map(([w, n]) => `${n} ${w}`).join(" · ")}`;
+  const below = [...children, ...residents].reduce((n, c) => n + (c.report?.below ?? 0), 0);
+  return `🤖 ${[...counts].map(([w, n]) => `${n} ${w}`).join(" · ")}${below > 0 ? ` · ${below} below` : ""}`;
 }
 
 /** The `/agent` panel page of a live child. */
@@ -357,11 +382,13 @@ interface WidgetRow {
   state: string;
   time: string;
   line: string;
+  /** belowText of the agent's report, at the row's end. */
+  below: string;
 }
 
 function taskRow(c: LiveView, now: number): WidgetRow {
-  const mark = c.state === "busy" ? "●" : c.state === "waiting" ? "✓" : "◌";
-  return { mark, id: c.id, name: c.scenario, state: c.state, time: formatDuration(now - c.startedAt), line: c.line };
+  const mark = taskMark(c);
+  return { mark, id: c.id, name: c.scenario, state: c.state, time: formatDuration(now - c.startedAt), line: c.line, below: belowText(c.report) };
 }
 
 /**
@@ -370,18 +397,19 @@ function taskRow(c: LiveView, now: number): WidgetRow {
  */
 function residentRow(r: ResidentView, now: number): WidgetRow {
   const since = now - r.stateSince;
+  const below = belowText(r.report);
   if (r.state === "idle") {
-    return { mark: "○", id: r.id, name: residentRowName(r), state: "idle", time: roughDuration(since), line: `idle · hibernates in ${roughDuration(RESIDENT_IDLE_MS - since)}` };
+    return { mark: "○", id: r.id, name: residentRowName(r), state: "idle", time: roughDuration(since), line: `idle · hibernates in ${roughDuration(RESIDENT_IDLE_MS - since)}`, below };
   }
   const mark = r.state === "busy" ? "●" : "◌";
-  return { mark, id: r.id, name: residentRowName(r), state: r.state, time: formatDuration(since), line: r.line };
+  return { mark, id: r.id, name: residentRowName(r), state: r.state, time: formatDuration(since), line: r.line, below };
 }
 
-/** Rows aligned as v1's widgetLines: name padded to the widest, state to 8, time to 6. */
+/** Rows aligned as v1's widgetLines: name padded to the widest, state to 8, time to 6; the below count last. */
 function alignRows(rows: readonly WidgetRow[]): string[] {
   if (rows.length === 0) return [];
   const width = Math.max(...rows.map((r) => r.name.length));
-  return rows.map((r) => `${r.mark} ${r.id} ${r.name.padEnd(width)}  ${r.state.padEnd(8)} ${r.time.padStart(6)}  ${r.line}`);
+  return rows.map((r) => `${r.mark} ${r.id} ${r.name.padEnd(width)}  ${r.state.padEnd(8)} ${r.time.padStart(6)}  ${r.line}${r.below ? `  ${r.below}` : ""}`);
 }
 
 /** `💤 12 hibernated residents`, or nothing when none sleeps. */
@@ -433,7 +461,7 @@ function residentStatePart(r: ResidentRecorded, live: ResidentView | undefined, 
   return `${live.state} ${roughDuration(now - live.stateSince)}`;
 }
 
-/** `a4 · auth-reviewer · code-writer · idle 2m · anthropic/claude-x high · $0.42` */
+/** `a4 · auth-reviewer · code-writer · idle 2m · anthropic/claude-x high · $0.42 · +5 below` */
 export function residentHeader(r: ResidentRecorded, live: ResidentView | undefined, now: number): string {
   const model = [live?.model ?? r.start.model, live?.thinking ?? r.start.thinking].filter(Boolean).join(" ");
   const cost = r.messages.findLast((m) => m.costUsd !== undefined)?.costUsd;
@@ -444,6 +472,8 @@ export function residentHeader(r: ResidentRecorded, live: ResidentView | undefin
     residentStatePart(r, live, now),
     ...(model ? [model] : []),
     ...(cost !== undefined ? [formatCost(cost)] : []),
+    // An ended resident runs nothing below it, whatever it reported last.
+    ...(!r.end && belowText(live?.report) ? [belowText(live?.report)] : []),
   ].join(" · ");
 }
 
@@ -554,10 +584,10 @@ export function shortDuration(ms: number): string {
   return formatDuration(ms).replace(/([mh])00[sm]$/, "$1");
 }
 
-/** One `subagent_list` row. */
+/** One `subagent_list` row; `report`: the agent's last subtree report (its row ends with belowText). */
 export type ListItem =
-  | { kind: "resident"; id: string; label?: string; scenario: string; state: string; since: number; messages: number; costUsd?: number }
-  | { kind: "task"; id: string; scenario: string; state: string; since: number };
+  | { kind: "resident"; id: string; label?: string; scenario: string; state: string; since: number; messages: number; costUsd?: number; report?: SubtreeReport }
+  | { kind: "task"; id: string; scenario: string; state: string; since: number; report?: SubtreeReport };
 
 /**
  * `subagent_list` text: one row per alive resident and running task (in the given order), then
@@ -565,10 +595,11 @@ export type ListItem =
  */
 export function listText(items: readonly ListItem[], residents: number, cap: number, now: number): string {
   const rows = items.map((i) => {
-    if (i.kind === "task") return `${i.id} task (${i.scenario}) · ${i.state} ${shortDuration(now - i.since)}`;
+    const below = belowPart(i.report, " · ");
+    if (i.kind === "task") return `${i.id} task (${i.scenario}) · ${i.state} ${shortDuration(now - i.since)}${below}`;
     const cost = i.costUsd !== undefined ? ` · ${formatCost(i.costUsd)}` : "";
     const plural = i.messages === 1 ? "message" : "messages";
-    return `${i.id} resident ${i.label ? `${i.label} ` : ""}(${i.scenario}) · ${i.state} ${shortDuration(now - i.since)} · ${i.messages} ${plural}${cost}`;
+    return `${i.id} resident ${i.label ? `${i.label} ` : ""}(${i.scenario}) · ${i.state} ${shortDuration(now - i.since)} · ${i.messages} ${plural}${cost}${below}`;
   });
   return [...(rows.length ? rows : ["No residents or running tasks."]), `residents: ${residents}/${cap}`].join("\n");
 }

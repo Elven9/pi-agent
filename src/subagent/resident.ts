@@ -9,6 +9,8 @@ import {
   type MessageDetails,
   type ResidentStartRecord,
   SEND_TO_LEADER,
+  type SubtreeReport,
+  subtreeReportOf,
   type ThinkingLevel,
 } from "./protocol.ts";
 
@@ -29,6 +31,8 @@ export interface ResidentView {
   progress: string[];
   model?: string;
   thinking?: ThinkingLevel;
+  /** The running child's last subtree report (none: it never reported in this run). */
+  report?: SubtreeReport;
 }
 
 /** An agent message or notice as the manager makes it; the leader adds the IDs, number and time. */
@@ -81,6 +85,8 @@ interface Resident {
   child?: ChildHandle;
   /** The child's session file as the child reported it (get_state) or as revived. */
   sessionFile?: string;
+  /** The running child's last good subtree report; cleared when its process ends. */
+  report?: SubtreeReport;
   /** A send_to_leader ended without error in this run: no implicit reply. */
   replied: boolean;
   /** abort() was called in this run: no implicit reply. */
@@ -193,7 +199,13 @@ export class ResidentManager {
       progress: r.progress,
       ...(r.start.model !== undefined && { model: r.start.model }),
       ...(r.start.thinking !== undefined && { thinking: r.start.thinking }),
+      ...(r.report && { report: r.report }),
     }));
+  }
+
+  /** The last report of each running resident that reported (for this agent's own `below`). */
+  reports(): SubtreeReport[] {
+    return this.alive().flatMap((r) => (r.report ? [r.report] : []));
   }
 
   /** Starts the child and sends the first message (prompt). Throws at the cap. */
@@ -342,9 +354,20 @@ export class ResidentManager {
     this.deps.onChange();
   }
 
+  /** Tasks of its own still run: hibernating or taking the turn as its reply would orphan them. */
+  private leads(r: Resident): boolean {
+    return (r.report?.running ?? 0) > 0;
+  }
+
   private toIdle(r: Resident): void {
     this.setState(r, "idle");
+    this.startIdle(r);
+  }
+
+  /** (Re)starts the idle → hibernate timer; not while the resident's own tasks run. */
+  private startIdle(r: Resident): void {
     this.clearIdle(r);
+    if (this.leads(r)) return;
     const timer = setTimeout(() => {
       if (r.idleTimer !== timer) return;
       r.idleTimer = undefined;
@@ -372,6 +395,9 @@ export class ResidentManager {
   private attach(r: Resident, child: ChildHandle): void {
     child.onEvent((event) => {
       if (r.child === child) this.event(r, event);
+    });
+    child.onUiRequest((req) => {
+      if (r.child === child) this.uiRequest(r, req);
     });
     child.onExit((exit) => this.exited(r, child, exit));
   }
@@ -409,11 +435,30 @@ export class ResidentManager {
     }
   }
 
-  /** A run ended: implicit reply when needed, usage delta, idle with the timer running. */
+  /**
+   * A subtree report updates the resident's report (malformed: ignored). While idle, the
+   * hibernate timer runs only when no own task runs: it starts when `running` drops to 0.
+   * Other requests are ignored.
+   */
+  private uiRequest(r: Resident, req: RpcRecord): void {
+    const report = subtreeReportOf(req);
+    if (!report) return;
+    r.report = report;
+    if (r.state === "idle") {
+      if (report.running > 0) this.clearIdle(r);
+      else if (r.idleTimer === undefined) this.startIdle(r);
+    }
+    this.deps.onChange();
+  }
+
+  /**
+   * A run ended: implicit reply when needed (not while its own tasks run: it waits for them),
+   * usage delta, idle with the timer running.
+   */
   private settled(r: Resident): void {
     if (!IN_TURN.has(r.state) && r.state !== "stopping") return;
     r.settles++;
-    const implicit = !r.replied && !r.aborting;
+    const implicit = !r.replied && !r.aborting && !this.leads(r);
     r.replied = false;
     r.aborting = false;
     const child = r.child;
@@ -432,6 +477,7 @@ export class ResidentManager {
   private exited(r: Resident, child: ChildHandle, exit: ChildExit): void {
     if (r.child !== child) return;
     r.child = undefined;
+    r.report = undefined;
     this.clearIdle(r);
     this.reportUsage(r);
     if (r.killing) return; // kill() ends it

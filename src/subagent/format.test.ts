@@ -19,8 +19,10 @@ import {
   widgetLines,
   type LiveView,
   combinedWidgetLines,
+  liveHeader,
   residentPage,
   residentWidgetLines,
+  belowText,
 } from "./format.ts";
 import type { ResidentState, ResidentView } from "./resident.ts";
 import type { ResidentRecorded } from "./resident-records.ts";
@@ -144,6 +146,58 @@ test("widgetLines and statusText", () => {
   assert.equal(statusText([live("a1", "busy"), live("a4", "waiting")]), "🤖 1 busy · 1 waiting");
 });
 
+test("a task waiting for its own subagents shows the word waiting, not the done mark of an inbox result", () => {
+  const waiting: LiveView = { ...live("a2", "waiting"), line: "waiting for 2 subagents", report: { v: 1, running: 2, below: 3 } };
+  assert.deepEqual(widgetLines([waiting], 5_000), ["◌ a2 review  waiting      5s  waiting for 2 subagents  +3 below"]);
+  assert.deepEqual(combinedWidgetLines([waiting], [], 5_000), ["◌ a2 review  waiting      5s  waiting for 2 subagents  +3 below"]);
+  assert.match(liveHeader(waiting, 5_000), /^a2 · review · waiting · /);
+  assert.equal(statusText([waiting]), "🤖 1 waiting · 3 below");
+});
+
+// --- Agents below a direct child (design 2026-12-ember-wren, plan ui) ---
+
+const REPORT = { v: 1, running: 2, below: 5 } as const;
+
+test("belowText: +N below for a report with agents below; empty without a report or at 0", () => {
+  assert.equal(belowText(REPORT), "+5 below");
+  assert.equal(belowText({ v: 1, running: 0, below: 0 }), "");
+  assert.equal(belowText(undefined), "");
+});
+
+test("a task with report {running: 2, below: 5}: its widget row ends with +5 below", () => {
+  const busy: LiveView = { ...live("a3", "busy"), report: REPORT };
+  assert.deepEqual(combinedWidgetLines([busy], [], 80_000), ["● a3 review  busy      1m20s  a3 line  +5 below"]);
+  assert.deepEqual(widgetLines([busy], 80_000), ["● a3 review  busy      1m20s  a3 line  +5 below"]);
+});
+
+test("a task with report {running: 2, below: 5}: its /agent page header ends with +5 below", () => {
+  const busy: LiveView = { ...live("a3", "busy"), report: REPORT };
+  assert.equal(liveHeader(busy, 80_000), "a3 · review · busy · running 1m20s · +5 below");
+  assert.equal(livePage(busy, 80_000).lines[0], "a3 · review · busy · running 1m20s · +5 below");
+});
+
+test("a resident with report {running: 2, below: 5}: its widget row ends with +5 below", () => {
+  const rows = residentWidgetLines([resident(4, "busy", { report: REPORT }), resident(9, "idle", { report: REPORT })], 120_000);
+  assert.deepEqual(rows, ["● a4 (code-writer)  busy      2m00s  a4 line  +5 below", "○ a9 (code-writer)  idle         2m  idle · hibernates in 3m  +5 below"]);
+});
+
+test("the footer shows the agents below all direct children, tasks and residents: … · 5 below", () => {
+  assert.equal(statusText([{ ...live("a3", "busy"), report: REPORT }]), "🤖 1 busy · 5 below");
+  assert.equal(statusText([{ ...live("a3", "busy"), report: REPORT }], [resident(4, "busy", { report: { v: 1, running: 1, below: 2 } })]), "🤖 2 busy · 7 below");
+});
+
+test("a report with below 0, or none, adds no row suffix and no footer part", () => {
+  const zero: LiveView = { ...live("a3", "busy"), report: { v: 1, running: 0, below: 0 } };
+  for (const c of [zero, live("a3", "busy")]) {
+    assert.deepEqual(combinedWidgetLines([c], [resident(4, "busy", c.report ? { report: c.report } : {})], 80_000), [
+      "● a3 review         busy      1m20s  a3 line",
+      "● a4 (code-writer)  busy      1m20s  a4 line",
+    ]);
+    assert.equal(liveHeader(c, 80_000), "a3 · review · busy · running 1m20s");
+    assert.equal(statusText([c]), "🤖 1 busy");
+  }
+});
+
 test("formatGet: numbered lines, ranges and the character cap", () => {
   const r = result(3, { detail: { bugs: 1 }, detailKind: "review/v1" });
   const all = formatGet(r);
@@ -253,6 +307,13 @@ test("resident page header: ID, label, scenario, state and time in it, model and
   assert.match(residentPage(recorded(), undefined, 0).lines[0]!, /^a4 · auth-reviewer · code-writer · hibernated ·/);
   const killed = recorded({ end: { id: 4, status: "killed", reason: "user", ts: 0 } });
   assert.match(residentPage(killed, undefined, 0).lines[0]!, / · killed by user · /);
+});
+
+test("resident page header of a resident with report {running: 2, below: 5} ends with +5 below; below 0 adds nothing", () => {
+  const view = resident(4, "busy", { stateSince: ts(12, 3), model: "anthropic/claude-x", thinking: "high", report: { v: 1, running: 2, below: 5 } });
+  assert.equal(residentPage(recorded(), view, ts(12, 5)).lines[0], "a4 · auth-reviewer · code-writer · busy 2m · anthropic/claude-x high · $0.42 · +5 below");
+  const zero = { ...view, report: { v: 1 as const, running: 0, below: 0 } };
+  assert.equal(residentPage(recorded(), zero, ts(12, 5)).lines[0], "a4 · auth-reviewer · code-writer · busy 2m · anthropic/claude-x high · $0.42");
 });
 
 test("resident page: the conversation oldest first, sends and messages as headings, detail JSON after the text", () => {

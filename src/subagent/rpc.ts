@@ -9,9 +9,17 @@ export interface ChildHandle {
   /** Sends a command and resolves with its response's `data`; rejects on `success: false` or exit. */
   request(type: string, fields?: Record<string, unknown>): Promise<unknown>;
   onEvent(listener: (event: RpcRecord) => void): void;
+  /**
+   * Every `extension_ui_request` record (pi's extension-UI subprotocol): a child's subtree
+   * report arrives this way. These records do not reach `onEvent`.
+   */
+  onUiRequest(listener: (req: RpcRecord) => void): void;
   /** Called once when the process is gone (`error` set when it could not start). */
   onExit(listener: (exit: ChildExit) => void): void;
-  /** Orderly stop: close stdin + SIGTERM, then SIGKILL after `graceMs`. Resolves on exit. */
+  /**
+   * Orderly stop: close stdin + SIGTERM, then SIGKILL after `graceMs`; signals reach the child's
+   * whole process group (its own tasks too). Resolves on exit.
+   */
   stop(graceMs: number): Promise<void>;
   /** Last stderr output, for failure messages. */
   stderrTail(): string;
@@ -27,8 +35,12 @@ const STDERR_KEEP = 4000;
 
 /**
  * A `pi --mode rpc` child process: strict LF-only JSONL framing (no `readline`, which also
- * splits on U+2028/U+2029), command/response correlation by ID, events to listeners. The child
- * stays in the leader's process group (no `detached`) and is always signalled by PID.
+ * splits on U+2028/U+2029), command/response correlation by ID, events to listeners.
+ *
+ * The child runs in its own process group (`detached`) and is signalled as a group, so the
+ * SIGKILL after the grace period also reaches the tasks a middle agent started below it. It is
+ * not unref'd: the leader waits for it as before. A leader that dies without stopping it still
+ * ends it, because pi exits on stdin EOF.
  */
 export class RpcChild implements ChildHandle {
   private readonly proc: ChildProcess;
@@ -37,12 +49,13 @@ export class RpcChild implements ChildHandle {
   private seq = 0;
   private readonly pending = new Map<string, { resolve: (data: unknown) => void; reject: (err: Error) => void }>();
   private readonly eventListeners: Array<(event: RpcRecord) => void> = [];
+  private readonly uiListeners: Array<(req: RpcRecord) => void> = [];
   private readonly exitListeners: Array<(exit: ChildExit) => void> = [];
   private exit: ChildExit | undefined;
   private readonly exited: Promise<void>;
 
   constructor(command: string, args: readonly string[], options: { cwd: string; env: NodeJS.ProcessEnv }) {
-    this.proc = spawn(command, args, { cwd: options.cwd, env: options.env, stdio: ["pipe", "pipe", "pipe"] });
+    this.proc = spawn(command, args, { cwd: options.cwd, env: options.env, stdio: ["pipe", "pipe", "pipe"], detached: true });
     this.exited = new Promise((resolve) => {
       const done = (exit: ChildExit) => {
         if (this.exit) return;
@@ -95,6 +108,10 @@ export class RpcChild implements ChildHandle {
       else p.resolve(record.data);
       return;
     }
+    if (record.type === "extension_ui_request") {
+      for (const l of this.uiListeners) l(record);
+      return;
+    }
     for (const l of this.eventListeners) l(record);
   }
 
@@ -111,6 +128,10 @@ export class RpcChild implements ChildHandle {
     this.eventListeners.push(listener);
   }
 
+  onUiRequest(listener: (req: RpcRecord) => void): void {
+    this.uiListeners.push(listener);
+  }
+
   onExit(listener: (exit: ChildExit) => void): void {
     if (this.exit) listener(this.exit);
     else this.exitListeners.push(listener);
@@ -120,17 +141,30 @@ export class RpcChild implements ChildHandle {
     if (this.exit) return;
     this.proc.stdin!.end();
     this.signal("SIGTERM");
+    // The SIGKILL goes to the group even when the child itself already exited: a process below
+    // it that ignored SIGTERM must not outlive it. The timer goes as soon as the group is empty.
     const timer = setTimeout(() => this.signal("SIGKILL"), graceMs);
     await this.exited;
-    clearTimeout(timer);
+    if (!this.groupAlive()) clearTimeout(timer);
   }
 
+  /** Signals the child's process group (the child leads it: pgid = pid). */
   private signal(signal: NodeJS.Signals): void {
-    if (this.exit || this.proc.pid === undefined) return;
+    if (this.proc.pid === undefined) return;
     try {
-      process.kill(this.proc.pid, signal);
+      process.kill(-this.proc.pid, signal);
     } catch {
-      // Already gone.
+      // The group is gone.
+    }
+  }
+
+  private groupAlive(): boolean {
+    if (this.proc.pid === undefined) return false;
+    try {
+      process.kill(-this.proc.pid, 0);
+      return true;
+    } catch (err) {
+      return (err as NodeJS.ErrnoException).code === "EPERM";
     }
   }
 

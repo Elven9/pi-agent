@@ -4,6 +4,7 @@ import { parentLinkFromEnv, sessionParentLink } from "../shared/parent-link.ts";
 import { ENTRY, SCENARIO_CHANNEL, type ScenarioSelected } from "../shared/protocol.ts";
 import { detailErrors } from "../shared/scenarios/detail.ts";
 import { getScenario, type Scenario } from "../shared/scenarios/index.ts";
+import { childDepth, type Depth, DEPTH_ENV, DEPTH_FLAG, DEPTH_SECTION, depthSection, parseDepth } from "./depth.ts";
 import { detailLines } from "./format.ts";
 import { type ResultBody, SEND_TO_LEADER, SUBAGENT_ID_ENV, SUBAGENT_KIND_ENV, SUBAGENT_LABEL_ENV } from "./protocol.ts";
 
@@ -99,8 +100,10 @@ const sent = <B>(body: B) => ({
 });
 
 /**
- * Child side of the subagent extension (process started with PI_AGENT_SUBAGENT=1): only
- * `send_to_leader`, no leader tools, commands or UI, so a child cannot spawn children. The leader
+ * Child side of the subagent extension (process started with PI_AGENT_SUBAGENT=1): `send_to_leader`,
+ * no commands or UI. A child at depth 0 has nothing else, so it cannot spawn; a middle agent
+ * (isMiddleAgent) also gets the task tools from index.ts, and its task's `send_to_leader` is
+ * refused while `deps.running` lists tasks of its own. The leader
  * reads the result from the tool's `details.body` in the child's RPC event stream
  * (`tool_execution_end`). `detail` is checked against the scenario's detail schema when the
  * scenario is known (SCENARIO_CHANNEL from the scenario profile extension).
@@ -117,29 +120,77 @@ const sent = <B>(body: B) => ({
  * At session start the child records the leader session that started it (from `env`, set by the
  * leader) as a `pi-agent.parent` entry, once (shared/parent-link.ts); a revived resident's session
  * file already has it.
+ *
+ * Depth (design 2026-12-ember-wren): DEPTH_ENV from the parent, clamped by the scenario's preset
+ * (childDepth; missing or invalid: 0). Only the parent sets it: `--depth` is registered (pi fails
+ * on unknown flags, and a `pi` an agent starts must still run) but ignored with one stderr line,
+ * and `/depth` is not registered. A child with depth ≥ 1 gets a DEPTH_SECTION in its system
+ * prompt; one at 0 has today's prompt. The returned `depth()` is the child's depth (the scenario
+ * is announced at session start and does not change in a child).
  */
-export function registerChild(pi: ExtensionAPI, env: NodeJS.ProcessEnv = process.env): void {
+export function registerChild(
+  pi: ExtensionAPI,
+  env: NodeJS.ProcessEnv = process.env,
+  deps: {
+    scenario?: (name: string) => Scenario;
+    stderr?: (line: string) => void;
+    /** A middle agent's own tasks without a result (`a2`): a task's send_to_leader is refused while any run. */
+    running?: () => string[];
+  } = {},
+): { depth: () => Depth } {
+  const lookup = deps.scenario ?? getScenario;
+  const stderr = deps.stderr ?? ((line: string) => console.error(line));
   createCodemodeExtension({ mode: "only" })(pi);
-  const link = parentLinkFromEnv(env);
-  if (link) {
-    pi.on("session_start", (_event, ctx) => {
-      if (!sessionParentLink(ctx.sessionManager.getEntries())) pi.appendEntry(ENTRY.parent, link);
-    });
-  }
   let scenario: Scenario | undefined;
+  const depth = (): Depth => childDepth(env[DEPTH_ENV], scenario?.subagentDepth);
+  const link = parentLinkFromEnv(env);
+  let warned = false;
+  pi.on("session_start", (_event, ctx) => {
+    if (link && !sessionParentLink(ctx.sessionManager.getEntries())) pi.appendEntry(ENTRY.parent, link);
+    if (!warned && typeof pi.getFlag(DEPTH_FLAG) === "string") {
+      warned = true;
+      stderr(`[pi-agent] --${DEPTH_FLAG} ignored in a subagent (depth ${depth().value} from the parent)`);
+    }
+  });
   pi.events.on(SCENARIO_CHANNEL, (data) => {
     try {
-      scenario = getScenario((data as ScenarioSelected).name);
+      scenario = lookup((data as ScenarioSelected).name);
     } catch {
       scenario = undefined;
     }
   });
+  // Only a child the parent allows to spawn: a depth-0 child keeps today's prompt (the scenario can only lower it).
+  if (isMiddleAgent(env)) {
+    pi.on("before_agent_start", (event) => {
+      const d = depth().value;
+      if (d >= 1) event.systemPromptOptions.sections[DEPTH_SECTION] = depthSection(d, "subagent");
+    });
+  }
   if (env[SUBAGENT_KIND_ENV] === "resident") registerResident(pi, env, () => scenario);
-  else registerTask(pi, () => scenario);
+  else registerTask(pi, () => scenario, deps.running ?? (() => []));
+  return { depth };
 }
 
-/** v1 task child: one `send_to_leader` with the task's result. */
-function registerTask(pi: ExtensionAPI, scenario: () => Scenario | undefined): void {
+/**
+ * A subagent the parent allows to spawn (PI_AGENT_DEPTH ≥ 1): a middle agent, with the task tools
+ * next to send_to_leader (index.ts). Decided from the environment at load, when tools are
+ * registered; a scenario preset can still lower the depth (spawning then fails at call time).
+ */
+export function isMiddleAgent(env: NodeJS.ProcessEnv): boolean {
+  return (parseDepth(env[DEPTH_ENV]) ?? 0) >= 1;
+}
+
+/** The error of a task's send_to_leader while its own tasks run (`ids` not empty). */
+export function stillRunningError(ids: readonly string[]): string {
+  return `${ids.length} subagent${ids.length === 1 ? "" : "s"} still running (${ids.join(", ")}): wait for their results or kill them first`;
+}
+
+/**
+ * v1 task child: one `send_to_leader` with the task's result. A middle agent's call is refused
+ * while its own tasks run (their results would be lost); the error is the tool result, so no
+ * result reaches the parent and the model waits or kills them first.
+ */
+function registerTask(pi: ExtensionAPI, scenario: () => Scenario | undefined, running: () => string[]): void {
   pi.registerTool({
     name: SEND_TO_LEADER,
     label: "Send to leader",
@@ -148,6 +199,8 @@ function registerTask(pi: ExtensionAPI, scenario: () => Scenario | undefined): v
     parameters: PARAMETERS,
     exposure: "model-only",
     async execute(_id, params: { status: "ok" | "error"; summary: string; detail?: unknown }) {
+      const ids = running();
+      if (ids.length) throw new Error(stillRunningError(ids));
       checkDetail(scenario(), params.detail);
       const body: ResultBody = { status: params.status, summary: params.summary, ...detailPart(scenario(), params.detail) };
       return sent(body);

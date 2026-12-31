@@ -4,7 +4,7 @@ import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { makeSession as makeHarnessSession, type TestSessionOptions } from "../tool-ref/test-harness.ts";
 import subagent, { checkModel, childArgs, childCommand, type SubagentOptions } from "./index.ts";
-import { ENTRY, SUBAGENT_COMMAND_ENV, type ResultDetails, type StartRecord } from "./protocol.ts";
+import { ENTRY, SUBAGENT_COMMAND_ENV, SUBTREE_STATUS_KEY, type ResultDetails, type StartRecord } from "./protocol.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { SUBAGENT_SESSIONS_CHANNEL, type SubagentSession, type SubagentSessionsRequest } from "../shared/protocol.ts";
@@ -107,6 +107,16 @@ test("spawn → start record; the child's result becomes a custom message in con
   assert.equal((msg.details as ResultDetails).envelope.body.summary, "3 files");
   assert.equal((msg.details as ResultDetails).childSessionId, starts[0]!.childSessionId);
   // The model saw it: the last request's context has the result text.
+  session.dispose();
+});
+
+test("the top level has no running-task cap: it spawns 11 tasks without error", async () => {
+  const { session, faux, starts } = await makeSession();
+  faux.setResponses([...Array.from({ length: 11 }, (_, i) => call("subagent_spawn", { task: `t${i}` }, `s${i}`)), fauxAssistantMessage(fauxText("waiting"))]);
+  await session.prompt("fan out");
+  assert.equal(starts.length, 11);
+  const errors = session.messages.filter((m: any) => m.role === "toolResult" && m.isError);
+  assert.deepEqual(errors, []);
   session.dispose();
 });
 
@@ -432,5 +442,21 @@ test("subagent sessions channel: closing ends the children once and lists their 
   assert.equal(children.get(1)!.stopped, 1, "session_shutdown does not end them again");
   const ends = sessionManager.getEntries().filter((e: any) => e.customType === ENTRY.end) as any[];
   assert.deepEqual(ends.map((e) => [e.data.result.agentId, e.data.result.envelope.body.reason]), [["a1", "leader_exit"]]);
+  session.dispose();
+});
+
+test("subtree reports and a waiting child's settle add nothing to the leader's session or model", async () => {
+  const { session, faux, sessionManager, children } = await makeSession();
+  faux.setResponses([call("subagent_spawn", { scenario: "code-writer", task: "t" }, "s1"), fauxAssistantMessage(fauxText("waiting"))]);
+  await session.prompt("delegate it");
+  await new Promise((r) => setImmediate(r));
+  const before = kinds(sessionManager);
+  const c = children.get(1)!;
+  c.emitUi({ method: "setStatus", statusKey: SUBTREE_STATUS_KEY, statusText: JSON.stringify({ v: 1, running: 1, below: 2 }) });
+  c.emitUi({ method: "setStatus", statusKey: SUBTREE_STATUS_KEY, statusText: "{bad" });
+  c.emit({ type: "agent_settled", aborted: false });
+  await new Promise((r) => setTimeout(r, 50));
+  await session.agent.waitForIdle?.();
+  assert.deepEqual(kinds(sessionManager), before, "no entry, no result, no turn");
   session.dispose();
 });

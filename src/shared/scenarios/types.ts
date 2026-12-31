@@ -48,17 +48,28 @@ export interface Scenario<TDetail extends TObject = TObject> {
    * their program is installed.
    */
   mcpServers?: readonly McpPresetName[];
+  /**
+   * Depth budget of an agent running this scenario: start value at the top level, ceiling as a
+   * subagent (design 2026-12-ember-wren), so picking a scenario never raises an agent's budget.
+   * Integer ≥ 0.
+   */
+  subagentDepth?: number;
 }
 
 /**
  * Keeps the detail schema's type and trims the system prompt and rules (Markdown files end with a
- * newline). Throws on an invalid `externalSkills` (an empty or duplicate name) or empty rules.
+ * newline). Throws on an invalid `externalSkills` (an empty or duplicate name), empty rules or a
+ * `subagentDepth` that is not an integer ≥ 0.
  */
 export function defineScenario<TDetail extends TObject>(scenario: Scenario<TDetail>): Scenario<TDetail> {
   validateExternalSkills(scenario.name, scenario.externalSkills);
   const rules = scenario.rules?.trim();
   if (rules === "") {
     throw new Error(`Scenario "${scenario.name}": rules must not be empty`);
+  }
+  const depth = scenario.subagentDepth;
+  if (depth !== undefined && !(Number.isSafeInteger(depth) && depth >= 0)) {
+    throw new Error(`Scenario "${scenario.name}": subagentDepth must be an integer ≥ 0`);
   }
   return { ...scenario, systemPrompt: scenario.systemPrompt.trim(), ...(rules && { rules }) };
 }

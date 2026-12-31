@@ -2,7 +2,7 @@ import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { type AgentMessage, NO_TEXT, ResidentManager, type ResidentState, usageDelta } from "./resident.ts";
 import type { ModelUsage, SessionUsage } from "./cost.ts";
-import { MAX_RESIDENTS, type ResidentStartRecord } from "./protocol.ts";
+import { MAX_RESIDENTS, type ResidentStartRecord, SUBTREE_STATUS_KEY } from "./protocol.ts";
 import { FakeChild } from "./test-child.ts";
 
 interface Options {
@@ -549,4 +549,65 @@ test("usageDelta subtracts every field", () => {
   assert.equal(d.input, 300);
   assert.equal(d.totalTokens, 300);
   assert.ok(Math.abs(d.cost.total - 0.3) < 1e-12);
+});
+
+// --- subtree reports (middle residents) ----------------------------------------------------------
+
+const report = (c: FakeChild, running: number, below = running) =>
+  c.emitUi({ method: "setStatus", statusKey: SUBTREE_STATUS_KEY, statusText: JSON.stringify({ v: 1, running, below }) });
+
+test("a subtree report updates the resident's view; malformed reports and other requests are ignored", async () => {
+  const { manager, child, messages } = await busy();
+  report(child(1), 2, 4);
+  child(1).emitUi({ method: "setStatus", statusKey: SUBTREE_STATUS_KEY, statusText: "nope" });
+  child(1).emitUi({ method: "notify", message: "hi" });
+  assert.deepEqual(manager.views()[0]!.report, { v: 1, running: 2, below: 4 });
+  assert.deepEqual(manager.reports(), [{ v: 1, running: 2, below: 4 }]);
+  assert.deepEqual(messages, [], "reports are no agent messages");
+});
+
+test("a turn that settles without send_to_leader while its own tasks run yields no implicit message", async () => {
+  const { manager, child, messages } = await busy();
+  report(child(1), 1);
+  child(1).emit({ type: "agent_settled", aborted: false });
+  await tick();
+  assert.deepEqual(messages, []);
+  assert.equal(manager.state(1), "idle");
+});
+
+test("an idle resident whose own tasks run does not hibernate after idleMs", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { manager, child } = await busy({ idleMs: 200 });
+  report(child(1), 1);
+  child(1).emit({ type: "agent_settled", aborted: false });
+  await tick();
+  t.mock.timers.tick(1000);
+  assert.equal(child(1).stopped, 0);
+  assert.equal(manager.state(1), "idle");
+});
+
+test("an idle resident hibernates idleMs after its report drops to running 0", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { manager, child } = await busy({ idleMs: 200 });
+  report(child(1), 1);
+  child(1).emit({ type: "agent_settled", aborted: false });
+  await tick();
+  t.mock.timers.tick(500);
+  report(child(1), 0);
+  t.mock.timers.tick(199);
+  assert.equal(child(1).stopped, 0);
+  t.mock.timers.tick(1);
+  assert.equal(child(1).stopped, 1);
+  assert.equal(manager.state(1), "hibernated");
+  assert.equal(manager.views()[0]!.report, undefined, "the report ends with the process");
+});
+
+test("a new report with running tasks stops the idle countdown", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { manager, child } = await idle({ idleMs: 200 });
+  t.mock.timers.tick(100);
+  report(child(1), 1);
+  t.mock.timers.tick(500);
+  assert.equal(child(1).stopped, 0);
+  assert.equal(manager.state(1), "idle");
 });
