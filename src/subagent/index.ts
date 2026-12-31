@@ -14,8 +14,10 @@ import {
   DEPTH_ENTRY,
   DEPTH_ENV,
   DEPTH_FLAG,
+  DEPTH_SECTION,
   type DepthEntry,
   depthForChild,
+  depthSection,
   depthSetText,
   depthText,
   lastDepthEntry,
@@ -997,6 +999,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
       `Subagent results arrive by themselves as \`[subagent aN]\` messages; do not poll or wait for them. Look results up again with \`${TOOL.get}\` / \`${TOOL.grep}\`.`,
       `Spawn a resident (\`kind: "resident"\`) for an ongoing role that needs its context across several tasks (e.g. a reviewer you will ask again); use a task (the default) for one-off work.`,
       `A resident's messages arrive as \`[subagent aN.M]\`; answer a \`question\` with \`${TOOL.send}\`. Kill residents you no longer need with \`${TOOL.kill}\`; \`${TOOL.list}\` lists them.`,
+      `Every subagent you spawn gets your subagent depth − 1 (your current depth is in <${DEPTH_SECTION}>); a subagent at depth 0 cannot spawn subagents of its own.`,
     ],
     parameters: Type.Object({
       kind: Type.Optional(
@@ -1217,6 +1220,11 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions): void {
   } as ToolDefinition<TSchema>);
 
   // ── depth ──
+
+  // Every run, so a /depth change reaches the model; pi patches only a changed section.
+  pi.on("before_agent_start", (event) => {
+    event.systemPromptOptions.sections[DEPTH_SECTION] = depthSection(depth.value, "top");
+  });
 
   pi.registerCommand("depth", {
     description: "Subagent depth: /depth (show) · /depth N (children spawned from now on get N−1; 0 turns spawning off)",

@@ -347,6 +347,14 @@ function lastDepthEntry(entries) {
 function depthSetText(depth) {
   return depth === 0 ? "depth 0: spawning is off" : `depth ${depth}: children get ${depthForChild(depth)}`;
 }
+var DEPTH_SECTION = "pi-agent-depth";
+function depthSection(depth, where) {
+  if (depth === 0) {
+    return where === "top" ? "Your subagent depth is 0: spawning is off (the user sets it with /depth)." : "Your subagent depth is 0: you cannot spawn subagents.";
+  }
+  const child = depthForChild(depth);
+  return `Your subagent depth is ${depth}: every subagent you spawn gets depth ${child}${child === 0 ? " and cannot spawn subagents of its own" : `, and each level below gets one less (depth 0 cannot spawn)`}.`;
+}
 var depthText = (d) => `depth ${d.value} (${d.source})`;
 
 // src/tool-ref/format.ts
@@ -1055,6 +1063,12 @@ function registerChild(pi, env = process.env, deps = {}) {
       scenario = void 0;
     }
   });
+  if ((parseDepth(env[DEPTH_ENV]) ?? 0) >= 1) {
+    pi.on("before_agent_start", (event) => {
+      const d = depth().value;
+      if (d >= 1) event.systemPromptOptions.sections[DEPTH_SECTION] = depthSection(d, "subagent");
+    });
+  }
   if (env[SUBAGENT_KIND_ENV] === "resident") registerResident(pi, env, () => scenario);
   else registerTask(pi, () => scenario);
   return { depth };
@@ -2942,7 +2956,8 @@ function registerLeader(pi, options) {
       `Use \`${TOOL.spawn}\` to delegate self-contained tasks that can run in parallel with your own work. Give the task everything it needs: the subagent cannot ask you questions.`,
       `Subagent results arrive by themselves as \`[subagent aN]\` messages; do not poll or wait for them. Look results up again with \`${TOOL.get}\` / \`${TOOL.grep}\`.`,
       `Spawn a resident (\`kind: "resident"\`) for an ongoing role that needs its context across several tasks (e.g. a reviewer you will ask again); use a task (the default) for one-off work.`,
-      `A resident's messages arrive as \`[subagent aN.M]\`; answer a \`question\` with \`${TOOL.send}\`. Kill residents you no longer need with \`${TOOL.kill}\`; \`${TOOL.list}\` lists them.`
+      `A resident's messages arrive as \`[subagent aN.M]\`; answer a \`question\` with \`${TOOL.send}\`. Kill residents you no longer need with \`${TOOL.kill}\`; \`${TOOL.list}\` lists them.`,
+      `Every subagent you spawn gets your subagent depth \u2212 1 (your current depth is in <${DEPTH_SECTION}>); a subagent at depth 0 cannot spawn subagents of its own.`
     ],
     parameters: Type5.Object({
       kind: Type5.Optional(
@@ -3134,6 +3149,9 @@ function registerLeader(pi, options) {
       rows.sort(([a], [b]) => a - b);
       return text(listText(rows.map(([, item]) => item), residents.count(), MAX_RESIDENTS, now()));
     }
+  });
+  pi.on("before_agent_start", (event) => {
+    event.systemPromptOptions.sections[DEPTH_SECTION] = depthSection(depth.value, "top");
   });
   pi.registerCommand("depth", {
     description: "Subagent depth: /depth (show) \xB7 /depth N (children spawned from now on get N\u22121; 0 turns spawning off)",

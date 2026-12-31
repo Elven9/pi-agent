@@ -2,13 +2,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxText, fauxToolCall, getCurrentSystemPrompt, type Context } from "@earendil-works/pi-ai";
 import { type ExtensionAPI, type ExtensionFactory, SessionManager } from "@earendil-works/pi-coding-agent";
 import { makeSession as makeHarnessSession, type TestSessionOptions } from "../tool-ref/test-harness.ts";
 import { SCENARIO_CHANNEL } from "../shared/protocol.ts";
 import { getScenario, type Scenario } from "../shared/scenarios/index.ts";
 import { registerChild } from "./child.ts";
-import { DEPTH_ENTRY } from "./depth.ts";
+import { DEPTH_ENTRY, depthSection } from "./depth.ts";
 import subagent, { residentChildEnv, type SubagentOptions, taskChildEnv } from "./index.ts";
 import { RESIDENT_ENTRY, type ResidentStartRecord, type StartRecord } from "./protocol.ts";
 import { FakeChild } from "./test-child.ts";
@@ -261,6 +261,32 @@ test("a task child's environment: marker, recorded depth (older records 0, inher
   assert.deepEqual(taskChildEnv(old, "lead-1", {}), { PI_AGENT_SUBAGENT: "1", PI_AGENT_DEPTH: "0" });
 });
 
+// ── prompt ──
+
+test("the leader's system prompt states its depth and what children get, and follows /depth", async () => {
+  const s = await leader({ flags: { depth: "3" } });
+  const prompts: string[] = [];
+  const respond = (context: Context) => {
+    prompts.push(getCurrentSystemPrompt(context.messages));
+    return fauxAssistantMessage("ok");
+  };
+  s.faux.setResponses([respond, respond]);
+  await s.session.prompt("hi");
+  await s.session.prompt("/depth 0");
+  await s.session.prompt("again");
+  assert.ok(prompts[0]!.includes(`<pi-agent-depth>\n${depthSection(3, "top")}\n</pi-agent-depth>`), prompts[0]);
+  assert.ok(prompts[0]!.includes("Every subagent you spawn gets your subagent depth − 1 (your current depth is in <pi-agent-depth>)"), "tool guideline");
+  assert.ok(prompts[1]!.includes(depthSection(0, "top")), prompts[1]);
+  s.session.dispose();
+});
+
+test("depth section text: depth, children's depth, depth 0 at the top level and in a subagent", () => {
+  assert.equal(depthSection(3, "top"), "Your subagent depth is 3: every subagent you spawn gets depth 2, and each level below gets one less (depth 0 cannot spawn).");
+  assert.equal(depthSection(1, "subagent"), "Your subagent depth is 1: every subagent you spawn gets depth 0 and cannot spawn subagents of its own.");
+  assert.equal(depthSection(0, "top"), "Your subagent depth is 0: spawning is off (the user sets it with /depth).");
+  assert.equal(depthSection(0, "subagent"), "Your subagent depth is 0: you cannot spawn subagents.");
+});
+
 // ── subagent ──
 
 /** Records what the child side registers; `flags` as on the command line. */
@@ -283,6 +309,13 @@ function fakePi(flags: Record<string, string> = {}) {
   } as unknown as ExtensionAPI;
   const emit = (event: string, data: unknown, ctx: unknown = { sessionManager: { getEntries: () => [] } }) => (handlers.get(event) ?? []).forEach((fn) => fn(data, ctx));
   return { pi, registered, commands, emit, announce: (c: string, d: unknown) => listeners.get(c)?.(d) };
+}
+
+/** The depth section a before_agent_start run leaves in the prompt sections. */
+function sectionAfterRun(f: ReturnType<typeof fakePi>): string | undefined {
+  const systemPromptOptions = { sections: {} as Record<string, string> };
+  f.emit("before_agent_start", { type: "before_agent_start", systemPromptOptions });
+  return systemPromptOptions.sections["pi-agent-depth"];
 }
 
 test("a subagent's depth is PI_AGENT_DEPTH from its parent", () => {
@@ -329,4 +362,20 @@ test("/depth is not registered in a subagent; --depth is", () => {
   subagent(f.pi, { child: true, env: { PI_AGENT_DEPTH: "3" } });
   assert.deepEqual(f.commands, []);
   assert.deepEqual(f.registered, ["depth"]);
+});
+
+test("a subagent at depth ≥ 1 states its depth in its system prompt; one at depth 0 has no depth section", () => {
+  const two = fakePi();
+  registerChild(two.pi, { PI_AGENT_DEPTH: "2" });
+  assert.equal(sectionAfterRun(two), depthSection(2, "subagent"));
+  const resident = fakePi();
+  registerChild(resident.pi, { PI_AGENT_DEPTH: "1", PI_AGENT_SUBAGENT_KIND: "resident", PI_AGENT_SUBAGENT_ID: "a4" });
+  assert.equal(sectionAfterRun(resident), depthSection(1, "subagent"));
+  const zero = fakePi();
+  registerChild(zero.pi, { PI_AGENT_DEPTH: "0" });
+  assert.equal(sectionAfterRun(zero), undefined);
+  const clamped = fakePi();
+  registerChild(clamped.pi, { PI_AGENT_DEPTH: "3" }, { scenario: (name) => ({ ...lookup(name), subagentDepth: 0 }) });
+  clamped.announce(SCENARIO_CHANNEL, { name: "code-writer" });
+  assert.equal(sectionAfterRun(clamped), undefined);
 });

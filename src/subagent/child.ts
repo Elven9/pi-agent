@@ -4,7 +4,7 @@ import { parentLinkFromEnv, sessionParentLink } from "../shared/parent-link.ts";
 import { ENTRY, SCENARIO_CHANNEL, type ScenarioSelected } from "../shared/protocol.ts";
 import { detailErrors } from "../shared/scenarios/detail.ts";
 import { getScenario, type Scenario } from "../shared/scenarios/index.ts";
-import { childDepth, type Depth, DEPTH_ENV, DEPTH_FLAG } from "./depth.ts";
+import { childDepth, type Depth, DEPTH_ENV, DEPTH_FLAG, DEPTH_SECTION, depthSection, parseDepth } from "./depth.ts";
 import { detailLines } from "./format.ts";
 import { type ResultBody, SEND_TO_LEADER, SUBAGENT_ID_ENV, SUBAGENT_KIND_ENV, SUBAGENT_LABEL_ENV } from "./protocol.ts";
 
@@ -122,7 +122,8 @@ const sent = <B>(body: B) => ({
  * Depth (design 2026-12-ember-wren): DEPTH_ENV from the parent, clamped by the scenario's preset
  * (childDepth; missing or invalid: 0). Only the parent sets it: `--depth` is registered (pi fails
  * on unknown flags, and a `pi` an agent starts must still run) but ignored with one stderr line,
- * and `/depth` is not registered. The returned `depth()` is the child's depth (the scenario
+ * and `/depth` is not registered. A child with depth ≥ 1 gets a DEPTH_SECTION in its system
+ * prompt; one at 0 has today's prompt. The returned `depth()` is the child's depth (the scenario
  * is announced at session start and does not change in a child).
  */
 export function registerChild(
@@ -151,6 +152,13 @@ export function registerChild(
       scenario = undefined;
     }
   });
+  // Only a child the parent allows to spawn: a depth-0 child keeps today's prompt (the scenario can only lower it).
+  if ((parseDepth(env[DEPTH_ENV]) ?? 0) >= 1) {
+    pi.on("before_agent_start", (event) => {
+      const d = depth().value;
+      if (d >= 1) event.systemPromptOptions.sections[DEPTH_SECTION] = depthSection(d, "subagent");
+    });
+  }
   if (env[SUBAGENT_KIND_ENV] === "resident") registerResident(pi, env, () => scenario);
   else registerTask(pi, () => scenario);
   return { depth };

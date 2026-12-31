@@ -94,5 +94,26 @@ export function depthSetText(depth: number): string {
   return depth === 0 ? "depth 0: spawning is off" : `depth ${depth}: children get ${depthForChild(depth)}`;
 }
 
+/**
+ * Name of the system prompt section stating the agent's depth (`systemPromptOptions.sections`): a
+ * section, not the static tool guidelines, because `/depth` changes it during a session and pi
+ * then patches only this section.
+ */
+export const DEPTH_SECTION = "pi-agent-depth";
+
+/**
+ * The depth section's text, so the model plans its tree: its depth and what its children get. At
+ * 0 the top level is told the user turns spawning on with /depth; a subagent only that it cannot.
+ */
+export function depthSection(depth: number, where: "top" | "subagent"): string {
+  if (depth === 0) {
+    return where === "top"
+      ? "Your subagent depth is 0: spawning is off (the user sets it with /depth)."
+      : "Your subagent depth is 0: you cannot spawn subagents.";
+  }
+  const child = depthForChild(depth);
+  return `Your subagent depth is ${depth}: every subagent you spawn gets depth ${child}${child === 0 ? " and cannot spawn subagents of its own" : `, and each level below gets one less (depth 0 cannot spawn)`}.`;
+}
+
 /** `/depth` without argument: `depth 2 (session)`. */
 export const depthText = (d: Depth): string => `depth ${d.value} (${d.source})`;
