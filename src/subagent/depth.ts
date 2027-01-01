@@ -1,7 +1,8 @@
 /**
  * Depth of a pi process (design 2026-12-ember-wren): the remaining spawn budget. An agent at depth
  * d may spawn children only when d ≥ 1, and each child starts at d − 1, like a depth-limited DFS.
- * Only the user sets it (`--depth`, `/depth` at the top level) or a scenario preset bounds it;
+ * Only the user sets it (`--depth`, `/depth` at the top level) or a profile preset sets it (a
+ * scenario's start `depth`) or bounds it (a role's `maxDepth`);
  * an agent can never raise it. These are the pure rules; the extension wires them (index.ts,
  * child.ts).
  */
@@ -12,7 +13,10 @@ export const DEPTH_FLAG = "depth";
 export const DEPTH_ENV = "PI_AGENT_DEPTH";
 /** Custom entry (not in context): a depth the user chose, so `/resume` restores it. */
 export const DEPTH_ENTRY = "subagent-depth";
-/** Top-level depth without flag, entry or preset: one level of subagents, as before depths existed. */
+/**
+ * Top-level depth without flag, entry or preset: one level of subagents, as before depths existed.
+ * Also the documented default of `Scenario.depth`, so a scenario without `depth` needs no preset.
+ */
 export const DEFAULT_DEPTH = 1;
 
 /** Data of a DEPTH_ENTRY entry. */
@@ -24,8 +28,12 @@ export interface DepthEntry {
   ts: number;
 }
 
-/** Where a depth came from: the parent's environment (subagent), `--depth`, the session's last entry, the scenario preset, or the default. */
-export type DepthSource = "env" | "flag" | "session" | "scenario" | "default";
+/**
+ * Where a depth came from: the parent's environment (subagent), `--depth`, the session's last
+ * entry, the profile preset (a scenario's `depth` at the top level, a role's `maxDepth` in a
+ * subagent), or the default.
+ */
+export type DepthSource = "env" | "flag" | "session" | "profile" | "default";
 export interface Depth {
   value: number;
   source: DepthSource;
@@ -44,24 +52,25 @@ export function parseDepth(text: string | undefined): number | undefined {
 }
 
 /**
- * Depth of a subagent: the env value, clamped by the scenario preset. A missing or invalid value
- * means 0: an older parent that knew no depth spawned it, so fail closed (no spawning).
+ * Depth of a subagent: the env value, clamped by its role's `maxDepth` (the profile preset of a
+ * subagent: a ceiling). A missing or invalid value means 0: an older parent that knew no depth
+ * spawned it, so fail closed (no spawning).
  */
-export function childDepth(env: string | undefined, scenarioPreset: number | undefined): Depth {
+export function childDepth(env: string | undefined, maxDepth: number | undefined): Depth {
   const value = parseDepth(env) ?? 0;
-  if (scenarioPreset !== undefined && scenarioPreset < value) return { value: scenarioPreset, source: "scenario" };
+  if (maxDepth !== undefined && maxDepth < value) return { value: maxDepth, source: "profile" };
   return { value, source: "env" };
 }
 
 /**
  * Depth of a top-level session at session_start, first that applies: a valid `--depth` (the
- * newest intent), the last DEPTH_ENTRY on the branch (resume keeps the last choice), the scenario
- * preset, DEFAULT_DEPTH. Throws DEPTH_FLAG_ERROR for an invalid flag.
+ * newest intent), the last DEPTH_ENTRY on the branch (resume keeps the last choice), the profile
+ * preset (the scenario's start `depth`), DEFAULT_DEPTH. Throws DEPTH_FLAG_ERROR for an invalid flag.
  */
 export function topLevelDepth(input: {
   flag: string | undefined;
   lastEntry: DepthEntry | undefined;
-  scenarioPreset: number | undefined;
+  profilePreset: number | undefined;
 }): Depth {
   if (input.flag !== undefined) {
     const value = parseDepth(input.flag);
@@ -69,7 +78,7 @@ export function topLevelDepth(input: {
     return { value, source: "flag" };
   }
   if (input.lastEntry) return { value: input.lastEntry.depth, source: "session" };
-  if (input.scenarioPreset !== undefined) return { value: input.scenarioPreset, source: "scenario" };
+  if (input.profilePreset !== undefined) return { value: input.profilePreset, source: "profile" };
   return { value: DEFAULT_DEPTH, source: "default" };
 }
 

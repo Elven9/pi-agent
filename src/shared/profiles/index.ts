@@ -3,7 +3,7 @@ import { debuggerRole } from "./roles/debugger.ts";
 import { theSculptor } from "./roles/the-sculptor.ts";
 import { codeLead } from "./scenarios/code-lead.ts";
 import { sculptorLead } from "./scenarios/sculptor-lead.ts";
-import type { ProfileBase, Role, Scenario } from "./types.ts";
+import type { Role, Scenario } from "./types.ts";
 
 export type { ProfileBase, Role, Scenario } from "./types.ts";
 export { defineRole, defineScenario } from "./types.ts";
@@ -93,19 +93,3 @@ export const roleNames = (): string[] => registry.roleNames();
 export const profileNames = (): string[] => registry.profileNames();
 export const getScenario = (name: string): Scenario => registry.getScenario(name);
 export const getRole = (name: string): Role => registry.getRole(name);
-
-/** Whether a profile is a role (it has a result contract). */
-export const isRole = (p: ProfileBase): p is Role => "detailKind" in p;
-
-/**
- * The scenario or role with this name (getScenario, else getRole): children are still started
- * with `--scenario <role>` and subagent_spawn still takes `scenario`. Throws like today's
- * scenario lookup: `Unknown scenario "x" (known: <every profile>)`.
- *
- * @deprecated transitional bridge: removed by the profile/subagent tasks of 2027-01-north-kestrel
- */
-export function lookupProfile(name: string): Scenario | Role {
-  if (scenarioNames().includes(name)) return getScenario(name);
-  if (roleNames().includes(name)) return getRole(name);
-  throw new Error(`Unknown scenario "${name}" (known: ${known(profileNames())})`);
-}
