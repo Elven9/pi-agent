@@ -1,6 +1,6 @@
 # pi-agent
 
-My pi resources: extensions, skills, prompts and scenarios, as one pi package. Usage docs for
+My pi resources: extensions, skills, scenarios and roles, as one pi package. Usage docs for
 agents ship with it: `pi --pi-agent-docs [topic]` (`project`, `scenario`, `subagent`,
 `worktree`).
 
@@ -8,9 +8,9 @@ agents ship with it: `pi --pi-agent-docs [topic]` (`project`, `scenario`, `subag
 
 | Path | What |
 |---|---|
-| `skills/` | Skills: shared (`skills/<skill>/`), grouped (`skills/<group>/<skill>/`) and per scenario (`skills/<scenario>/<skill>/`) |
-| `prompts/` | Prompt templates |
-| `src/shared/` | Code several extensions use: scenarios, protocol, project context, worktrees |
+| `skills/` | Skills: shared (`skills/<skill>/`), grouped (`skills/<group>/<skill>/`) and per profile (`skills/<scenario or role>/<skill>/`) |
+| `prompts/` | Prompt templates (`/name` commands); none ship now |
+| `src/shared/` | Code several extensions use: scenarios and roles (`src/shared/profiles/`), protocol, project context, worktrees |
 | `src/scenario-profile/` | `--scenario <name>`: the scenario's system prompt, tools, skills and MCP servers; global rules in every session |
 | `src/project/` | `--project`: `project.yaml`, `AGENTS.md` files and justfile commands in the system prompt |
 | `src/worktree/` | Git worktrees (`worktree_*` tools, `/worktree`) |
@@ -43,7 +43,7 @@ The scenario profile, subagent and agent-docs extensions load from `dist/` (scen
 load from source.
 
 ```sh
-pi --scenario code-writer --project ./my-project   # see pi --pi-agent-docs
+pi --scenario code-lead --project ./my-project   # see pi --pi-agent-docs
 ```
 
 ## Configuration
@@ -85,15 +85,16 @@ Custom entries pi-agent writes (never model context), for readers such as the Go
 Subagent usage is also added to the leader as `usage` entries: when summing sessions, count a
 leader and not its children.
 
-## Adding a scenario or role
+## Adding a scenario or a role
 
 1. Write the prompt in `src/shared/profiles/prompts/<name>.md` (and optional rules in
    `rules/<name>.md`); only this profile's definition may import them.
 2. Create `src/shared/profiles/scenarios/<name>.ts` with `defineScenario({...})` (a top-level
    session) or `src/shared/profiles/roles/<name>.ts` with `defineRole({...})` (a subagent with a
    result contract), and register it in `src/shared/profiles/index.ts`.
-3. Put its skills in `skills/<name>/`, describe it in `src/agent-docs/docs/scenario.md`, and
-   run `npm run build`.
+3. Put its skills in `skills/<name>/` (a role's skills must be model-invoked). Describe a
+   scenario in `src/agent-docs/docs/scenario.md`; a role is listed in the subagent docs from its
+   `description`. Run `npm run build`.
 
 ## Updating pi
 
