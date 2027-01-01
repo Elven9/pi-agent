@@ -8,7 +8,7 @@ Split it into scenarios (top level) and roles (subagents), and ship two leaders 
 roles: a sculptor leader for designs and goals, a code leader for implementation.
 
 ## Done when
-- `pi --scenario sculptor-lead` and `pi --scenario code-lead` start, and `--scenario code-writer` is refused.
+- `pi --scenario sculptor-lead` and `pi --scenario code-lead` start, and `--scenario` with a role name is refused.
 - `subagent_spawn` takes `role` and refuses roles outside the leader's allowlist.
 - agent-core starts its jobs with a leader scenario.
 

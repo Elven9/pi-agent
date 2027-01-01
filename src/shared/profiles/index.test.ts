@@ -15,10 +15,10 @@ const role = (name: string, p: Partial<Role> = {}): Role => ({
   ...p,
 });
 
-test("registered: no scenarios yet; roles code-writer, the-sculptor and debugger", () => {
-  assert.deepEqual(scenarioNames(), []);
+test("registered: scenarios sculptor-lead and code-lead; roles code-writer, the-sculptor and debugger", () => {
+  assert.deepEqual(scenarioNames(), ["sculptor-lead", "code-lead"]);
   assert.deepEqual(roleNames(), ["code-writer", "the-sculptor", "debugger"]);
-  assert.deepEqual(profileNames(), ["code-writer", "the-sculptor", "debugger"]);
+  assert.deepEqual(profileNames(), ["sculptor-lead", "code-lead", "code-writer", "the-sculptor", "debugger"]);
 });
 
 test("getRole(\"code-writer\") has today's detailKind and schema; getScenario(\"code-writer\") throws with the role hint", () => {
@@ -27,7 +27,7 @@ test("getRole(\"code-writer\") has today's detailKind and schema; getScenario(\"
   assert.equal(writer.detailKind, "code-writer/v2");
   assert.deepEqual(Object.keys(writer.detailSchema.properties), ["filesChanged", "commits", "assumptions"]);
   assert.throws(() => getScenario("code-writer"), {
-    message: 'Unknown scenario "code-writer" (known: none). code-writer is a role: spawn it with subagent_spawn role: "code-writer"',
+    message: 'Unknown scenario "code-writer" (known: sculptor-lead, code-lead). code-writer is a role: spawn it with subagent_spawn role: "code-writer"',
   });
 });
 

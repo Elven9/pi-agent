@@ -7,8 +7,8 @@ This pi install has the pi-agent package. It adds a few flags on top of stock pi
 Print one with `pi --pi-agent-docs <topic>`:
 
 - `project`: give the agent a project's rules, commands, workflows and docs (`--project`).
-- `scenario`: run the agent in a fixed role, with its own prompt, tools and skills (`--scenario`).
-- `subagent`: delegate tasks to background agents that each run a scenario (`subagent_*` tools, `/agent`).
+- `scenario`: run a top-level session as a leader scenario, with its own prompt, tools and skills (`--scenario`).
+- `subagent`: delegate tasks to background agents that each run a role (`subagent_*` tools, `/agent`).
 - `worktree`: create git worktrees and confine a session to one (`worktree_*` tools, `/worktree`).
 
 ## Flags
@@ -25,8 +25,8 @@ Print one with `pi --pi-agent-docs <topic>`:
 
 ```sh
 pi --pi-agent-docs scenario                                   # pick a scenario
-pi -p --scenario code-writer --project ./my-project "Add a /healthz endpoint"
-pi -p --scenario the-sculptor "How should we cache session uploads?"
+pi -p --scenario code-lead --project ./my-project "Implement the design in plans/2027-01-north-kestrel"
+pi --scenario sculptor-lead --project ~/myplan                 # design with you, in the TUI
 ```
 
 - Use `-p` (print mode) when you call pi from a script or another agent.

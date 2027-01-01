@@ -1,6 +1,6 @@
 import { writeSync } from "node:fs";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { getRole, roleNames } from "../shared/profiles/index.ts";
+import { getRole, getScenario, roleNames, scenarioNames } from "../shared/profiles/index.ts";
 import overview from "./docs/overview.md";
 import project from "./docs/project.md";
 import scenario from "./docs/scenario.md";
@@ -13,19 +13,29 @@ const TOPICS: Record<string, () => string> = {
   overview: () => overview,
   project: () => project,
   scenario: () => `${scenario.trimEnd()}\n\n${scenarioTable()}`,
-  subagent: () => subagent,
+  subagent: () => `${subagent.trimEnd()}\n\n${roleTable()}`,
   worktree: () => worktree,
 };
 export const TOPIC_NAMES = Object.keys(TOPICS);
 
-/** Generated from the registry, so names, tools and detail kinds never drift from the code. */
+const codes = (names: readonly string[] | undefined) => (names?.length ? names.map((n) => `\`${n}\``).join(", ") : "none");
+
+/** Generated from the registry (scenarioNames), so names, tools and roles never drift from the code. */
 export function scenarioTable(): string {
-  // Roles for now (still started with --scenario); the leaders task of 2027-01-north-kestrel rewrites this table.
-  const rows = roleNames().map((name) => {
-    const s = getRole(name);
-    return `| \`${name}\` | ${s.tools.join(", ")} | \`${s.detailKind}\` |`;
+  const rows = scenarioNames().map((name) => {
+    const s = getScenario(name);
+    return `| \`${name}\` | ${s.tools.join(", ")} | ${codes(s.roles)} |`;
   });
-  return ["## Registered scenarios", "", "| Name | Built-in tools | detailKind |", "|---|---|---|", ...rows, ""].join("\n");
+  return ["## Registered scenarios", "", "| Name | Tools | Roles it may spawn |", "|---|---|---|", ...rows, ""].join("\n");
+}
+
+/** Generated from the registry (roleNames): what a leader may spawn and the detail each reports. */
+export function roleTable(): string {
+  const rows = roleNames().map((name) => {
+    const r = getRole(name);
+    return `| \`${name}\` | ${r.description} | \`${r.detailKind}\` |`;
+  });
+  return ["## Registered roles", "", "| Name | Description | detailKind |", "|---|---|---|", ...rows, ""].join("\n");
 }
 
 /**
@@ -81,7 +91,7 @@ const processIo: DocsIo = {
 /**
  * Agent docs (personal pi, package manifest). Registers `--pi-agent-docs [topic]`, so it is
  * listed in `pi --help` with a pointer to the docs. With the flag, prints the topic's Markdown
- * (src/agent-docs/docs/, scenario list generated from the registry) to stdout and exits 0
+ * (src/agent-docs/docs/, scenario and role tables generated from the registry) to stdout and exits 0
  * (unknown topic: exits 2), before any model, session or TUI starts.
  *
  * pi parses extension flags only after extensions load, so the flag is read from argv here, at

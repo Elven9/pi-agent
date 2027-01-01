@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { profileNames } from "../shared/profiles/index.ts";
+import { profileNames, roleNames } from "../shared/profiles/index.ts";
 import { isManualOnly, resolveSkills } from "./skill-layout.ts";
 
 /** Creates `files` (paths relative to a new temp dir) and returns the dir. */
@@ -157,8 +157,6 @@ test("resolveSkills without roles does not check for manual-only skills", async 
 
 test("the repo's skills folder is valid for every profile", async () => {
   const skillsDir = resolve(dirname(fileURLToPath(import.meta.url)), "../../skills");
-  // The manual-only check for role folders (options.roles = roleNames()) is off here until
-  // skills/the-sculptor/design-docs moves out: the leaders task of 2027-01-north-kestrel (step 1)
-  // switches it on.
-  for (const name of profileNames()) await resolveSkills(skillsDir, name, profileNames());
+  // With the manual-only check for role folders: no role folder holds a manual-only skill.
+  for (const name of profileNames()) await resolveSkills(skillsDir, name, profileNames(), undefined, { roles: roleNames() });
 });
