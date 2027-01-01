@@ -4,7 +4,8 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import agentDocs, { DOCS_FLAG, docsRequest, renderDocs, TOPIC_NAMES } from "./index.ts";
 import scenarioDoc from "./docs/scenario.md";
 import overviewDoc from "./docs/overview.md";
-import { roleNames } from "../shared/profiles/index.ts";
+import { getRole, roleNames, scenarioNames } from "../shared/profiles/index.ts";
+import subagentDoc from "./docs/subagent.md";
 
 function run(argv: string[]) {
   const flags: Array<{ name: string; description?: string }> = [];
@@ -26,7 +27,7 @@ test("docsRequest parses the flag like pi parses extension flags", () => {
 });
 
 test("without the flag: registers it (shown in pi --help) and does nothing else", () => {
-  const r = run(["--scenario", "code-writer"]);
+  const r = run(["--scenario", "code-lead"]);
   assert.equal(r.flags.length, 1);
   assert.equal(r.flags[0]!.name, DOCS_FLAG);
   for (const topic of TOPIC_NAMES.filter((t) => t !== "overview")) assert.match(r.flags[0]!.description!, new RegExp(topic));
@@ -50,9 +51,31 @@ test("unknown topic: error on stderr, exit 2", () => {
 test("scenario docs: every registered scenario is described and listed in the generated table", () => {
   const docs = renderDocs("scenario");
   assert.ok("text" in docs);
-  for (const name of roleNames()) {
+  assert.deepEqual(scenarioNames(), ["sculptor-lead", "code-lead"]);
+  for (const name of scenarioNames()) {
     assert.match(scenarioDoc, new RegExp(`^- \`${name}\`:`, "m"), `describe ${name} in docs/scenario.md`);
     assert.match(docs.text, new RegExp(`^\\| \`${name}\` \\|`, "m"));
+  }
+});
+
+test("scenario docs: the table has no detailKind column and no role rows; roles run only as subagents", () => {
+  const docs = renderDocs("scenario");
+  assert.ok("text" in docs);
+  assert.match(docs.text, /^\| Name \| Tools \| Roles it may spawn \|$/m);
+  assert.doesNotMatch(docs.text, /detailKind \|/);
+  for (const name of roleNames()) assert.doesNotMatch(docs.text, new RegExp(`^\\| \`${name}\` \\|`, "m"));
+  assert.match(scenarioDoc, /Roles .* run only as subagents/s);
+  assert.match(scenarioDoc, /pi --pi-agent-docs subagent/);
+});
+
+test("subagent docs: a generated table lists every role with its description and detailKind", () => {
+  const docs = renderDocs("subagent");
+  assert.ok("text" in docs);
+  assert.ok(docs.text.startsWith(subagentDoc.trimEnd()));
+  assert.match(docs.text, /^## Registered roles\n\n\| Name \| Description \| detailKind \|$/m);
+  for (const name of roleNames()) {
+    const r = getRole(name);
+    assert.ok(docs.text.includes(`| \`${name}\` | ${r.description} | \`${r.detailKind}\` |`), name);
   }
 });
 
