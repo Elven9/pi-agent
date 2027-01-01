@@ -6,7 +6,7 @@ import { detailErrors } from "./detail.ts";
 const writer = getRole("code-writer");
 
 test("detailErrors reports paths under /detail", () => {
-  assert.deepEqual(detailErrors(writer, { filesChanged: ["src/a.ts"] }), []);
+  assert.deepEqual(detailErrors(writer, { filesChanged: ["src/a.ts"], commits: [], assumptions: [] }), []);
   const errors = detailErrors(writer, { filesChanged: [1] });
   assert.ok(errors.length > 0 && errors.every((e) => e.startsWith("/detail")), errors.join("\n"));
 });

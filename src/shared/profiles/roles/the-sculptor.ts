@@ -7,9 +7,9 @@ const Option = Type.Object(
   {
     title: Type.String({ minLength: 1, maxLength: 120, description: "Short name of the option" }),
     summary: Type.String({ minLength: 1, description: "How it works, self-contained" }),
-    pros: Type.Array(Type.String({ minLength: 1 })),
-    cons: Type.Array(Type.String({ minLength: 1 })),
-    risks: Type.Array(Type.String({ minLength: 1 })),
+    pros: Type.Array(Type.String({ minLength: 1 }), { description: "What speaks for it, against the constraints" }),
+    cons: Type.Array(Type.String({ minLength: 1 }), { description: "What speaks against it" }),
+    risks: Type.Array(Type.String({ minLength: 1 }), { description: "What could go wrong if it is chosen" }),
     effort: Type.Optional(Type.String({ minLength: 1, description: "Rough effort, e.g. \"2 days\" or \"one component\"" })),
   },
   { additionalProperties: false },
@@ -23,14 +23,14 @@ const Decision = Type.Object(
   { additionalProperties: false },
 );
 
-/** Designs and refines solutions with the user in any area; reads and inspects, never writes code. */
+/** Designs solutions in any area for its leader; reads and inspects, never writes code. */
 export const theSculptor = defineRole({
   name: "the-sculptor",
   description: "Frames a design problem, weighs options against the facts and recommends one; writes design records only where told.",
-  detailKind: "the-sculptor/v2",
+  detailKind: "the-sculptor/v3",
   systemPrompt,
-  // write is for design records only; no edit, the role does not change code. No ask_user: a
-  // role has no user to ask.
+  // write is for design records only; no edit, the role does not change code. No ask_user and
+  // no suggestedSkills: a role has no user to answer dialogs or start skills.
   tools: ["codemode", "read", "bash", "write"],
   rules,
   detailSchema: Type.Object(
@@ -40,12 +40,11 @@ export const theSculptor = defineRole({
       options: Type.Array(Option, { description: "Options weighed; empty while the problem is still being framed" }),
       recommended: Type.Optional(Type.String({ minLength: 1, description: "Title of the recommended option, if any" })),
       decisions: Type.Array(Decision, { description: "What is settled" }),
-      assumptions: Type.Array(Type.String({ minLength: 1 }), { description: "Assumptions made instead of asking, to confirm" }),
+      assumptions: Type.Array(Type.String({ minLength: 1 }), { description: "Assumptions made instead of asking, for the leader to confirm" }),
       openQuestions: Type.Array(Type.String({ minLength: 1 }), { description: "Questions still to answer" }),
-      documentsWritten: Type.Array(Type.String({ minLength: 1 }), { description: "Paths or comment URLs of design records you wrote or updated" }),
-      suggestedSkills: Type.Optional(
-        Type.Array(Type.String({ minLength: 1 }), { description: "Skills (from your prompt) the user should start for the next step" }),
-      ),
+      documentsWritten: Type.Array(Type.String({ minLength: 1 }), {
+        description: "Paths or comment URLs of every design record you wrote or updated; [] if none",
+      }),
     },
     { additionalProperties: false },
   ),
