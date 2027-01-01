@@ -12,7 +12,7 @@ skills/<scenario>/<skill>/SKILL.md     scenario skill: loaded only for that scen
 
 `<group>` is listed in `SKILL_GROUPS` (`src/scenario-profile/skill-layout.ts`), e.g. `synology/`; prefix its
 skill names with the group (`synology-deploy`), since pi has no skill namespaces. `<scenario>` is
-a registered scenario name (`src/shared/scenarios/`). Any other top-level folder without a
+a registered profile name, scenario or role (`src/shared/profiles/`). Any other top-level folder without a
 `SKILL.md` fails the layout test, and skill folder names must be unique across shared, grouped and
 scenario skills. Files directly in `skills/`, `skills/<group>/` or `skills/<scenario>/` (like
 this README) are ignored.
