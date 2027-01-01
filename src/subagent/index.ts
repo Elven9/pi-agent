@@ -122,7 +122,7 @@ import { type AgentPage, AgentViewer, type PageAction, VIEWER_OVERLAY } from "./
 
 /**
  * Subagent extension. A leader session spawns one-shot task children,
- * each `pi --mode rpc [--scenario <name>]` in its own process (without one: a general pi agent); a child reports once with
+ * each `pi --mode rpc [--role <name>]` in its own process (without one: a general pi agent); a child reports once with
  * `send_to_leader`, and the result becomes a `subagent-result` custom message in the leader's
  * context. In a child (PI_AGENT_SUBAGENT=1) `send_to_leader` is registered (child.ts); a child
  * at depth 0 has nothing else, so it cannot spawn.
@@ -227,7 +227,7 @@ export function childCommand(env: NodeJS.ProcessEnv = process.env, argv: readonl
 }
 
 /**
- * CLI arguments of a child: RPC mode, the scenario, project, its model and thinking level
+ * CLI arguments of a child: RPC mode, its role (`--role`), project, its model and thinking level
  * (recorded, else the leader's current ones), its session folder and ID.
  */
 export function childArgs(
@@ -235,8 +235,8 @@ export function childArgs(
   leader: { model?: { provider: string; id: string }; thinking?: ThinkingLevel },
   leaderSessionFile: string | undefined,
 ): string[] {
-  // A scenario sets its own tools; a general child gets pi's defaults plus codemode (children are codemode-only, see registerChild).
-  const args = ["--mode", "rpc", ...(start.scenario !== undefined ? ["--scenario", start.scenario] : ["--tools", "+codemode"]), "--name", `subagent ${agentId(start.id)} (${scenarioLabel(start.scenario)})`];
+  // A role sets its own tools; a general child gets pi's defaults plus codemode (children are codemode-only, see registerChild).
+  const args = ["--mode", "rpc", ...(start.scenario !== undefined ? ["--role", start.scenario] : ["--tools", "+codemode"]), "--name", `subagent ${agentId(start.id)} (${scenarioLabel(start.scenario)})`];
   if (start.project) args.push("--project", start.project);
   const model = start.model ?? (leader.model && modelName(leader.model));
   if (model) args.push("--model", model);
@@ -266,7 +266,7 @@ export function residentChildArgs(
   revive?: { file: string },
 ): string[] {
   const name = `subagent ${agentId(start.id)} (${scenarioLabel(start.scenario)}${start.label ? `, ${start.label}` : ""})`;
-  const args = ["--mode", "rpc", ...(start.scenario !== undefined ? ["--scenario", start.scenario] : ["--tools", "+codemode"]), "--name", name];
+  const args = ["--mode", "rpc", ...(start.scenario !== undefined ? ["--role", start.scenario] : ["--tools", "+codemode"]), "--name", name];
   if (start.project) args.push("--project", start.project);
   const model = start.model ?? (leader.model && modelName(leader.model));
   if (model) args.push("--model", model);

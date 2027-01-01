@@ -420,7 +420,7 @@ test("childCommand and childArgs", () => {
   assert.throws(() => childCommand({ [SUBAGENT_COMMAND_ENV]: '"pi"' }), /JSON array/);
   const start: StartRecord = { id: 3, scenario: "debugger", kind: "task", task: "t", project: "/p", startedAt: 0, taskMessageId: "m" };
   assert.deepEqual(childArgs(start, { model: { provider: "anthropic", id: "claude-x" }, thinking: "low" }, "/sessions/x/leader.jsonl"), [
-    "--mode", "rpc", "--scenario", "debugger", "--name", "subagent a3 (debugger)",
+    "--mode", "rpc", "--role", "debugger", "--name", "subagent a3 (debugger)",
     "--project", "/p", "--model", "anthropic/claude-x", "--thinking", "low", "--session-dir", "/sessions/x/subagents",
   ]);
   // A recorded child session ID: the child opens (creates) its session with it.
@@ -433,7 +433,7 @@ test("childCommand and childArgs", () => {
     "--model", "openai/gpt-x", "--thinking", "high", "--no-session",
   ]);
   assert.deepEqual(childArgs({ ...start, project: undefined }, {}, undefined).slice(-1), ["--no-session"]);
-  // Without a scenario: no --scenario, a general pi agent.
+  // Without a role: no --role, a general pi agent.
   assert.deepEqual(childArgs({ ...start, scenario: undefined, project: undefined }, {}, undefined), [
     "--mode", "rpc", "--tools", "+codemode", "--name", "subagent a3 (general)", "--no-session",
   ]);

@@ -136,7 +136,7 @@ const RESIDENT: ResidentStartRecord = {
 
 test("a new resident child runs in RPC mode with its name, recorded model and thinking, in the subagents folder with its session ID", () => {
   assert.deepEqual(residentChildArgs(RESIDENT, { model: { provider: "openai", id: "gpt-x" }, thinking: "low" }, "/sessions/x/subagents"), [
-    "--mode", "rpc", "--scenario", "code-writer", "--name", "subagent a4 (code-writer, auth-reviewer)",
+    "--mode", "rpc", "--role", "code-writer", "--name", "subagent a4 (code-writer, auth-reviewer)",
     "--project", "/p", "--model", "anthropic/claude-x", "--thinking", "high",
     "--session-dir", "/sessions/x/subagents", "--session-id", "c-4",
   ]);

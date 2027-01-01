@@ -1,9 +1,9 @@
 import { createCodemodeExtension, type ExtensionAPI, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type, type TSchema } from "typebox";
 import { parentLinkFromEnv, sessionParentLink } from "../shared/parent-link.ts";
-import { ENTRY, SCENARIO_CHANNEL, type ScenarioSelected } from "../shared/protocol.ts";
+import { ENTRY, ROLE_CHANNEL, type RoleSelected } from "../shared/protocol.ts";
 import { detailErrors } from "../shared/profiles/detail.ts";
-import { isRole, lookupProfile, type Role, type Scenario } from "../shared/profiles/index.ts";
+import { getRole, isRole, type Role, type Scenario } from "../shared/profiles/index.ts";
 import { childDepth, type Depth, DEPTH_ENV, DEPTH_FLAG, DEPTH_SECTION, depthSection, parseDepth } from "./depth.ts";
 import { detailLines } from "./format.ts";
 import { type ResultBody, SEND_TO_LEADER, SUBAGENT_ID_ENV, SUBAGENT_KIND_ENV, SUBAGENT_LABEL_ENV } from "./protocol.ts";
@@ -105,8 +105,8 @@ const sent = <B>(body: B) => ({
  * (isMiddleAgent) also gets the task tools from index.ts, and its task's `send_to_leader` is
  * refused while `deps.running` lists tasks of its own. The leader
  * reads the result from the tool's `details.body` in the child's RPC event stream
- * (`tool_execution_end`). `detail` is checked against the scenario's detail schema when the
- * scenario is known (SCENARIO_CHANNEL from the scenario profile extension).
+ * (`tool_execution_end`). `detail` is checked against the role's detail schema when the
+ * role is known (ROLE_CHANNEL from the scenario profile extension, for the child's `--role`).
  *
  * Two kinds, by SUBAGENT_KIND_ENV: `resident` (long-lived, answers many leader messages, see
  * registerResident); anything else is a one-shot task (v1, unchanged).
@@ -132,14 +132,14 @@ export function registerChild(
   pi: ExtensionAPI,
   env: NodeJS.ProcessEnv = process.env,
   deps: {
-    /** Looks up the profile announced on SCENARIO_CHANNEL (tests inject; default: the registry). */
+    /** Looks up the role announced on ROLE_CHANNEL (tests inject; default: the registry's getRole). */
     scenario?: (name: string) => Scenario | Role;
     stderr?: (line: string) => void;
     /** A middle agent's own tasks without a result (`a2`): a task's send_to_leader is refused while any run. */
     running?: () => string[];
   } = {},
 ): { depth: () => Depth } {
-  const lookup = deps.scenario ?? lookupProfile;
+  const lookup = deps.scenario ?? getRole;
   const stderr = deps.stderr ?? ((line: string) => console.error(line));
   createCodemodeExtension({ mode: "only" })(pi);
   let scenario: Role | undefined;
@@ -153,10 +153,10 @@ export function registerChild(
       stderr(`[pi-agent] --${DEPTH_FLAG} ignored in a subagent (depth ${depth().value} from the parent)`);
     }
   });
-  pi.events.on(SCENARIO_CHANNEL, (data) => {
+  pi.events.on(ROLE_CHANNEL, (data) => {
     try {
       // A child runs a role (its detail contract and maxDepth); a scenario name gives neither.
-      const profile = lookup((data as ScenarioSelected).name);
+      const profile = lookup((data as RoleSelected).name);
       scenario = isRole(profile) ? profile : undefined;
     } catch {
       scenario = undefined;
