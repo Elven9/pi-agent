@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.23.0](https://github.com/Elven9/pi-agent/compare/v0.22.0...v0.23.0) (2027-01-01)
+
+
+### Features
+
+* **context-view:** show a subagent's role in /context ([3baac4a](https://github.com/Elven9/pi-agent/commit/3baac4a561a488bd74be715537582dcc4447f538))
+* **profiles:** add the code-lead scenario, replacing lead-code-writer ([e429385](https://github.com/Elven9/pi-agent/commit/e429385f75dec5b551b26c4bd83a1d4572e59586))
+* **profiles:** add the sculptor-lead scenario ([59168a1](https://github.com/Elven9/pi-agent/commit/59168a15507e131b702ae3fff335ebc56dcec72a))
+* **profiles:** bump role detail schemas for leaders ([f1ebfb3](https://github.com/Elven9/pi-agent/commit/f1ebfb33e687dbbd4bf066e99d2b6e2ca17800e5))
+* **profiles:** rewrite role prompts for a leader, not a user ([4de5437](https://github.com/Elven9/pi-agent/commit/4de5437fad8e03ef7f2d01b6d17b1e1dd1cedbc8))
+* **profiles:** split profiles into Scenario and Role types ([e4504e5](https://github.com/Elven9/pi-agent/commit/e4504e5c96aa1da35f149541b0f90d77585e9a1e))
+* **scenario-profile:** apply --role in subagents, refuse misplaced flags ([c65e062](https://github.com/Elven9/pi-agent/commit/c65e06249468c5b62608eacba61f2c8179c87a22))
+* **scenario-profile:** lay out skill folders per profile ([e3bf4f1](https://github.com/Elven9/pi-agent/commit/e3bf4f197ae019b30b72f03a6679b50d17aee997))
+* **session-setup:** add the pi-agent.role entry and role protocol names ([0068a81](https://github.com/Elven9/pi-agent/commit/0068a81cd39d522783b839a867397e23e376a1b0))
+* **skills:** add the shared goal-folder skill ([00ee5f2](https://github.com/Elven9/pi-agent/commit/00ee5f26578525cefec074bfc31cfd191a339486))
+* **subagent:** record the child's role as role, read old scenario ([b32cbb1](https://github.com/Elven9/pi-agent/commit/b32cbb1af9fad332869d2520dc1f4caaa3da2a57))
+* **subagent:** say role in the labels the leader and child read ([5c90092](https://github.com/Elven9/pi-agent/commit/5c90092188ef884b585eb4650d20b1a732cea167))
+* **subagent:** spawn subagents by role with a per-session allowlist ([2751800](https://github.com/Elven9/pi-agent/commit/2751800536257417c60586d78c792b02e01f9fc2))
+* **subagent:** start children with --role and read it from ROLE_CHANNEL ([4669697](https://github.com/Elven9/pi-agent/commit/466969773427d30f1bda4501f31037fe64496346))
+
 ## [0.22.0](https://github.com/Elven9/pi-agent/compare/v0.21.0...v0.22.0) (2026-12-31)
 
 
