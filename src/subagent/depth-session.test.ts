@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { fauxAssistantMessage, fauxText, fauxToolCall, getCurrentSystemPrompt, type Context } from "@earendil-works/pi-ai";
 import { type ExtensionAPI, type ExtensionFactory, SessionManager } from "@earendil-works/pi-coding-agent";
 import { makeSession as makeHarnessSession, type TestSessionOptions } from "../tool-ref/test-harness.ts";
-import { SCENARIO_CHANNEL } from "../shared/protocol.ts";
+import { ROLE_CHANNEL, SCENARIO_CHANNEL } from "../shared/protocol.ts";
 import { getRole, lookupProfile, type Role, type Scenario } from "../shared/profiles/index.ts";
 import { registerChild } from "./child.ts";
 import { DEPTH_ENTRY, depthSection } from "./depth.ts";
@@ -400,7 +400,7 @@ test("a subagent running a role with maxDepth 2: env 5 → 2, env 1 → 1", () =
   for (const [env, expected] of [["5", 2], ["1", 1]] as const) {
     const f = fakePi();
     const child = registerChild(f.pi, { PI_AGENT_DEPTH: env }, { scenario: lookupRole });
-    f.announce(SCENARIO_CHANNEL, { name: "preset" });
+    f.announce(ROLE_CHANNEL, { name: "preset" });
     assert.equal(child.depth().value, expected, env);
   }
 });
@@ -442,6 +442,6 @@ test("a subagent at depth ≥ 1 states its depth in its system prompt; one at de
   assert.equal(sectionAfterRun(zero), undefined);
   const clamped = fakePi();
   registerChild(clamped.pi, { PI_AGENT_DEPTH: "3" }, { scenario: (name) => ({ ...lookupRole(name), maxDepth: 0 }) });
-  clamped.announce(SCENARIO_CHANNEL, { name: "code-writer" });
+  clamped.announce(ROLE_CHANNEL, { name: "code-writer" });
   assert.equal(sectionAfterRun(clamped), undefined);
 });

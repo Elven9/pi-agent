@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ENTRY } from "./protocol.ts";
-import { decideSetup, projectKey, sameEntry, sessionProject, sessionScenario } from "./session-setup.ts";
+import { decideSetup, projectKey, sameEntry, sessionProject, sessionRole, sessionRoleEntry, sessionScenario } from "./session-setup.ts";
 
 const custom = (customType: string, data: unknown) => ({ type: "custom", customType, data });
 
@@ -21,6 +21,16 @@ test("sessionScenario / sessionProject: the last valid entry in the file, else u
   assert.equal(sessionProject([{ type: "custom_message", customType: ENTRY.project, data: local }]), undefined);
   assert.ok(sameEntry(local, { ...local }));
   assert.ok(!sameEntry(local, { ...local, source: { kind: "local", dir: "/q" } }));
+});
+
+test("sessionRole: the last pi-agent.role entry; an old subagent session's last pi-agent.scenario counts as its role", () => {
+  const old = [custom(ENTRY.scenario, { version: 1, name: "a" }), custom(ENTRY.scenario, { version: 1, name: "code-writer" })];
+  assert.equal(sessionRole(old), "code-writer");
+  assert.equal(sessionRoleEntry(old, false), undefined);
+  const both = [...old, custom(ENTRY.role, { version: 1, name: "debugger" }), custom(ENTRY.scenario, { version: 1, name: "x" })];
+  assert.equal(sessionRole(both), "debugger");
+  assert.equal(sessionRole([...both, custom(ENTRY.role, { version: 1, name: null })]), undefined);
+  assert.equal(sessionRole([]), undefined);
 });
 
 test("decideSetup: rules 1-3, resume/fork/reload use the record, /new the process, override", () => {

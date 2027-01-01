@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { makeSession, type TestSessionOptions } from "../tool-ref/test-harness.ts";
-import { SCENARIO_CHANNEL } from "../shared/protocol.ts";
+import { ROLE_CHANNEL } from "../shared/protocol.ts";
 import { getRole } from "../shared/profiles/index.ts";
 import subagent, { DEPTH_ZERO_SUBAGENT_ERROR, middleGraceMs, type SubagentOptions } from "./index.ts";
 import { ENTRY, MAX_RUNNING_TASKS_SUBAGENT, type StartRecord, SUBTREE_STATUS_KEY } from "./protocol.ts";
@@ -84,8 +84,8 @@ async function middleSession(
   return { ...made, children, starts, ui: r };
 }
 
-/** Announces a scenario at session start, as the scenario profile extension (loaded before subagent) does. */
-const announce = (name: string): ExtensionFactory => (pi) => void pi.on("session_start", () => pi.events.emit(SCENARIO_CHANNEL, { name }));
+/** Announces the child's role at session start, as the scenario profile extension (loaded before subagent) does. */
+const announce = (name: string): ExtensionFactory => (pi) => void pi.on("session_start", () => pi.events.emit(ROLE_CHANNEL, { name }));
 
 const call = (name: string, args: object, id: string) =>
   fauxAssistantMessage([fauxToolCall(name, args as Parameters<typeof fauxToolCall>[1], { id })], { stopReason: "toolUse" });

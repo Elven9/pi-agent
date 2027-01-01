@@ -2,8 +2,10 @@ import { getCurrentSystemMessage, getSystemMessageText } from "@earendil-works/p
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
   PROJECT_CHANNEL,
+  ROLE_CHANNEL,
   SCENARIO_CHANNEL,
   type ProjectAnnounced,
+  type RoleSelected,
   type ScenarioSelected,
 } from "../shared/protocol.ts";
 import { isBuiltinTool } from "../scenario-profile/profile.ts";
@@ -41,8 +43,8 @@ export function sessionSystemPrompt(branch: readonly BranchEntry[]): { text: str
  * In the interactive UI the command opens a scrollable panel (like /ref) with the prompt split
  * into its sections and syntax highlighted; other modes get the same as a plain notification.
  *
- * The scenario and project extensions announce themselves on SCENARIO_CHANNEL and
- * PROJECT_CHANNEL (pi's getFlag only reads an extension's own flags).
+ * The scenario and project extensions announce themselves on SCENARIO_CHANNEL (a subagent's
+ * role: ROLE_CHANNEL, shown as `role x`) and PROJECT_CHANNEL (pi's getFlag only reads an extension's own flags).
  *
  * The prompt comes from the session, where pi records what it sends (see sessionSystemPrompt),
  * so it is the model's prompt after any run and in resumed sessions. `ctx.getSystemPrompt()` is
@@ -53,10 +55,12 @@ export function sessionSystemPrompt(branch: readonly BranchEntry[]): { text: str
  */
 export default function contextView(pi: ExtensionAPI) {
   let scenario: string | undefined;
+  let role: string | undefined;
   let project: ProjectAnnounced = { block: "" };
 
   // Not reset at session_start: these extensions may announce before our session_start runs.
   pi.events.on(SCENARIO_CHANNEL, (data) => void (scenario = (data as ScenarioSelected).name));
+  pi.events.on(ROLE_CHANNEL, (data) => void (role = (data as RoleSelected).name));
   pi.events.on(PROJECT_CHANNEL, (data) => void (project = data as ProjectAnnounced));
 
   pi.registerCommand("context", {
@@ -66,6 +70,7 @@ export default function contextView(pi: ExtensionAPI) {
       const sent = sessionSystemPrompt(ctx.sessionManager.getBranch() as readonly BranchEntry[]);
       const view: ContextView = {
         scenario,
+        ...(role !== undefined && { role }),
         project: project.project,
         tools: pi.getActiveTools().map((name) => {
           const tool = all.get(name);

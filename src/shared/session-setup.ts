@@ -2,8 +2,8 @@ import { ENTRY } from "./protocol.ts";
 import type { Project } from "./project.ts";
 
 /**
- * The session's setup: the scenario and the project its system prompt was built with, recorded
- * as `pi-agent.scenario` and `pi-agent.project` custom entries (never model context). Like the
+ * The session's setup: the scenario (a subagent: the role) and the project its system prompt was
+ * built with, recorded as `pi-agent.scenario` (`pi-agent.role`) and `pi-agent.project` custom entries (never model context). Like the
  * tags, they belong to the whole file, not a branch: the last entry of each type in the file is
  * the session's. No entry (or one with `name: null`) means none was used, or the file predates
  * these entries.
@@ -21,6 +21,7 @@ import type { Project } from "./project.ts";
  */
 
 export const SCENARIO_ENTRY_VERSION = 1;
+export const ROLE_ENTRY_VERSION = 1;
 export const PROJECT_ENTRY_VERSION = 1;
 
 /**
@@ -41,6 +42,15 @@ export const ALLOW_SETUP_CHANGE_DESCRIPTION =
 /** `pi-agent.scenario`: the scenario (`--scenario`) the session runs with; `null`: none (after --allow-setup-change). */
 export interface ScenarioEntry {
   version: typeof SCENARIO_ENTRY_VERSION;
+  name: string | null;
+}
+
+/**
+ * `pi-agent.role`: the role (`--role`) a subagent session runs with; `null`: none (after
+ * --allow-setup-change). Written by subagents only; top-level sessions write ScenarioEntry.
+ */
+export interface RoleEntry {
+  version: typeof ROLE_ENTRY_VERSION;
   name: string | null;
 }
 
@@ -101,6 +111,21 @@ export function sessionScenario(entries: Iterable<unknown>): string | undefined 
   return sessionScenarioEntry(entries)?.name ?? undefined;
 }
 
+/**
+ * The last valid `pi-agent.role` entry. A subagent session from before roles (2027-01) has none:
+ * its last `pi-agent.scenario` entry counts as its role. Undefined when there is neither.
+ */
+export function sessionRoleEntry(entries: Iterable<unknown>, fallback = true): RoleEntry | undefined {
+  const list = [...entries];
+  const own = last<RoleEntry>(list, ENTRY.role, (d) => typeof d.name === "string" || d.name === null);
+  return own ?? (fallback ? sessionScenarioEntry(list) : undefined);
+}
+
+/** A subagent session's role name (see sessionRoleEntry); undefined when none is recorded. */
+export function sessionRole(entries: Iterable<unknown>): string | undefined {
+  return sessionRoleEntry(entries)?.name ?? undefined;
+}
+
 /** The last valid `pi-agent.project` entry; undefined when there is none. */
 export function sessionProjectEntry(entries: Iterable<unknown>): ProjectEntry | undefined {
   return last(
@@ -129,7 +154,7 @@ export type SetupDecision = { use: "current" } | { use: "recorded" } | { error: 
  * session's recorded one, or an error. Setups are compared by `key`; undefined is none.
  */
 export function decideSetup<T>(o: {
-  what: "scenario" | "project";
+  what: "scenario" | "role" | "project";
   reason: StartReason;
   recorded: T | undefined;
   current: T | undefined;

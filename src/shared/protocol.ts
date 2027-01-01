@@ -21,6 +21,23 @@ export interface ScenarioSelected {
 }
 
 /**
+ * Extension CLI flag selecting a subagent's role (`pi --role <name>`), accepted only in a
+ * subagent (PI_AGENT_SUBAGENT=1): the leader starts its child with it. Registered by the scenario
+ * profile extension, which announces the role on ROLE_CHANNEL.
+ */
+export const ROLE_FLAG = "role";
+
+/**
+ * `pi.events` channel: the scenario profile extension emits `RoleSelected` at every session start
+ * with a valid `--role` (the subagent child and context view listen).
+ */
+export const ROLE_CHANNEL = "pi-agent.role";
+
+export interface RoleSelected {
+  name: string;
+}
+
+/**
  * Project extension CLI flag: folder with `project.yaml` (`pi --project <dir>`) or a repository
  * pinned to a tag (`pi --project <repo-url>@<tag>[:<path>]`, see `parseProjectFlag` in
  * project-source.ts). Wins over the project entry in settings.json (`project`).
@@ -107,6 +124,8 @@ export const ENTRY = {
   sessionVersion: "pi-agent.session-version",
   /** `custom` entry with `ScenarioEntry` data (scenario-profile extension); the last one in the file is the session's scenario. */
   scenario: "pi-agent.scenario",
+  /** `custom` entry with `RoleEntry` data (scenario-profile extension, subagents only); the last one in the file is the session's role. */
+  role: "pi-agent.role",
   /** `custom` entry with `ProjectEntry` data (project extension); the last one in the file is the session's project. */
   project: "pi-agent.project",
   /** `custom` entry with `SkillLoadEntry` data (skill-loads extension), one per load of a skill. */

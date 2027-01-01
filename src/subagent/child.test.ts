@@ -4,7 +4,7 @@ import { fauxAssistantMessage, getCurrentSystemPrompt, type Context } from "@ear
 import { createCodemodeExtension, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { makeSession } from "../tool-ref/test-harness.ts";
 import subagent from "./index.ts";
-import { SCENARIO_CHANNEL } from "../shared/protocol.ts";
+import { ROLE_CHANNEL } from "../shared/protocol.ts";
 import { detailErrors } from "../shared/profiles/detail.ts";
 import { getRole } from "../shared/profiles/index.ts";
 import { RESIDENT_SECTION, residentSection } from "./child.ts";
@@ -105,7 +105,7 @@ test("send_to_leader: the body goes into details, and the run ends", async () =>
 test("send_to_leader: detail is checked against the scenario's schema and tagged with its detailKind", async () => {
   const f = fakePi();
   subagent(f.pi, { child: true });
-  f.announce(SCENARIO_CHANNEL, { name: "code-writer" });
+  f.announce(ROLE_CHANNEL, { name: "code-writer" });
   const scenario = getRole("code-writer");
   const tool = f.tools.get("send_to_leader");
   assert.ok(detailErrors(scenario, {}).length > 0, "test premise: {} is not a valid code-writer detail");
@@ -168,7 +168,7 @@ test("resident send_to_leader reply: the body goes into details, and the run end
 test("resident send_to_leader question: kind question with a valid detail tagged with its detailKind", async () => {
   const f = fakePi();
   subagent(f.pi, { child: true, env: RESIDENT });
-  f.announce(SCENARIO_CHANNEL, { name: "code-writer" });
+  f.announce(ROLE_CHANNEL, { name: "code-writer" });
   const detail = { filesChanged: ["a.ts"], commits: [], assumptions: [] };
   const r = await f.tools.get("send_to_leader").execute("c1", { kind: "question", text: "which file?", detail });
   assert.deepEqual(r.details.body, { kind: "question", text: "which file?", detail, detailKind: getRole("code-writer").detailKind });
@@ -178,7 +178,7 @@ test("resident send_to_leader question: kind question with a valid detail tagged
 test("resident send_to_leader: an invalid detail throws so the model fixes it and calls again", async () => {
   const f = fakePi();
   subagent(f.pi, { child: true, env: RESIDENT });
-  f.announce(SCENARIO_CHANNEL, { name: "code-writer" });
+  f.announce(ROLE_CHANNEL, { name: "code-writer" });
   assert.ok(detailErrors(getRole("code-writer"), {}).length > 0, "test premise: {} is not a valid code-writer detail");
   await assert.rejects(f.tools.get("send_to_leader").execute("c1", { kind: "reply", text: "t", detail: {} }), /Invalid detail:[\s\S]*call send_to_leader again/);
 });
@@ -186,7 +186,7 @@ test("resident send_to_leader: an invalid detail throws so the model fixes it an
 test("resident section: ID, label and scenario from the environment and the scenario announcement, then the detail schema", () => {
   const f = fakePi();
   subagent(f.pi, { child: true, env: { ...RESIDENT, PI_AGENT_SUBAGENT_LABEL: "auth-reviewer" } });
-  f.announce(SCENARIO_CHANNEL, { name: "code-writer" });
+  f.announce(ROLE_CHANNEL, { name: "code-writer" });
   const scenario = getRole("code-writer");
   const s = sectionAfterRun(f)!;
   assert.ok(s.startsWith("You are resident subagent a4 (auth-reviewer, scenario code-writer) working for a leader agent."), s);
