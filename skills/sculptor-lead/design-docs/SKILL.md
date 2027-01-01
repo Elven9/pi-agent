@@ -54,7 +54,7 @@ clear), then read its reference and follow it:
 
 | Layout      | Where the design lives                                          | Reference                  |
 | ----------- | --------------------------------------------------------------- | -------------------------- |
-| Design repo | A repo of its own; one folder per design, committed as it grows | `references/design-repo.md` |
+| Design repo | `plans/` of the project folder; one folder per design, committed as it grows | `references/design-repo.md` |
 | Issue       | Comments of a GitHub or Synology WorkPlus issue                 | `references/issue.md`       |
 
 Both hold the same content:

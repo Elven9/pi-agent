@@ -54,3 +54,12 @@ test("sculptor-lead's skills include design-docs and the shared goal-folder", as
   assert.ok(dirs.includes(join(SKILLS, "sculptor-lead", "design-docs")));
   assert.ok(dirs.includes(join(SKILLS, "goal-folder")));
 });
+
+test("design-docs' design-repo layout keeps designs only in plans/ of the project folder", async () => {
+  const ref = await readFile(join(SKILLS, "sculptor-lead/design-docs/references/design-repo.md"), "utf8");
+  assert.match(ref, /^plans\/\[<subfolder>\/\]<codename>\/$/m);
+  assert.ok(ref.includes("`fd -g design.md plans`"));
+  assert.ok(ref.includes("`git add plans/[<subfolder>/]<codename>/`"));
+  assert.doesNotMatch(ref, /^\[<subfolder>\/\]<codename>\/$/m);
+  assert.doesNotMatch(ref, /repo root|`git add <codename>\/`/);
+});
