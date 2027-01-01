@@ -23,26 +23,26 @@ test("a subagent with PI_AGENT_DEPTH missing, -1, 1.5 or abc has depth 0", () =>
   for (const env of [undefined, "-1", "1.5", "abc"]) assert.deepEqual(childDepth(env, undefined), { value: 0, source: "env" }, String(env));
 });
 
-test("a scenario preset is a ceiling for a subagent: env 5 with preset 2 → 2, env 1 with preset 2 → 1", () => {
-  assert.deepEqual(childDepth("5", 2), { value: 2, source: "scenario" });
+test("a role's maxDepth is a ceiling for a subagent: env 5 with maxDepth 2 → 2 (profile), env 1 with maxDepth 2 → 1", () => {
+  assert.deepEqual(childDepth("5", 2), { value: 2, source: "profile" });
   assert.deepEqual(childDepth("1", 2), { value: 1, source: "env" });
 });
 
 test("top level with no flag, entry or preset has the default depth 1", () => {
   assert.equal(DEFAULT_DEPTH, 1);
-  assert.deepEqual(topLevelDepth({ flag: undefined, lastEntry: undefined, scenarioPreset: undefined }), { value: 1, source: "default" });
+  assert.deepEqual(topLevelDepth({ flag: undefined, lastEntry: undefined, profilePreset: undefined }), { value: 1, source: "default" });
 });
 
-test("top-level precedence: flag over the last entry over the scenario preset", () => {
+test("top-level precedence: flag over the last entry over the profile preset (the scenario's depth)", () => {
   const lastEntry = { depth: 2, by: "command" as const, ts: 1 };
-  assert.deepEqual(topLevelDepth({ flag: "5", lastEntry, scenarioPreset: 4 }), { value: 5, source: "flag" });
-  assert.deepEqual(topLevelDepth({ flag: undefined, lastEntry, scenarioPreset: 4 }), { value: 2, source: "session" });
-  assert.deepEqual(topLevelDepth({ flag: undefined, lastEntry: undefined, scenarioPreset: 4 }), { value: 4, source: "scenario" });
+  assert.deepEqual(topLevelDepth({ flag: "5", lastEntry, profilePreset: 4 }), { value: 5, source: "flag" });
+  assert.deepEqual(topLevelDepth({ flag: undefined, lastEntry, profilePreset: 4 }), { value: 2, source: "session" });
+  assert.deepEqual(topLevelDepth({ flag: undefined, lastEntry: undefined, profilePreset: 4 }), { value: 4, source: "profile" });
 });
 
 test("an invalid --depth at the top level throws the flag error", () => {
   for (const flag of ["-1", "x", ""]) {
-    assert.throws(() => topLevelDepth({ flag, lastEntry: undefined, scenarioPreset: undefined }), { message: "--depth must be an integer ≥ 0" });
+    assert.throws(() => topLevelDepth({ flag, lastEntry: undefined, profilePreset: undefined }), { message: "--depth must be an integer ≥ 0" });
   }
 });
 
@@ -53,7 +53,7 @@ test("a child gets its parent's depth − 1, never below 0", () => {
 });
 
 test("--depth 3: child 2, grandchild 1, great-grandchild 0", () => {
-  const top = topLevelDepth({ flag: "3", lastEntry: undefined, scenarioPreset: undefined }).value;
+  const top = topLevelDepth({ flag: "3", lastEntry: undefined, profilePreset: undefined }).value;
   const chain = [top];
   for (let i = 0; i < 3; i++) chain.push(childDepth(String(depthForChild(chain.at(-1)!)), undefined).value);
   assert.deepEqual(chain, [3, 2, 1, 0]);

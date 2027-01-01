@@ -111,7 +111,7 @@ function fakeUi(answer = true) {
 
 /** Spawns resident a1 (code-writer) and lets its first turn end with `reply`. */
 async function spawnAndReply(s: Awaited<ReturnType<typeof makeSession>>, reply = "first reply", spawnArgs: object = {}) {
-  s.faux.setResponses([call("subagent_spawn", { kind: "resident", scenario: "code-writer", task: "review auth", ...spawnArgs }, "s1"), fauxAssistantMessage(fauxText("spawned"))]);
+  s.faux.setResponses([call("subagent_spawn", { kind: "resident", role: "code-writer", task: "review auth", ...spawnArgs }, "s1"), fauxAssistantMessage(fauxText("spawned"))]);
   await s.session.prompt("start a reviewer");
   s.faux.setResponses([fauxAssistantMessage(fauxText("got the reply"))]);
   turn(s.child(1), "reply", reply);
@@ -200,7 +200,7 @@ test("reportedUsage sums the leader's subagent usage entries of one agent per mo
 
 test("spawn resident: start and send #1 records, the task is the first prompt, the result names the resident", async () => {
   const s = await makeSession();
-  s.faux.setResponses([call("subagent_spawn", { kind: "resident", label: "auth-reviewer", scenario: "code-writer", task: "review auth" }, "s1"), fauxAssistantMessage(fauxText("ok"))]);
+  s.faux.setResponses([call("subagent_spawn", { kind: "resident", label: "auth-reviewer", role: "code-writer", task: "review auth" }, "s1"), fauxAssistantMessage(fauxText("ok"))]);
   await s.session.prompt("go");
   const [start] = custom(s.sessionManager, RESIDENT_ENTRY.start) as ResidentStartRecord[];
   assert.equal(start!.id, 1);
@@ -287,7 +287,7 @@ test("spawning a 31st resident fails with the cap error and records nothing", as
 
 test("a question names subagent_send a1; the answer reaches the idle resident as prompt", async () => {
   const s = await makeSession();
-  s.faux.setResponses([call("subagent_spawn", { kind: "resident", scenario: "code-writer", task: "review auth" }, "s1"), fauxAssistantMessage(fauxText("ok"))]);
+  s.faux.setResponses([call("subagent_spawn", { kind: "resident", role: "code-writer", task: "review auth" }, "s1"), fauxAssistantMessage(fauxText("ok"))]);
   await s.session.prompt("go");
   s.faux.setResponses([call("subagent_send", { id: "a1", message: "yes, include tests" }, "q1"), fauxAssistantMessage(fauxText("answered"))]);
   turn(s.child(1), "question", "Should I include the tests?");
@@ -439,7 +439,7 @@ test("subagent_list: alive residents and running tasks in spawn order, then the 
   const s = await makeSession();
   await spawnAndReply(s, "done", { label: "auth-reviewer" });
   s.faux.setResponses([
-    call("subagent_spawn", { scenario: "debugger", task: "one-off" }, "s2"),
+    call("subagent_spawn", { role: "debugger", task: "one-off" }, "s2"),
     call("subagent_spawn", { kind: "resident", task: "second" }, "s3"),
     call("subagent_list", {}, "l1"),
     fauxAssistantMessage(fauxText("ok")),

@@ -17,6 +17,9 @@ import { childPiArgs, subagentCommand } from "../../testdata/subagent-pi.mjs";
  * SubagentManager (or ResidentManager) as the extension does. Levels below start their children
  * through PI_AGENT_SUBAGENT_COMMAND and pick their steps by depth (FAUX_STEPS_BY_DEPTH). The
  * processes of one tree are found by a marker in their environment (Linux /proc).
+ *
+ * Only a role that lists roles leads (plan subagent): middle levels run the debugger role (it may
+ * spawn debugger tasks), started with `--role debugger` and the scenario profile extension.
  */
 
 const GRACE_MS = 2000;
@@ -52,10 +55,11 @@ async function until(check: () => boolean, ms: number) {
 
 type Step = { tool?: string; args?: Record<string, unknown>; text?: string };
 
-/** The top level's child: a real pi at `depth`, its tree's steps by depth, marked for treePids. */
-function treeChild(mark: string, depth: number, stepsByDepth: Record<number, Step[]>, env: Record<string, string> = {}) {
+/** The top level's child: a real pi at `depth` running `role`, its tree's steps by depth, marked for treePids. */
+function treeChild(mark: string, depth: number, stepsByDepth: Record<number, Step[]>, env: Record<string, string> = {}, role = "debugger") {
   const { args, options } = childPiArgs([], {
     subagent: true,
+    role,
     env: {
       PI_AGENT_DEPTH: String(depth),
       PI_AGENT_TEST_TREE: mark,
@@ -67,9 +71,9 @@ function treeChild(mark: string, depth: number, stepsByDepth: Record<number, Ste
   return new RpcChild(process.execPath, args, options);
 }
 
-/** A middle level: spawns one task, ends its turn waiting, and reports `summary` once woken by its result. */
+/** A middle level: spawns one debugger task, ends its turn waiting, and reports `summary` once woken by its result. */
 const middleSteps = (summary: string): Step[] => [
-  { tool: "subagent_spawn", args: { task: "the next level down" } },
+  { tool: "subagent_spawn", args: { role: "debugger", task: "the next level down" } },
   { text: "waiting for my subagent" },
   { tool: "send_to_leader", args: { status: "ok", summary } },
 ];
@@ -118,6 +122,34 @@ test("depth 3 tree (leader → a1 → a1's a1 → leaf): a1 waits, the leaf's re
     assert.ok(l.states.some((s) => s.startsWith("waiting")), l.states.join(" > "));
     assert.ok(l.states.includes("waiting 1/2"), `a1 reported its grandchild below: ${l.states.join(" > ")}`);
     // The leaf ended before a1's a1, which ended before a1 (a1 may not end while a task runs).
+    assert.ok(await until(() => treePids(mark).length === 0, 10_000), `left: ${treePids(mark).join(", ")}`);
+  } finally {
+    await l.manager.shutdown("test end");
+    for (const pid of treePids(mark)) process.kill(pid, "SIGKILL");
+  }
+});
+
+test("a real code-writer child at depth 2 has no subagent_spawn: its call fails, nothing starts below it, and it still reports", { skip: !hasProc, timeout: 90_000 }, async () => {
+  const mark = randomUUID();
+  const l = leader(() =>
+    treeChild(
+      mark,
+      2,
+      {
+        2: [{ tool: "subagent_spawn", args: { task: "below" } }, { tool: "send_to_leader", args: { status: "ok", summary: "did it myself" } }],
+        1: [{ tool: "send_to_leader", args: { status: "ok", summary: "should never run" } }],
+      },
+      {},
+      "code-writer",
+    ),
+  );
+  try {
+    l.manager.spawn(l.start);
+    assert.ok(await until(() => l.results.length > 0, 60_000), `no result; stderr: ${l.stderr()}`);
+    assert.equal(l.results[0]!.envelope.body.summary, "did it myself");
+    const spawnEnd = l.records.find((r) => r.type === "tool_execution_end" && r.toolName === "subagent_spawn");
+    assert.equal(spawnEnd?.isError, true, JSON.stringify(spawnEnd));
+    assert.ok(!l.states.some((s) => s.startsWith("waiting")), `it never led a task: ${l.states.join(" > ")}`);
     assert.ok(await until(() => treePids(mark).length === 0, 10_000), `left: ${treePids(mark).join(", ")}`);
   } finally {
     await l.manager.shutdown("test end");
