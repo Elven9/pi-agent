@@ -9,6 +9,8 @@ import { resolveSkills } from "./skill-layout.ts";
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const skillsDir = join(repo, "skills");
 const skillDir = join(skillsDir, "goal-folder");
+const exampleGoals = join(repo, "examples/project/goals");
+const exampleGoal = join(exampleGoals, "2027-01-leader-scenarios");
 
 const readSkill = () => readFile(join(skillDir, "SKILL.md"), "utf8");
 
@@ -84,3 +86,26 @@ function assertSectionsInOrder(text: string): void {
   const found = headings.filter((h) => sections.includes(h!));
   assert.deepEqual(found, sections);
 }
+
+test("the example GOAL.md follows the template", async () => {
+  const text = await readFile(join(exampleGoal, "GOAL.md"), "utf8");
+  const lines = text.split("\n");
+  assert.match(lines[0]!, /^# \S/);
+  assert.equal(lines[1], "");
+  assert.match(lines[2]!, /^- Status: (active|done|dropped)$/);
+  assert.deepEqual(
+    [...text.matchAll(/^## (.+)$/gm)].map((m) => m[1]),
+    ["Goal", "Done when", "Projects", "Decisions", "Open questions"],
+  );
+  assert.ok(text.includes("| Project | What this goal needs there | Design | Status |\n|---|---|---|---|\n"));
+});
+
+test("the example goal is indexed and links a design under plans/ by relative path", async () => {
+  const index = await readFile(join(exampleGoals, "README.md"), "utf8");
+  assert.ok(index.includes("| Goal | What | Status |"));
+  assert.ok(index.includes("(2027-01-leader-scenarios/GOAL.md)"));
+  const goal = await readFile(join(exampleGoal, "GOAL.md"), "utf8");
+  const link = /\]\((\.\.\/\.\.\/plans\/[^)]+)\)/.exec(goal);
+  assert.ok(link, "GOAL.md links ../../plans/…");
+  await readFile(resolve(exampleGoal, link[1]!), "utf8");
+});
