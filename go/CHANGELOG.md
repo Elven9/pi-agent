@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.6.0](https://github.com/Elven9/pi-agent/compare/go/v0.5.0...go/v0.6.0) (2027-01-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* **session-parser:** Subagent.Scenario is removed; use Subagent.Role, which holds the role from data.role or, in older records, data.scenario.
+
+### Features
+
+* **session-parser:** read the pi-agent.role entry of subagent sessions ([96d4136](https://github.com/Elven9/pi-agent/commit/96d41366b1632ad8801860105d0a8e6a2df05d0a))
+* **session-parser:** replace Subagent.Scenario with Subagent.Role ([a515bf0](https://github.com/Elven9/pi-agent/commit/a515bf060ec7e0ee2904fa2b850d80ffaf28f4b7))
+
 ## [0.5.0](https://github.com/Elven9/pi-agent/compare/go/v0.4.0...go/v0.5.0) (2026-12-09)
 
 
