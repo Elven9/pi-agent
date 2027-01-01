@@ -26,8 +26,10 @@ const (
 type Subagent struct {
 	// ID is the agent id, e.g. "a3".
 	ID string
-	// Scenario is empty for a general subagent (started without a scenario).
-	Scenario string
+	// Role is the role the subagent runs with: the start record's data.role, or data.scenario in
+	// records written before roles (a record with both uses role). Empty for a general subagent
+	// (started without a role).
+	Role string
 	// Kind is "task".
 	Kind    string
 	Task    string
@@ -62,7 +64,7 @@ type SubagentResult struct {
 	// Reason says why for killed ("user", "leader") and aborted ("leader_exit", "reload", ...).
 	Reason     *string
 	DetailKind *string
-	// Detail is the scenario's result detail; nil when there is none.
+	// Detail is the role's result detail; nil when there is none.
 	Detail  json.RawMessage
 	EndedAt time.Time
 	// ChildSessionFile is the subagent's own session file (not parsed here).
@@ -124,6 +126,7 @@ func (s *Session) Subagents() ([]Subagent, error) {
 func addStart(agents []Subagent, index map[string]int, e Entry) ([]Subagent, error) {
 	var d struct {
 		ID            *int    `json:"id"`
+		Role          *string `json:"role"`
 		Scenario      string  `json:"scenario"`
 		Kind          string  `json:"kind"`
 		Task          *string `json:"task"`
@@ -162,8 +165,12 @@ func addStart(agents []Subagent, index map[string]int, e Entry) ([]Subagent, err
 	if _, dup := index[id]; dup {
 		return nil, fmt.Errorf("second start of %s", id)
 	}
+	role := d.Scenario // written before roles
+	if d.Role != nil {
+		role = *d.Role
+	}
 	a := Subagent{
-		ID: id, Scenario: d.Scenario, Kind: d.Kind, Task: *d.Task, Project: d.Project, Model: d.Model, Thinking: d.Thinking,
+		ID: id, Role: role, Kind: d.Kind, Task: *d.Task, Project: d.Project, Model: d.Model, Thinking: d.Thinking,
 		StartedBy: startedBy, StartedAt: time.UnixMilli(*d.StartedAt).UTC(), TaskMessageID: d.TaskMessageID, EntryID: e.ID,
 		ChildSessionID: d.ChildSession,
 	}

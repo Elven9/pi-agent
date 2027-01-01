@@ -26,7 +26,7 @@ func TestSubagentsJoinStartsWithTheirResultsOnTheBranch(t *testing.T) {
 	}
 
 	a1 := agents[0]
-	if a1.Scenario != "code-writer" || a1.Kind != "task" || a1.Task != "t" || *a1.Project != "/p" || a1.StartedBy != "model" ||
+	if a1.Role != "code-writer" || a1.Kind != "task" || a1.Task != "t" || *a1.Project != "/p" || a1.StartedBy != "model" ||
 		a1.RestartOf != nil || a1.TaskMessageID != "msg_1" || a1.EntryID != "s1e" ||
 		a1.ChildSessionID == nil || *a1.ChildSessionID != "019a8b2c-0000-7000-8000-000000000001" || !a1.StartedAt.Equal(time.UnixMilli(1763275596000)) {
 		t.Errorf("a1 = %+v", a1)
@@ -64,14 +64,55 @@ func TestSubagentsUseAnEndRecordWhenNoResultWasDelivered(t *testing.T) {
 	}
 }
 
-func TestSubagentsStartedWithoutAScenarioHaveAnEmptyScenario(t *testing.T) {
+func TestSubagentsOfOldRecordsTakeTheirRoleFromTheScenario(t *testing.T) {
+	// testdata/subagents.jsonl was written before roles: its start records carry scenario.
+	s, err := ParseFile("testdata/subagents.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agents, err := s.Subagents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range agents {
+		if a.Role != "code-writer" {
+			t.Errorf("%s.Role = %q, want code-writer", a.ID, a.Role)
+		}
+	}
+}
+
+func TestSubagentsTakeTheirRoleFromTheRoleField(t *testing.T) {
+	s, err := ParseFile("testdata/subagents-role.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agents, err := s.Subagents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(agents) != 3 {
+		t.Fatalf("agents = %+v", agents)
+	}
+	if a1 := agents[0]; a1.Role != "code-writer" || a1.Result == nil || a1.Result.Status != SubagentOK {
+		t.Errorf("a1 = %+v", a1)
+	}
+	// a2's record has both fields: role wins.
+	if a2 := agents[1]; a2.Role != "reviewer" {
+		t.Errorf("a2.Role = %q, want reviewer", a2.Role)
+	}
+	if a3 := agents[2]; a3.Role != "" {
+		t.Errorf("a3.Role = %q, want empty (general)", a3.Role)
+	}
+}
+
+func TestSubagentsStartedWithoutARoleHaveAnEmptyRole(t *testing.T) {
 	agents, err := parseLines(t,
 		`{"type":"custom","customType":"subagent-start","id":"s","parentId":null,"timestamp":"2026-11-16T06:46:36Z","data":{"id":1,"kind":"task","task":"t","model":"anthropic/claude-x","thinking":"high","startedAt":1,"taskMessageId":"m"}}`,
 	).Subagents()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(agents) != 1 || agents[0].Scenario != "" || agents[0].Task != "t" ||
+	if len(agents) != 1 || agents[0].Role != "" || agents[0].Task != "t" ||
 		agents[0].Model == nil || *agents[0].Model != "anthropic/claude-x" || agents[0].Thinking == nil || *agents[0].Thinking != "high" {
 		t.Errorf("agents = %+v", agents)
 	}

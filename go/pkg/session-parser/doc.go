@@ -25,7 +25,8 @@
 //     with their script, its intent and the calls it made ([ToolCall.Codemode]).
 //   - [Session.Metrics]: the pi-agent.metrics totals and samples (timings, tools, turns,
 //     compactions, context peak, cache misses; tokens and cost only in version 1 entries).
-//   - [Session.Subagents]: subagents started, their session IDs and their results.
+//   - [Session.Subagents]: subagents started, their roles ([Subagent.Role]), session IDs and
+//     results.
 //   - [Session.Skills]: skills the prompt offers and the ones loaded (/skill:name, or a read of
 //     SKILL.md, also from codemode): from "pi-agent.skill-load" custom entries when the branch
 //     has them, else from the transcript.
