@@ -8,7 +8,7 @@ Print one with `pi --pi-agent-docs <topic>`:
 
 - `project`: give the agent a project's rules, commands, workflows and docs (`--project`).
 - `scenario`: run a top-level session as a leader scenario, with its own prompt, tools and skills (`--scenario`).
-- `subagent`: delegate tasks to background agents that each run a role (`subagent_*` tools, `/agent`).
+- `subagent`: delegate tasks to background agents that each run a role, or a general pi agent (`subagent_*` tools, `/agent`).
 - `worktree`: create git worktrees and confine a session to one (`worktree_*` tools, `/worktree`).
 
 ## Flags

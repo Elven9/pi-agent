@@ -1,6 +1,22 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseMessageRef, parseSubtreeReport, residentMessageId, SUBTREE_STATUS_KEY, subtreeReport, subtreeReportOf } from "./protocol.ts";
+import { parseMessageRef, parseSubtreeReport, recordedRole, residentMessageId, SUBTREE_STATUS_KEY, subtreeReport, subtreeReportOf } from "./protocol.ts";
+
+test("recordedRole: a record written now names its role in role", () => {
+  assert.equal(recordedRole({ role: "code-writer" }), "code-writer");
+});
+
+test("recordedRole: a record written before roles names it in scenario", () => {
+  assert.equal(recordedRole({ scenario: "debugger" }), "debugger");
+});
+
+test("recordedRole: a record with both uses role", () => {
+  assert.equal(recordedRole({ role: "code-writer", scenario: "debugger" }), "code-writer");
+});
+
+test("recordedRole: a record with neither is a general subagent", () => {
+  assert.equal(recordedRole({}), undefined);
+});
 
 test("parseMessageRef: an agent ID or an agent message ID, with or without the a, any case", () => {
   assert.deepEqual(parseMessageRef("a4"), { id: 4 });

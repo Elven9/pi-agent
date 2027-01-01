@@ -75,7 +75,7 @@ Custom entries pi-agent writes (never model context), for readers such as the Go
 
 | Entry | Content |
 |---|---|
-| `pi-agent.scenario`, `pi-agent.project` | The session's setup, appended when it changes; a recorded setup is enforced on later starts (`--allow-setup-change` to override) |
+| `pi-agent.scenario`, `pi-agent.role`, `pi-agent.project` | The session's setup, appended when it changes; a recorded setup is enforced on later starts (`--allow-setup-change` to override). `pi-agent.scenario` is written by top-level sessions, `pi-agent.role` by subagents (older subagent sessions recorded their role as `pi-agent.scenario`) |
 | `pi-agent.tags` | Whole tag list; the last entry wins |
 | `pi-agent.metrics` | Cumulative turns, model calls, tool calls, compactions, context peak (tokens and cost are summed from the session itself) |
 | `pi-agent.skill-load` | One per skill load |
@@ -84,6 +84,10 @@ Custom entries pi-agent writes (never model context), for readers such as the Go
 
 Subagent usage is also added to the leader as `usage` entries: when summing sessions, count a
 leader and not its children.
+
+A leader's subagent records (`subagent-start`, `subagent-resident-start`, result and message
+details) name the child's role in `role`; records written by pi-agent 0.22.0 and older say
+`scenario` and are still read as the role (files are never rewritten).
 
 ## Adding a scenario or a role
 

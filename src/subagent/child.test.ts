@@ -102,13 +102,12 @@ test("send_to_leader: the body goes into details, and the run ends", async () =>
   assert.equal(r.terminate, true);
 });
 
-test("send_to_leader: detail is checked against the scenario's schema and tagged with its detailKind", async () => {
+test("send_to_leader: detail is checked against the role's schema and tagged with its detailKind", async () => {
   const f = fakePi();
   subagent(f.pi, { child: true });
   f.announce(ROLE_CHANNEL, { name: "code-writer" });
-  const scenario = getRole("code-writer");
   const tool = f.tools.get("send_to_leader");
-  assert.ok(detailErrors(scenario, {}).length > 0, "test premise: {} is not a valid code-writer detail");
+  assert.ok(detailErrors(getRole("code-writer"), {}).length > 0, "test premise: {} is not a valid code-writer detail");
   await assert.rejects(tool.execute("c1", { status: "ok", summary: "s", detail: {} }), /Invalid detail:[\s\S]*call send_to_leader again/);
   const noDetail = await tool.execute("c2", { status: "error", summary: "could not" });
   assert.deepEqual(noDetail.details.body, { status: "error", summary: "could not" });
@@ -201,15 +200,15 @@ test("resident send_to_leader: an invalid detail throws so the model fixes it an
   await assert.rejects(f.tools.get("send_to_leader").execute("c1", { kind: "reply", text: "t", detail: {} }), /Invalid detail:[\s\S]*call send_to_leader again/);
 });
 
-test("resident section: ID, label and scenario from the environment and the scenario announcement, then the detail schema", () => {
+test("resident section: ID, label and role from the environment and the role announcement, then the detail schema", () => {
   const f = fakePi();
   subagent(f.pi, { child: true, env: { ...RESIDENT, PI_AGENT_SUBAGENT_LABEL: "auth-reviewer" } });
   f.announce(ROLE_CHANNEL, { name: "code-writer" });
-  const scenario = getRole("code-writer");
+  const role = getRole("code-writer");
   const s = sectionAfterRun(f)!;
-  assert.ok(s.startsWith("You are resident subagent a4 (auth-reviewer, scenario code-writer) working for a leader agent."), s);
-  assert.ok(s.includes(`(${scenario.detailKind})`));
-  assert.ok(s.endsWith("```json\n" + JSON.stringify(scenario.detailSchema, null, 2) + "\n```"));
+  assert.ok(s.startsWith("You are resident subagent a4 (auth-reviewer, role code-writer) working for a leader agent."), s);
+  assert.ok(s.includes(`(${role.detailKind})`));
+  assert.ok(s.endsWith("```json\n" + JSON.stringify(role.detailSchema, null, 2) + "\n```"));
 });
 
 test("resident section: the protocol text", () => {
@@ -225,11 +224,11 @@ test("resident section: the protocol text", () => {
   );
 });
 
-test("resident section: a missing label or scenario leaves no empty parentheses", () => {
-  const scenario = getRole("code-writer");
+test("resident section: a missing label or role leaves no empty parentheses", () => {
+  const role = getRole("code-writer");
   const first = (who: Parameters<typeof residentSection>[0]) => residentSection(who).split("\n")[0]!;
-  assert.match(first({ id: "a4", label: "auth-reviewer", scenario }), /^You are resident subagent a4 \(auth-reviewer, scenario code-writer\) working/);
-  assert.match(first({ id: "a4", scenario }), /^You are resident subagent a4 \(scenario code-writer\) working/);
+  assert.match(first({ id: "a4", label: "auth-reviewer", role }), /^You are resident subagent a4 \(auth-reviewer, role code-writer\) working/);
+  assert.match(first({ id: "a4", role }), /^You are resident subagent a4 \(role code-writer\) working/);
   assert.match(first({ id: "a4", label: "auth-reviewer" }), /^You are resident subagent a4 \(auth-reviewer\) working/);
   assert.match(first({ id: "a4" }), /^You are resident subagent a4 working/);
   for (const who of [{ id: "a4" }, { id: "a4", label: "" }, {}]) assert.doesNotMatch(residentSection(who), /\(\s*,?\s*\)/);

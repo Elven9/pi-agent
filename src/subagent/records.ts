@@ -1,5 +1,5 @@
 import { ENTRY as SHARED_ENTRY } from "../shared/protocol.ts";
-import { ENTRY, type EndRecord, type ResultDetails, type StartRecord, agentId, messageId } from "./protocol.ts";
+import { ENTRY, type EndRecord, type ResultDetails, type StartRecord, agentId, messageId, recordedRole, withRole } from "./protocol.ts";
 import { findChildSessionFile, residentStartId, residentStartOf } from "./resident-records.ts";
 
 /** The parts of a session entry the index reads (pi's `SessionEntry` is structurally wider). */
@@ -145,7 +145,7 @@ export function baseDetails(start: StartRecord): Omit<ResultDetails, "endedAt" |
   return {
     agentId: agentId(start.id),
     resultId: agentId(start.id),
-    ...(start.scenario !== undefined && { scenario: start.scenario }),
+    ...withRole(recordedRole(start)),
     kind: "task",
     task: start.task,
     ...(start.project !== undefined && { project: start.project }),

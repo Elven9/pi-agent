@@ -140,6 +140,7 @@ test("code-lead session: role the-sculptor fails with the allowlist error; leavi
   assert.deepEqual(s.results()[0], ['Role "the-sculptor" is not spawnable here. Spawnable: code-writer, debugger (or leave role out for a general agent)', true]);
   assert.match(s.results()[1]![0], /^Started subagent a1 \(general\)/);
   assert.equal(s.starts.length, 1);
+  assert.equal("role" in s.starts[0]!, false);
   assert.equal("scenario" in s.starts[0]!, false);
   s.session.dispose();
 });
@@ -159,7 +160,7 @@ test("code-lead session: depth 1; its code-writer children get depth 0 and canno
   s.faux.setResponses([call("subagent_spawn", { role: "code-writer", task: "implement" }, "s1"), fauxAssistantMessage(fauxText("ok"))]);
   await s.session.prompt("go");
   const start = s.starts[0]!;
-  assert.deepEqual([start.scenario, start.depth], ["code-writer", 0]);
+  assert.deepEqual([start.role, start.depth], ["code-writer", 0]);
   const child = fakeChild(taskChildEnv(start, "lead-1", {}));
   child.start("code-writer");
   assert.deepEqual([...child.tools.keys()], ["codemode", "send_to_leader"]);
@@ -171,7 +172,7 @@ test("top-level session without a scenario: every registered role is spawnable",
   assert.deepEqual(s.tools.get("subagent_spawn").parameters.properties.role.enum, roleNames());
   s.faux.setResponses([...roleNames().map((r, i) => call("subagent_spawn", { role: r, task: "t" }, `s${i}`)), fauxAssistantMessage(fauxText("ok"))]);
   await s.session.prompt("go");
-  assert.deepEqual(s.starts.map((st) => st.scenario), roleNames());
+  assert.deepEqual(s.starts.map((st) => st.role), roleNames());
   s.session.dispose();
 });
 
@@ -277,7 +278,7 @@ test("/agent restart by the user restarts a role outside the allowlist", async (
   const s = await sculptorTaskInCodeLead();
   await s.session.prompt("/agent restart a1");
   assert.equal(s.notified.at(-1), "Restarted a1 as a2 (the-sculptor).");
-  assert.deepEqual(s.starts.map((st) => [st.scenario, st.startedBy]), [["the-sculptor", "user"]]);
+  assert.deepEqual(s.starts.map((st) => [st.role, st.startedBy]), [["the-sculptor", "user"]]);
   assert.ok(childArgs(s.starts[0]!, {}, undefined).join(" ").includes("--role the-sculptor"));
   s.session.dispose();
 });
@@ -287,7 +288,7 @@ test("subagent_restart by the model skips the allowlist: the recorded role was a
   s.faux.setResponses([call("subagent_restart", { id: "a1" }, "r1"), fauxAssistantMessage(fauxText("ok"))]);
   await s.session.prompt("again");
   assert.deepEqual(s.results().at(-1), ["Restarted a1 as a2 (the-sculptor).", false]);
-  assert.equal(s.starts[0]!.scenario, "the-sculptor");
+  assert.equal(s.starts[0]!.role, "the-sculptor");
   s.session.dispose();
 });
 
@@ -318,7 +319,7 @@ test("a resident running a role outside the allowlist revives with it", async ()
   );
   s.faux.setResponses([call("subagent_send", { id: "a1", message: "go on" }, "m1"), fauxAssistantMessage(fauxText("sent"))]);
   await s.session.prompt("continue");
-  assert.equal(s.residentStarts.at(-1)?.scenario, "the-sculptor");
+  assert.equal(s.residentStarts.at(-1)?.role, "the-sculptor");
   const recorded = s.sessionManager.getEntries().filter((e: any) => e.customType === RESIDENT_ENTRY.start);
   assert.equal(recorded.length, 1, "revived, not spawned again");
   s.session.dispose();

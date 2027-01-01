@@ -55,7 +55,7 @@ import {
   resultHeader,
   resultPage,
   residentPage,
-  scenarioLabel,
+  roleLabel,
   statusLabel,
   statusText,
   taskPrompt,
@@ -70,6 +70,7 @@ import {
   type MessageDetails,
   messageId,
   parseAgentId,
+  recordedRole,
   parseMessageRef,
   RESIDENT_ENTRY,
   RESIDENT_IDLE_MS,
@@ -93,6 +94,7 @@ import {
   TOOL,
   UI_KEY,
   USAGE_KIND,
+  withRole,
 } from "./protocol.ts";
 import {
   childSessionFiles,
@@ -279,7 +281,8 @@ export function childArgs(
   leaderSessionFile: string | undefined,
 ): string[] {
   // A role sets its own tools; a general child gets pi's defaults plus codemode (children are codemode-only, see registerChild).
-  const args = ["--mode", "rpc", ...(start.scenario !== undefined ? ["--role", start.scenario] : ["--tools", "+codemode"]), "--name", `subagent ${agentId(start.id)} (${scenarioLabel(start.scenario)})`];
+  const role = recordedRole(start);
+  const args = ["--mode", "rpc", ...(role !== undefined ? ["--role", role] : ["--tools", "+codemode"]), "--name", `subagent ${agentId(start.id)} (${roleLabel(role)})`];
   if (start.project) args.push("--project", start.project);
   const model = start.model ?? (leader.model && modelName(leader.model));
   if (model) args.push("--model", model);
@@ -308,8 +311,9 @@ export function residentChildArgs(
   subagentsDir: string,
   revive?: { file: string },
 ): string[] {
-  const name = `subagent ${agentId(start.id)} (${scenarioLabel(start.scenario)}${start.label ? `, ${start.label}` : ""})`;
-  const args = ["--mode", "rpc", ...(start.scenario !== undefined ? ["--role", start.scenario] : ["--tools", "+codemode"]), "--name", name];
+  const role = recordedRole(start);
+  const name = `subagent ${agentId(start.id)} (${roleLabel(role)}${start.label ? `, ${start.label}` : ""})`;
+  const args = ["--mode", "rpc", ...(role !== undefined ? ["--role", role] : ["--tools", "+codemode"]), "--name", name];
   if (start.project) args.push("--project", start.project);
   const model = start.model ?? (leader.model && modelName(leader.model));
   if (model) args.push("--model", model);
@@ -620,7 +624,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
   const waitingViews = (): LiveView[] =>
     inbox.flatMap((i) => ("result" in i ? [i.result] : [])).map((r) => ({
       id: r.agentId,
-      scenario: scenarioLabel(r.scenario),
+      role: roleLabel(recordedRole(r)),
       state: "waiting",
       task: r.task,
       startedAt: r.startedAt,
@@ -699,7 +703,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
 
   const manager = new SubagentManager({
     startChild: (start) => startChild(start, ctx!),
-    prompt: (start) => taskPrompt(agentId(start.id), start.task, roleOf(start.scenario)),
+    prompt: (start) => taskPrompt(agentId(start.id), start.task, roleOf(recordedRole(start))),
     onResult: (result) => {
       // A kill is already known to whoever did it: recorded without starting a turn.
       inbox.push({ result, wake: result.envelope.body.status !== "killed" });
@@ -744,7 +748,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
     agentId: agentId(start.id),
     messageId: residentMessageId(start.id, n),
     n,
-    ...(start.scenario !== undefined && { scenario: start.scenario }),
+    ...withRole(recordedRole(start)),
     ...(start.label !== undefined && { label: start.label }),
     ts: now(),
   });
@@ -786,7 +790,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
   /** Records and starts a resident; its first message is recorded as send #1 (`prompt`). */
   const spawnResident = (
     c: ExtensionContext,
-    spec: { scenario?: string; task: string; label?: string; project?: string; cwd?: string; model?: string; thinking?: ThinkingLevel },
+    spec: { role?: string; task: string; label?: string; project?: string; cwd?: string; model?: string; thinking?: ThinkingLevel },
   ): number => {
     ctx = c;
     const id = nextId++;
@@ -795,14 +799,14 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
     const start: ResidentStartRecord = {
       id,
       kind: "resident",
-      ...(spec.scenario !== undefined && { scenario: spec.scenario }),
+      ...withRole(spec.role),
       ...(spec.label !== undefined && { label: spec.label }),
       ...(spec.project && { project: spec.project }),
       ...(model && { model }),
       ...(thinking && { thinking }),
       startedAt: now(),
       // Fixed at spawn: a revive runs at this depth whatever /depth says by then. A general child never spawns.
-      depth: spec.scenario === undefined ? 0 : depthForChild(depth.value),
+      depth: spec.role === undefined ? 0 : depthForChild(depth.value),
       childSessionId: newSessionId(now()),
       leaderSessionId: leaderSessionId(c),
       cwd: spec.cwd ?? defaultChildCwd(c),
@@ -868,7 +872,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
       {
         id: agentId(n),
         ...(s.label !== undefined && { label: s.label }),
-        ...(s.scenario !== undefined && { scenario: s.scenario }),
+        ...withRole(recordedRole(s)),
         state: residentStateText(n, r),
         ...(s.model !== undefined && { model: s.model }),
         ...(s.thinking !== undefined && { thinking: s.thinking }),
@@ -912,7 +916,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
   /** Records and starts a child. */
   const spawn = (
     c: ExtensionContext,
-    spec: { scenario?: string; task: string; project?: string; cwd?: string; model?: string; thinking?: ThinkingLevel; restartOf?: number },
+    spec: { role?: string; task: string; project?: string; cwd?: string; model?: string; thinking?: ThinkingLevel; restartOf?: number },
     startedBy: StartedBy,
   ): number => {
     ctx = c;
@@ -922,7 +926,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
     const thinking = spec.thinking ?? c.thinkingLevel;
     const start: StartRecord = {
       id,
-      ...(spec.scenario !== undefined && { scenario: spec.scenario }),
+      ...withRole(spec.role),
       kind: "task",
       task: spec.task,
       ...(spec.project && { project: spec.project }),
@@ -931,7 +935,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
       ...(thinking && { thinking }),
       startedAt: now(),
       // A general child never spawns (it has no allowlist of its own), whatever this session's depth.
-      depth: spec.scenario === undefined ? 0 : depthForChild(spawnDepth()),
+      depth: spec.role === undefined ? 0 : depthForChild(spawnDepth()),
       ...(spec.restartOf !== undefined && { restartOf: spec.restartOf }),
       ...(startedBy === "user" && { startedBy }),
       taskMessageId: messageId(now()),
@@ -944,7 +948,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
     if (startedBy === "user") {
       const content = userStartContent({
         id: agentId(id),
-        ...(start.scenario !== undefined && { scenario: start.scenario }),
+        ...withRole(recordedRole(start)),
         task: start.task,
         ...(start.restartOf !== undefined && { restartOf: agentId(start.restartOf) }),
       });
@@ -962,11 +966,12 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
     if (!recorded) throw new Error(`${agentId(id)}: no such subagent on this branch`);
     const s = recorded.start;
     // The recorded role was allowed at spawn: no allowlist check, only that it still exists.
-    if (s.scenario !== undefined && !registry.roleNames().includes(s.scenario)) throw new Error(unknownRoleError(s.scenario, registry.roleNames()));
+    const role = recordedRole(s);
+    if (role !== undefined && !registry.roleNames().includes(role)) throw new Error(unknownRoleError(role, registry.roleNames()));
     const next = spawn(
       c,
       {
-        ...(s.scenario !== undefined && { scenario: s.scenario }),
+        ...withRole(role),
         task: s.task,
         ...(s.project && { project: s.project }),
         ...(s.cwd && { cwd: s.cwd }),
@@ -976,7 +981,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
       },
       by,
     );
-    return `Restarted ${agentId(id)} as ${agentId(next)} (${scenarioLabel(s.scenario)}).`;
+    return `Restarted ${agentId(id)} as ${agentId(next)} (${roleLabel(role)}).`;
   };
 
   const kill = async (id: number, by: "user" | "leader", c: ExtensionContext): Promise<string> => {
@@ -1288,9 +1293,8 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
         if (params.model !== undefined) checkModel(params.model, [...(c.model ? [c.model] : []), ...c.modelRegistry.getAvailable()]);
         // Absolute in the record, so a restart or revive runs in the same folder.
         if (params.cwd !== undefined) params = { ...params, cwd: resolveChildCwd(params.cwd, defaultChildCwd(c)) };
-        // The record keeps its `scenario` field name for the role (plan records renames it).
         const { kind: _kind, label: _label, role, ...rest } = params;
-        const spec = { ...rest, ...(role !== undefined && { scenario: role }) };
+        const spec = { ...rest, ...withRole(role) };
         if (resident) {
           // Checked before anything is recorded (the manager checks again).
           if (residents.count() >= MAX_RESIDENTS) throw new Error(`resident cap reached (${MAX_RESIDENTS}): kill a resident first`);
@@ -1299,7 +1303,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
         }
         const id = spawn(c, spec, "model");
         return text(
-          `Started subagent ${agentId(id)} (${scenarioLabel(role)}${params.model ? `, ${params.model}` : ""}${params.thinking ? `, thinking ${params.thinking}` : ""}). Its result arrives later as a [subagent ${agentId(id)}] message and starts a new turn; ` +
+          `Started subagent ${agentId(id)} (${roleLabel(role)}${params.model ? `, ${params.model}` : ""}${params.thinking ? `, thinking ${params.thinking}` : ""}). Its result arrives later as a [subagent ${agentId(id)}] message and starts a new turn; ` +
             "do not wait or poll: continue with other work or end your turn.",
         );
       },
@@ -1337,7 +1341,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
     top?.registerTool({
       name: TOOL.restart,
       label: "Subagent: restart",
-      description: "Start a finished subagent's task again in a fresh subagent (same scenario, task, project and cwd; new ID). Tasks only.",
+      description: "Start a finished subagent's task again in a fresh subagent (same role, task, project and cwd; new ID). Tasks only.",
       parameters: Type.Object({ id: ID }),
       async execute(_id, params: { id: string }, _signal, _update, c) {
         checkCanSpawn();
@@ -1377,7 +1381,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
           const r = idx.get(n);
           if (!r) return `${agentId(n)}: no such subagent on this branch`;
           const result = resultOf(n, r);
-          if (!result) return `${agentId(n)} (${scenarioLabel(r.start.scenario)}): no result recorded`;
+          if (!result) return `${agentId(n)} (${roleLabel(recordedRole(r.start))}): no result recorded`;
           const text = formatGet(result, params);
           return r.result || r.end ? text : `${text}\n(not delivered yet: it also arrives as a [subagent ${agentId(n)}] message when you are idle)`;
         });
@@ -1456,8 +1460,8 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
       name: TOOL.list,
       label: "Subagent: list",
       description: middle
-        ? "List your running subagents: ID, scenario, state."
-        : "List the alive resident subagents and the running tasks: ID, label, scenario, state, messages, cost.",
+        ? "List your running subagents: ID, role, state."
+        : "List the alive resident subagents and the running tasks: ID, label, role, state, messages, cost.",
       parameters: Type.Object({}),
       annotations: { readOnlyHint: true },
       async execute(_id, _params, _signal, _update, c) {
@@ -1472,7 +1476,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
             kind: "resident",
             id: v.id,
             ...(v.label !== undefined && { label: v.label }),
-            scenario: v.scenario,
+            role: v.role,
             state: v.state,
             since: stateSince(v, r),
             messages: shown.length,
@@ -1481,7 +1485,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
           }]);
         }
         for (const v of manager.views()) {
-          rows.push([parseAgentId(v.id)!, { kind: "task", id: v.id, scenario: v.scenario, state: v.state, since: v.startedAt, ...(v.report && { report: v.report }) }]);
+          rows.push([parseAgentId(v.id)!, { kind: "task", id: v.id, role: v.role, state: v.state, since: v.startedAt, ...(v.report && { report: v.report }) }]);
         }
         rows.sort(([a], [b]) => a - b);
         const listed = listText(rows.map(([, item]) => item), residents.count(), MAX_RESIDENTS, now());
@@ -1545,7 +1549,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
       const title = r?.result || r?.end ? resultHeader(result) : `${resultHeader(result)} · not delivered yet`;
       return { title, ...resultPage(result), live: false };
     }
-    if (r) return { title: `${agentId(id)} · ${scenarioLabel(r.start.scenario)}`, ...noResultPage(r.start.task), live: false };
+    if (r) return { title: `${agentId(id)} · ${roleLabel(recordedRole(r.start))}`, ...noResultPage(r.start.task), live: false };
     return { title: agentId(id), lines: ["no such subagent on this branch"], live: false };
   };
 

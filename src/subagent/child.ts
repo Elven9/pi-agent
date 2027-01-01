@@ -52,21 +52,21 @@ export interface ResidentReplyBody {
 /** Name of the resident's system prompt section (`systemPromptOptions.sections`). */
 export const RESIDENT_SECTION = "pi-agent-resident";
 
-/** Who a resident is, as its leader set it in the environment and the scenario profile announced it. */
+/** Who a resident is, as its leader set it in the environment and the profile extension announced its role. */
 export interface ResidentIdentity {
   id?: string;
   label?: string;
-  scenario?: Role;
+  role?: Role;
 }
 
 /**
- * The resident protocol section. Without a label or scenario that part is left out, so the first
- * line never has empty parentheses: `a4 (reviewer, scenario code-writer)`, `a4 (scenario
- * code-writer)`, `a4 (reviewer)` or `a4`. With a scenario its detail schema follows, shown as in
+ * The resident protocol section. Without a label or role that part is left out, so the first
+ * line never has empty parentheses: `a4 (reviewer, role code-writer)`, `a4 (role
+ * code-writer)`, `a4 (reviewer)` or `a4`. With a role its detail schema follows, shown as in
  * the task prompt (detailLines).
  */
 export function residentSection(who: ResidentIdentity): string {
-  const parts = [...(who.label ? [who.label] : []), ...(who.scenario ? [`scenario ${who.scenario.name}`] : [])];
+  const parts = [...(who.label ? [who.label] : []), ...(who.role ? [`role ${who.role.name}`] : [])];
   const name = [who.id ? `resident subagent ${who.id}` : "a resident subagent", ...(parts.length ? [`(${parts.join(", ")})`] : [])].join(" ");
   const lines = [
     `You are ${name} working for a leader agent. You stay alive across many messages; your conversation is kept between them.`,
@@ -75,7 +75,7 @@ export function residentSection(who: ResidentIdentity): string {
     "- Keep text short; put structured results in detail.",
     "- You cannot reach the user.",
   ];
-  if (who.scenario) lines.push(...detailLines(who.scenario));
+  if (who.role) lines.push(...detailLines(who.role));
   return lines.join("\n");
 }
 
@@ -229,7 +229,7 @@ function registerResident(pi: ExtensionAPI, env: NodeJS.ProcessEnv, role: () => 
     event.systemPromptOptions.sections[RESIDENT_SECTION] = residentSection({
       id: env[SUBAGENT_ID_ENV] || undefined,
       label: env[SUBAGENT_LABEL_ENV] || undefined,
-      scenario: role(),
+      role: role(),
     });
   });
   pi.registerTool({

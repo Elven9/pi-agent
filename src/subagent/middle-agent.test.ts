@@ -170,7 +170,7 @@ test("a debugger task at depth 1 can spawn debugger tasks only; another role fai
   ]);
   await s.session.prompt("go");
   assert.deepEqual(toolResults(s.session)[0], ['Role "code-writer" is not spawnable here. Spawnable: debugger (or leave role out for a general agent)', true]);
-  assert.deepEqual(s.starts.map((st) => [st.scenario, st.depth]), [["debugger", 0]]);
+  assert.deepEqual(s.starts.map((st) => [st.role, st.depth]), [["debugger", 0]]);
   s.session.dispose();
 });
 
