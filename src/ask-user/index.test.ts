@@ -4,7 +4,7 @@ import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import scenarioProfile from "../scenario-profile/index.ts";
-import { getRole } from "../shared/profiles/index.ts";
+import { createRegistry, defineScenario } from "../shared/profiles/index.ts";
 import { makeSession } from "../tool-ref/test-harness.ts";
 import askUser from "./index.ts";
 import { ASK_USER } from "./model.ts";
@@ -86,17 +86,18 @@ test("a scenario that lists the opt-in tool gets it; other scenarios and non-TUI
       defaultActive: false,
       execute: async () => ({ content: [], details: undefined }),
     });
-  // No registered profile lists ask_user (roles have no user): the-sculptor lists it for this test.
-  const sculptor = getRole("the-sculptor");
-  const saved = sculptor.tools;
-  sculptor.tools = [...saved, ASK_USER];
-  try {
-    assert.ok((await declared([(pi) => scenarioProfile(pi), standIn], "the-sculptor")).includes(ASK_USER));
-    assert.ok(!(await declared([(pi) => scenarioProfile(pi), standIn], "code-writer")).includes(ASK_USER));
-    // The SDK session has no terminal UI: the real extension withdraws the tool, in either load order.
-    assert.ok(!(await declared([(pi) => scenarioProfile(pi), askUser], "the-sculptor")).includes(ASK_USER));
-    assert.ok(!(await declared([askUser, (pi) => scenarioProfile(pi)], "the-sculptor")).includes(ASK_USER));
-  } finally {
-    sculptor.tools = saved;
-  }
+  // Test-local top-level scenarios: one lists ask_user, one does not.
+  const registry = createRegistry(
+    [
+      defineScenario({ name: "asker", systemPrompt: "You ask.", tools: ["read", ASK_USER] }),
+      defineScenario({ name: "silent", systemPrompt: "You do not ask.", tools: ["read"] }),
+    ],
+    [],
+  );
+  const profile: ExtensionFactory = (pi) => scenarioProfile(pi, undefined, undefined, undefined, undefined, { registry, env: {} });
+  assert.ok((await declared([profile, standIn], "asker")).includes(ASK_USER));
+  assert.ok(!(await declared([profile, standIn], "silent")).includes(ASK_USER));
+  // The SDK session has no terminal UI: the real extension withdraws the tool, in either load order.
+  assert.ok(!(await declared([profile, askUser], "asker")).includes(ASK_USER));
+  assert.ok(!(await declared([askUser, profile], "asker")).includes(ASK_USER));
 });
