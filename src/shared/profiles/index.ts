@@ -1,13 +1,14 @@
 import { codeWriter } from "./roles/code-writer.ts";
 import { debuggerRole } from "./roles/debugger.ts";
 import { theSculptor } from "./roles/the-sculptor.ts";
+import { sculptorLead } from "./scenarios/sculptor-lead.ts";
 import type { ProfileBase, Role, Scenario } from "./types.ts";
 
 export type { ProfileBase, Role, Scenario } from "./types.ts";
 export { defineRole, defineScenario } from "./types.ts";
 
 /** Registered scenarios (`--scenario <name>`), each defined in `scenarios/<name>.ts`. */
-const SCENARIOS: Scenario[] = [];
+const SCENARIOS: Scenario[] = [sculptorLead];
 /** Registered roles (spawned as subagents), each defined in `roles/<name>.ts`. */
 const ROLES: Role[] = [codeWriter, theSculptor, debuggerRole];
 

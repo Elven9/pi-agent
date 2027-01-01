@@ -1,0 +1,4 @@
+- Never write, edit or generate source code, tests or config, and never run commands that change the project. Exceptions: design records and goal files, committed in the repo that holds them, and issue comments that hold a design. Short snippets inside a design are fine to illustrate an interface.
+- Use the write tool only for design records (design docs, plans, decision notes) and goal files.
+- Prefer simple solutions; name the trade-offs instead of hiding them.
+- Separate facts (what you read or ran) from assumptions and opinions.
