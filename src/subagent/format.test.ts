@@ -10,6 +10,7 @@ import {
   provenance,
   resultContent,
   resultHeader,
+  roleLabel,
   userStartContent,
   statusText,
   taskPrompt,
@@ -26,13 +27,13 @@ import {
 } from "./format.ts";
 import type { ResidentState, ResidentView } from "./resident.ts";
 import type { ResidentRecorded } from "./resident-records.ts";
-import { getScenario } from "../shared/scenarios/index.ts";
+import { getRole } from "../shared/profiles/index.ts";
 import type { ResultBody, ResultDetails } from "./protocol.ts";
 
 const result = (id: number, body: Partial<ResultBody> = {}, extra: Partial<ResultDetails> = {}): ResultDetails => ({
   agentId: `a${id}`,
   resultId: `a${id}`,
-  scenario: "review",
+  role: "review",
   kind: "task",
   task: "check the auth middleware\nfor token reuse",
   startedAt: Date.UTC(2026, 10, 13, 10, 0, 0),
@@ -72,13 +73,18 @@ test("resultPage / livePage: section headings by index; resultLines is the same 
   assert.deepEqual(p.headings.map((i) => p.lines[i]), ["task:", "summary:", "detail (review/v1):"]);
   assert.deepEqual(resultLines(d), p.lines);
   assert.match(resultLines(result(3, {}, { model: "anthropic/claude-x", thinking: "high" }))[0]!, / · model anthropic\/claude-x · thinking high$/);
-  const live = livePage({ id: "a1", scenario: "code-writer", state: "busy", task: "summary:\nx", startedAt: 0, line: "thinking…", progress: [] }, 0);
+  const live = livePage({ id: "a1", role: "code-writer", state: "busy", task: "summary:\nx", startedAt: 0, line: "thinking…", progress: [] }, 0);
   assert.deepEqual(live.headings.map((i) => live.lines[i]), ["task:", "progress:"]);
   assert.equal(live.lines.filter((l) => l === "summary:").length, 1, "task text is not a heading");
 });
 
-test("a subagent without a scenario shows as general", () => {
-  const general = result(4, { status: "aborted", reason: "leader_exit", summary: "aborted" }, { scenario: undefined });
+test("roleLabel: a role is its name; no role is general", () => {
+  assert.equal(roleLabel("code-writer"), "code-writer");
+  assert.equal(roleLabel(undefined), "general");
+});
+
+test("a subagent without a role shows as general", () => {
+  const general = result(4, { status: "aborted", reason: "leader_exit", summary: "aborted" }, { role: undefined });
   assert.match(resultContent(general), /^\[subagent a4\] general · aborted · 2m14s\naborted\n\nTask \(general\):/);
   assert.match(userStartContent({ id: "a5", task: "t" }), /^\[subagent a5\] started by user \(general\)\n/);
 });
@@ -89,17 +95,17 @@ test("provenance: restart and user starts in the model's result header", () => {
   assert.equal(provenance({ restartOf: "a2", startedBy: "user" }), " · restart of a2 · started by user");
   assert.match(resultContent(result(5, {}, { restartOf: "a2", startedBy: "user" })), /^\[subagent a5\] review · ok · 2m14s · restart of a2 · started by user\n/);
   assert.match(
-    userStartContent({ id: "a5", scenario: "code-writer", task: "list files", restartOf: "a2" }),
+    userStartContent({ id: "a5", role: "code-writer", task: "list files", restartOf: "a2" }),
     /^\[subagent a5\] started by user: restart of a2 \(code-writer\)\nTask: list files\n/,
   );
 });
 
-test("taskPrompt: the task, how to report, and the scenario's detail schema", () => {
-  const scenario = getScenario("code-writer");
-  const p = taskPrompt("a3", "fix it", scenario);
-  assert.match(p, /^Task from your leader \(you are subagent a3, scenario code-writer\):\n\nfix it\n\nWhen you are done, call the send_to_leader tool exactly once:/);
-  assert.ok(p.includes(`(${scenario.detailKind})`));
-  assert.ok(p.includes(JSON.stringify(scenario.detailSchema, null, 2)));
+test("taskPrompt: the task, how to report, and the role's detail schema", () => {
+  const role = getRole("code-writer");
+  const p = taskPrompt("a3", "fix it", role);
+  assert.match(p, /^Task from your leader \(you are subagent a3, role code-writer\):\n\nfix it\n\nWhen you are done, call the send_to_leader tool exactly once:/);
+  assert.ok(p.includes(`(${role.detailKind})`));
+  assert.ok(p.includes(JSON.stringify(role.detailSchema, null, 2)));
   assert.match(taskPrompt("a1", "x", undefined), /- detail: optional structured result \(an object\)/);
 });
 
@@ -128,7 +134,7 @@ test("progressLine: codemode intent, else tool and input summary, one line", () 
   assert.equal(progressLine("read", { path: "src/a.ts" }), "read src/a.ts");
 });
 
-const live = (id: string, state: string, scenario = "review"): LiveView => ({ id, scenario, state, task: "t", startedAt: 0, line: `${id} line`, progress: [] });
+const live = (id: string, state: string, role = "review"): LiveView => ({ id, role, state, task: "t", startedAt: 0, line: `${id} line`, progress: [] });
 
 test("widgetLines and statusText", () => {
   assert.deepEqual(widgetLines([], 0), []);
@@ -224,7 +230,7 @@ test("grep: newest first, case rule, context, caps", () => {
 
 const resident = (n: number, state: ResidentState, extra: Partial<ResidentView> = {}): ResidentView => ({
   id: `a${n}`,
-  scenario: "code-writer",
+  role: "code-writer",
   state,
   startedAt: 0,
   stateSince: 0,
@@ -235,7 +241,7 @@ const resident = (n: number, state: ResidentState, extra: Partial<ResidentView> 
 
 test("resident widget rows: busy with its progress line, idle with the hibernation countdown", () => {
   assert.deepEqual(
-    residentWidgetLines([resident(4, "busy", { label: "auth-reviewer" }), resident(9, "idle", { scenario: "debugger" })], 120_000).slice(0, 2),
+    residentWidgetLines([resident(4, "busy", { label: "auth-reviewer" }), resident(9, "idle", { role: "debugger" })], 120_000).slice(0, 2),
     ["● a4 auth-reviewer  busy      2m00s  a4 line", "○ a9 (debugger)     idle         2m  idle · hibernates in 3m"],
   );
 });
@@ -288,7 +294,7 @@ test("footer: starting residents join the tasks' starting count; parts with 0 ar
 const ts = (h: number, m: number) => new Date(2026, 11, 30, h, m).getTime();
 
 const recorded = (extra: Partial<ResidentRecorded> = {}): ResidentRecorded => ({
-  start: { id: 4, kind: "resident", scenario: "code-writer", label: "auth-reviewer", model: "anthropic/claude-x", thinking: "high", startedAt: ts(12, 0), childSessionId: "c", leaderSessionId: "l", cwd: "/p" },
+  start: { id: 4, kind: "resident", role: "code-writer", label: "auth-reviewer", model: "anthropic/claude-x", thinking: "high", startedAt: ts(12, 0), childSessionId: "c", leaderSessionId: "l", cwd: "/p" },
   sends: [
     { id: 4, seq: 1, text: "review auth", deliver: "prompt", woke: false, ts: ts(12, 0) },
     { id: 4, seq: 2, text: "also check logout", deliver: "steer", woke: false, ts: ts(12, 1) },
@@ -301,7 +307,7 @@ const recorded = (extra: Partial<ResidentRecorded> = {}): ResidentRecorded => ({
   ...extra,
 });
 
-test("resident page header: ID, label, scenario, state and time in it, model and thinking, latest cost", () => {
+test("resident page header: ID, label, role, state and time in it, model and thinking, latest cost", () => {
   const view = resident(4, "idle", { stateSince: ts(12, 3), model: "anthropic/claude-x", thinking: "high" });
   assert.equal(residentPage(recorded(), view, ts(12, 5)).lines[0], "a4 · auth-reviewer · code-writer · idle 2m · anthropic/claude-x high · $0.42");
   assert.match(residentPage(recorded(), undefined, 0).lines[0]!, /^a4 · auth-reviewer · code-writer · hibernated ·/);

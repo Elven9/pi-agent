@@ -11,6 +11,7 @@ pi --project ./path/to/project-folder                              # this run on
 pi --project https://github.com/org/repo@v1.2.0                    # a repo pinned to a tag
 pi --project git@github.com:org/repo.git@v1.2.0:projects/billing   # ssh remote, project in a subfolder
 pi --project gitlab:https://git.example.com/group/repo@v1.2.0      # host name says neither: give the provider
+pi --scenario code-lead --project ./path/to/project-folder          # with a scenario
 ```
 
 - Remote form: `[github:|gitlab:]<repo-url>@<tag>[:<path>]`. `<repo-url>` is https,

@@ -9,7 +9,9 @@ import {
   type ResidentSendRecord,
   type ResidentStartRecord,
   agentId,
+  recordedRole,
   residentMessageId,
+  withRole,
 } from "./protocol.ts";
 import type { EntryLike } from "./records.ts";
 
@@ -214,7 +216,7 @@ export function residentReconcile(index: ResidentIndex, now: number): MessageDet
       n,
       kind: "interrupted",
       text: INTERRUPTED_LEADER_EXIT,
-      ...(r.start.scenario !== undefined && { scenario: r.start.scenario }),
+      ...withRole(recordedRole(r.start)),
       ...(r.start.label !== undefined && { label: r.start.label }),
       reason: "leader_exit",
       ts: now,

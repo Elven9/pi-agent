@@ -1,12 +1,13 @@
 import type { Usage } from "@earendil-works/pi-ai";
 import { exitText, type ChildExit, type ChildHandle, type RpcRecord } from "./rpc.ts";
-import { PROGRESS_KEEP, progressLine, scenarioLabel } from "./format.ts";
+import { PROGRESS_KEEP, progressLine, roleLabel } from "./format.ts";
 import { type ModelUsage, type SessionUsage, sessionUsage } from "./cost.ts";
 import {
   agentId,
   type Deliver,
   MAX_RESIDENTS,
   type MessageDetails,
+  recordedRole,
   type ResidentStartRecord,
   SEND_TO_LEADER,
   type SubtreeReport,
@@ -21,7 +22,8 @@ export type ResidentState = "spawning" | "busy" | "idle" | "stopping" | "hiberna
 export interface ResidentView {
   id: string;
   label?: string;
-  scenario: string;
+  /** The role's name, or GENERAL. */
+  role: string;
   state: ResidentState;
   /** Epoch ms of the spawn (start record). */
   startedAt: number;
@@ -36,7 +38,7 @@ export interface ResidentView {
 }
 
 /** An agent message or notice as the manager makes it; the leader adds the IDs, number and time. */
-export type AgentMessage = Omit<MessageDetails, "messageId" | "n" | "ts" | "agentId" | "scenario" | "label">;
+export type AgentMessage = Omit<MessageDetails, "messageId" | "n" | "ts" | "agentId" | "role" | "scenario" | "label">;
 
 export interface ResidentDeps {
   /** New child (--session-dir/--session-id) or revive (--session <file>). */
@@ -191,7 +193,7 @@ export class ResidentManager {
     return this.alive().map((r) => ({
       id: agentId(r.start.id),
       ...(r.start.label !== undefined && { label: r.start.label }),
-      scenario: scenarioLabel(r.start.scenario),
+      role: roleLabel(recordedRole(r.start)),
       state: r.state,
       startedAt: r.start.startedAt,
       stateSince: r.stateSince,
@@ -334,7 +336,7 @@ export class ResidentManager {
   private stateLine(start: ResidentStartRecord, state: ResidentState): string {
     switch (state) {
       case "spawning":
-        return `starting ${scenarioLabel(start.scenario)}…`;
+        return `starting ${roleLabel(recordedRole(start))}…`;
       case "busy":
         return "thinking…";
       case "waking":

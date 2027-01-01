@@ -8,7 +8,7 @@ import { expandHome } from "../shared/worktree.ts";
 import { abortSession } from "../shared/abort.ts";
 import { SCENARIO_CHANNEL, type ScenarioSelected, SUBAGENT_SESSIONS_CHANNEL, type SubagentSession, type SubagentSessionsRequest } from "../shared/protocol.ts";
 import { newSessionId, PARENT_AGENT_ENV, PARENT_SESSION_ENV, parentLinkEnv } from "../shared/parent-link.ts";
-import { getScenario, scenarioNames, type Scenario } from "../shared/scenarios/index.ts";
+import { getRole, getScenario, profileNames, roleNames, scenarioNames, type Registry, type Role, type Scenario } from "../shared/profiles/index.ts";
 import { isMiddleAgent, registerChild } from "./child.ts";
 import {
   type Depth,
@@ -55,7 +55,7 @@ import {
   resultHeader,
   resultPage,
   residentPage,
-  scenarioLabel,
+  roleLabel,
   statusLabel,
   statusText,
   taskPrompt,
@@ -70,6 +70,7 @@ import {
   type MessageDetails,
   messageId,
   parseAgentId,
+  recordedRole,
   parseMessageRef,
   RESIDENT_ENTRY,
   RESIDENT_IDLE_MS,
@@ -93,6 +94,7 @@ import {
   TOOL,
   UI_KEY,
   USAGE_KIND,
+  withRole,
 } from "./protocol.ts";
 import {
   childSessionFiles,
@@ -122,7 +124,7 @@ import { type AgentPage, AgentViewer, type PageAction, VIEWER_OVERLAY } from "./
 
 /**
  * Subagent extension. A leader session spawns one-shot task children,
- * each `pi --mode rpc [--scenario <name>]` in its own process (without one: a general pi agent); a child reports once with
+ * each `pi --mode rpc [--role <name>]` in its own process (without one: a general pi agent); a child reports once with
  * `send_to_leader`, and the result becomes a `subagent-result` custom message in the leader's
  * context. In a child (PI_AGENT_SUBAGENT=1) `send_to_leader` is registered (child.ts); a child
  * at depth 0 has nothing else, so it cannot spawn.
@@ -141,13 +143,17 @@ import { type AgentPage, AgentViewer, type PageAction, VIEWER_OVERLAY } from "./
  * of this leader session (a fork has none).
  *
  * Depth (design 2026-12-ember-wren, depth.ts): the remaining spawn budget. The leader decides it
- * at session start (`--depth` > its last `subagent-depth` entry > scenario preset > 1), the user
- * changes it with `/depth`, and every child gets depth − 1 in PI_AGENT_DEPTH and its start
- * record, fixed at spawn (a resident revives with its recorded depth). At depth 0 the spawn
- * tools stay registered and refuse.
+ * at session start (`--depth` > its last `subagent-depth` entry > its scenario's `depth` > 1), the
+ * user changes it with `/depth`, and every role child gets depth − 1 in PI_AGENT_DEPTH and its
+ * start record, fixed at spawn (a resident revives with its recorded depth); a general child gets
+ * 0. At depth 0 the spawn tools stay registered and refuse.
  *
- * Middle agents (design 2026-12-ember-wren, plan middle-agent): a subagent with depth ≥ 1 also
- * gets the task tools (registerLeader with a MiddleRole): it spawns tasks only (at most
+ * Roles (design 2027-01-north-kestrel, plan subagent): `subagent_spawn`'s `role` is limited to the
+ * session's spawnable roles (spawnableRoles); leaving it out starts a general pi agent.
+ *
+ * Middle agents (design 2026-12-ember-wren, plan middle-agent): a subagent with depth ≥ 1 whose
+ * role lists roles to spawn also gets the task tools (registerLeader with a MiddleAgent),
+ * registered at session start once its role is known: it spawns tasks only (at most
  * MAX_RUNNING_TASKS_SUBAGENT at once), waits for their results like a leader, may not end its
  * task while they run, and reports its subtree to its parent (SUBTREE_STATUS_KEY) instead of
  * drawing a widget or footer.
@@ -173,8 +179,8 @@ export interface SubagentOptions {
   residentIdleMs?: number;
   /** Longest wait of a send for a starting, waking or stopping resident (default 30 s). */
   readyTimeoutMs?: number;
-  /** Looks up a scenario by name for its depth preset (tests inject; default: the registry). */
-  scenario?: (name: string) => Scenario;
+  /** The profiles: a scenario's depth and roles, a child's role (tests inject; default: the registered ones). */
+  registry?: Registry;
   /** Writes one line to stderr (tests inject; default: console.error). */
   stderr?: (line: string) => void;
 }
@@ -194,15 +200,54 @@ export default function subagent(pi: ExtensionAPI, options: SubagentOptions = {}
     const env = options.env ?? process.env;
     let tasks: LeaderTasks | undefined;
     const child = registerChild(pi, env, {
-      ...(options.scenario && { scenario: options.scenario }),
+      getRole: (options.registry ?? REGISTRY).getRole,
       ...(options.stderr && { stderr: options.stderr }),
       running: () => tasks?.unfinished() ?? [],
     });
-    // Tools are registered at load, so the parent's depth decides; a scenario that lowers it to 0 makes spawning fail at call time.
-    if (isMiddleAgent(env)) tasks = registerLeader(pi, options, { depth: child.depth, envDepth: parseDepth(env[DEPTH_ENV])! });
+    // The parent's depth allows it; the role (known at session start) decides whether its task tools are registered.
+    if (isMiddleAgent(env)) {
+      tasks = registerLeader(pi, options, { depth: child.depth, envDepth: parseDepth(env[DEPTH_ENV])!, role: child.role, canSpawn: child.canSpawn });
+    }
     return;
   }
   registerLeader(pi, options);
+}
+
+/** The registered profiles (src/shared/profiles). */
+const REGISTRY: Registry = { scenarioNames, roleNames, profileNames, getScenario, getRole };
+
+/**
+ * Roles this session's model may spawn: a top-level session without a scenario any registered role
+ * (`allRoles`), with one its scenario's `roles`; a subagent with a role that role's `roles`. A
+ * general subagent is never asked: it has no spawn tools. A general agent (no role) is always
+ * spawnable and not listed.
+ */
+export function spawnableRoles(session: { scenario?: Scenario; role?: Role; subagent: boolean }, allRoles: readonly string[] = roleNames()): string[] {
+  if (session.subagent) return [...(session.role?.roles ?? [])];
+  return session.scenario ? [...(session.scenario.roles ?? [])] : [...allRoles];
+}
+
+/** The error of a model's spawn with a role outside its allowlist. */
+export const notSpawnableError = (role: string, spawnable: readonly string[]): string =>
+  `Role "${role}" is not spawnable here. Spawnable: ${spawnable.join(", ") || "none"} (or leave role out for a general agent)`;
+
+/** The error of a restart (or user spawn) whose role is not registered. */
+export const unknownRoleError = (role: string, roles: readonly string[]): string => `Unknown role "${role}". Roles: ${roles.join(", ") || "none"}`;
+
+/** The error of a spawn that passes the removed `scenario` parameter (no alias). */
+export const SCENARIO_PARAM_ERROR = "Unknown parameter scenario: use role";
+
+/**
+ * Checks a model's spawn arguments before pi validates them (prepareArguments; execute checks
+ * again): no `scenario`, and `role`, when given, in the allowlist. Returns them unchanged.
+ */
+export function checkSpawnArgs<T>(args: T, spawnable: readonly string[]): T {
+  if (args !== null && typeof args === "object") {
+    if ("scenario" in args) throw new Error(SCENARIO_PARAM_ERROR);
+    const role = (args as { role?: unknown }).role;
+    if (role !== undefined && (typeof role !== "string" || !spawnable.includes(role))) throw new Error(notSpawnableError(String(role), spawnable));
+  }
+  return args;
 }
 
 /**
@@ -227,7 +272,7 @@ export function childCommand(env: NodeJS.ProcessEnv = process.env, argv: readonl
 }
 
 /**
- * CLI arguments of a child: RPC mode, the scenario, project, its model and thinking level
+ * CLI arguments of a child: RPC mode, its role (`--role`), project, its model and thinking level
  * (recorded, else the leader's current ones), its session folder and ID.
  */
 export function childArgs(
@@ -235,8 +280,9 @@ export function childArgs(
   leader: { model?: { provider: string; id: string }; thinking?: ThinkingLevel },
   leaderSessionFile: string | undefined,
 ): string[] {
-  // A scenario sets its own tools; a general child gets pi's defaults plus codemode (children are codemode-only, see registerChild).
-  const args = ["--mode", "rpc", ...(start.scenario !== undefined ? ["--scenario", start.scenario] : ["--tools", "+codemode"]), "--name", `subagent ${agentId(start.id)} (${scenarioLabel(start.scenario)})`];
+  // A role sets its own tools; a general child gets pi's defaults plus codemode (children are codemode-only, see registerChild).
+  const role = recordedRole(start);
+  const args = ["--mode", "rpc", ...(role !== undefined ? ["--role", role] : ["--tools", "+codemode"]), "--name", `subagent ${agentId(start.id)} (${roleLabel(role)})`];
   if (start.project) args.push("--project", start.project);
   const model = start.model ?? (leader.model && modelName(leader.model));
   if (model) args.push("--model", model);
@@ -265,8 +311,9 @@ export function residentChildArgs(
   subagentsDir: string,
   revive?: { file: string },
 ): string[] {
-  const name = `subagent ${agentId(start.id)} (${scenarioLabel(start.scenario)}${start.label ? `, ${start.label}` : ""})`;
-  const args = ["--mode", "rpc", ...(start.scenario !== undefined ? ["--scenario", start.scenario] : ["--tools", "+codemode"]), "--name", name];
+  const role = recordedRole(start);
+  const name = `subagent ${agentId(start.id)} (${roleLabel(role)}${start.label ? `, ${start.label}` : ""})`;
+  const args = ["--mode", "rpc", ...(role !== undefined ? ["--role", role] : ["--tools", "+codemode"]), "--name", name];
   if (start.project) args.push("--project", start.project);
   const model = start.model ?? (leader.model && modelName(leader.model));
   if (model) args.push("--model", model);
@@ -428,15 +475,6 @@ function leaderSessionId(ctx: ExtensionContext): string {
 
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }], details: {} });
 
-function scenarioOf(name: string | undefined): Scenario | undefined {
-  if (name === undefined) return undefined;
-  try {
-    return getScenario(name);
-  } catch {
-    return undefined;
-  }
-}
-
 const ID = Type.String({ description: "Agent ID, e.g. a3" });
 
 /** A task result or a resident message waiting for the leader to be idle. `wake`: start a turn for it. */
@@ -462,7 +500,7 @@ const RUNNING: ReadonlySet<ResidentState> = new Set(["spawning", "waking", "busy
 
 /** A top-level spawn by the model at depth 0. */
 export const DEPTH_ZERO_TOP_ERROR = "depth 0: spawning is off (the user sets it with /depth)";
-/** A middle agent's spawn after its scenario lowered its depth to 0 (its tools were registered at load). */
+/** A middle agent's spawn at depth 0 (defensive: its task tools are registered only when it may spawn). */
 export const DEPTH_ZERO_SUBAGENT_ERROR = "depth 0: you cannot spawn subagents";
 
 /**
@@ -483,10 +521,15 @@ interface LeaderTasks {
   unfinished(): string[];
 }
 
-/** A subagent leading tasks (design 2026-12-ember-wren): its depth, and the depth its parent gave it. */
-interface MiddleRole {
+/**
+ * A subagent leading tasks (design 2026-12-ember-wren): its depth, the depth its parent gave it,
+ * its role (announced at session start) and whether it may spawn (depth ≥ 1 and a role with roles).
+ */
+interface MiddleAgent {
   depth: () => Depth;
   envDepth: number;
+  role: () => Role | undefined;
+  canSpawn: () => boolean;
 }
 
 /**
@@ -497,20 +540,29 @@ interface MiddleRole {
  * watches an RPC child). Instead of drawing, it reports its subtree to its parent (sendReport);
  * its depth is the child's (child.ts), and it runs at most MAX_RUNNING_TASKS_SUBAGENT tasks.
  */
-function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: MiddleRole): LeaderTasks {
+function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: MiddleAgent): LeaderTasks {
   /** Registrations only the top level has (`undefined` in a middle agent). */
   const top: ExtensionAPI | undefined = middle ? undefined : pi;
   const now = options.now ?? (() => Date.now());
   const startChild = options.startChild ?? defaultStartChild;
   const stderr = options.stderr ?? ((line: string) => console.error(line));
-  const lookupScenario = options.scenario ?? getScenario;
+  const registry = options.registry ?? REGISTRY;
+  /** The role a child runs, or nothing (general, or no longer registered). */
+  const roleOf = (name: string | undefined): Role | undefined => {
+    if (name === undefined) return undefined;
+    try {
+      return registry.getRole(name);
+    } catch {
+      return undefined;
+    }
+  };
 
   /**
    * This session's depth (design 2026-12-ember-wren), decided at session_start and changed by
-   * /depth. Every child spawned gets depthForChild of it, fixed at spawn.
+   * /depth. Every role child spawned gets depthForChild of it, fixed at spawn; a general child 0.
    */
-  let depth: Depth = topLevelDepth({ flag: undefined, lastEntry: undefined, scenarioPreset: undefined });
-  /** The depth spawns follow: the top level's, or a middle agent's own (fixed by its parent, clamped by its scenario). */
+  let depth: Depth = topLevelDepth({ flag: undefined, lastEntry: undefined, profilePreset: undefined });
+  /** The depth spawns follow: the top level's, or a middle agent's own (fixed by its parent, clamped by its role's maxDepth). */
   const spawnDepth = (): number => (middle ? middle.depth().value : depth.value);
   /**
    * The scenario announced for the session starting (the scenario profile extension loads first
@@ -518,11 +570,12 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
    * announcement does not change the depth.
    */
   let announcedScenario: string | undefined;
-  pi.events.on(SCENARIO_CHANNEL, (data) => void (announcedScenario = (data as ScenarioSelected).name));
-  const scenarioPreset = (name: string | undefined): number | undefined => {
+  if (!middle) pi.events.on(SCENARIO_CHANNEL, (data) => void (announcedScenario = (data as ScenarioSelected).name));
+  /** The announced scenario, if registered (an unknown one stops the session in the profile extension). */
+  const scenarioOf = (name: string | undefined): Scenario | undefined => {
     if (name === undefined) return undefined;
     try {
-      return lookupScenario(name).subagentDepth;
+      return registry.getScenario(name);
     } catch {
       return undefined;
     }
@@ -571,7 +624,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
   const waitingViews = (): LiveView[] =>
     inbox.flatMap((i) => ("result" in i ? [i.result] : [])).map((r) => ({
       id: r.agentId,
-      scenario: scenarioLabel(r.scenario),
+      role: roleLabel(recordedRole(r)),
       state: "waiting",
       task: r.task,
       startedAt: r.startedAt,
@@ -650,7 +703,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
 
   const manager = new SubagentManager({
     startChild: (start) => startChild(start, ctx!),
-    prompt: (start) => taskPrompt(agentId(start.id), start.task, scenarioOf(start.scenario)),
+    prompt: (start) => taskPrompt(agentId(start.id), start.task, roleOf(recordedRole(start))),
     onResult: (result) => {
       // A kill is already known to whoever did it: recorded without starting a turn.
       inbox.push({ result, wake: result.envelope.body.status !== "killed" });
@@ -695,7 +748,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
     agentId: agentId(start.id),
     messageId: residentMessageId(start.id, n),
     n,
-    ...(start.scenario !== undefined && { scenario: start.scenario }),
+    ...withRole(recordedRole(start)),
     ...(start.label !== undefined && { label: start.label }),
     ts: now(),
   });
@@ -737,7 +790,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
   /** Records and starts a resident; its first message is recorded as send #1 (`prompt`). */
   const spawnResident = (
     c: ExtensionContext,
-    spec: { scenario?: string; task: string; label?: string; project?: string; cwd?: string; model?: string; thinking?: ThinkingLevel },
+    spec: { role?: string; task: string; label?: string; project?: string; cwd?: string; model?: string; thinking?: ThinkingLevel },
   ): number => {
     ctx = c;
     const id = nextId++;
@@ -746,14 +799,14 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
     const start: ResidentStartRecord = {
       id,
       kind: "resident",
-      ...(spec.scenario !== undefined && { scenario: spec.scenario }),
+      ...withRole(spec.role),
       ...(spec.label !== undefined && { label: spec.label }),
       ...(spec.project && { project: spec.project }),
       ...(model && { model }),
       ...(thinking && { thinking }),
       startedAt: now(),
-      // Fixed at spawn: a revive runs at this depth whatever /depth says by then.
-      depth: depthForChild(depth.value),
+      // Fixed at spawn: a revive runs at this depth whatever /depth says by then. A general child never spawns.
+      depth: spec.role === undefined ? 0 : depthForChild(depth.value),
       childSessionId: newSessionId(now()),
       leaderSessionId: leaderSessionId(c),
       cwd: spec.cwd ?? defaultChildCwd(c),
@@ -819,7 +872,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
       {
         id: agentId(n),
         ...(s.label !== undefined && { label: s.label }),
-        ...(s.scenario !== undefined && { scenario: s.scenario }),
+        ...withRole(recordedRole(s)),
         state: residentStateText(n, r),
         ...(s.model !== undefined && { model: s.model }),
         ...(s.thinking !== undefined && { thinking: s.thinking }),
@@ -863,7 +916,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
   /** Records and starts a child. */
   const spawn = (
     c: ExtensionContext,
-    spec: { scenario?: string; task: string; project?: string; cwd?: string; model?: string; thinking?: ThinkingLevel; restartOf?: number },
+    spec: { role?: string; task: string; project?: string; cwd?: string; model?: string; thinking?: ThinkingLevel; restartOf?: number },
     startedBy: StartedBy,
   ): number => {
     ctx = c;
@@ -873,7 +926,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
     const thinking = spec.thinking ?? c.thinkingLevel;
     const start: StartRecord = {
       id,
-      ...(spec.scenario !== undefined && { scenario: spec.scenario }),
+      ...withRole(spec.role),
       kind: "task",
       task: spec.task,
       ...(spec.project && { project: spec.project }),
@@ -881,7 +934,8 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
       ...(model && { model }),
       ...(thinking && { thinking }),
       startedAt: now(),
-      depth: depthForChild(spawnDepth()),
+      // A general child never spawns (it has no allowlist of its own), whatever this session's depth.
+      depth: spec.role === undefined ? 0 : depthForChild(spawnDepth()),
       ...(spec.restartOf !== undefined && { restartOf: spec.restartOf }),
       ...(startedBy === "user" && { startedBy }),
       taskMessageId: messageId(now()),
@@ -894,7 +948,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
     if (startedBy === "user") {
       const content = userStartContent({
         id: agentId(id),
-        ...(start.scenario !== undefined && { scenario: start.scenario }),
+        ...withRole(recordedRole(start)),
         task: start.task,
         ...(start.restartOf !== undefined && { restartOf: agentId(start.restartOf) }),
       });
@@ -911,10 +965,13 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
     const recorded = index(c).get(id);
     if (!recorded) throw new Error(`${agentId(id)}: no such subagent on this branch`);
     const s = recorded.start;
+    // The recorded role was allowed at spawn: no allowlist check, only that it still exists.
+    const role = recordedRole(s);
+    if (role !== undefined && !registry.roleNames().includes(role)) throw new Error(unknownRoleError(role, registry.roleNames()));
     const next = spawn(
       c,
       {
-        ...(s.scenario !== undefined && { scenario: s.scenario }),
+        ...withRole(role),
         task: s.task,
         ...(s.project && { project: s.project }),
         ...(s.cwd && { cwd: s.cwd }),
@@ -924,7 +981,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
       },
       by,
     );
-    return `Restarted ${agentId(id)} as ${agentId(next)} (${scenarioLabel(s.scenario)}).`;
+    return `Restarted ${agentId(id)} as ${agentId(next)} (${roleLabel(role)}).`;
   };
 
   const kill = async (id: number, by: "user" | "leader", c: ExtensionContext): Promise<string> => {
@@ -986,19 +1043,21 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
   let unsubscribe: (() => void) | undefined;
 
   /**
-   * The session's depth: flag > last entry on the branch > scenario preset > default. The flag is
+   * The session's depth: flag > last entry on the branch > the scenario's depth > default. The flag is
    * the user's intent when starting pi (startup, and /new, which has no entry yet); /resume,
    * /fork and /reload keep the session's own choice. A valid flag that differs from the last
    * entry is recorded, so a later resume without it keeps it. An invalid flag ends pi.
    */
   const startDepth = (reason: string, c: ExtensionContext): boolean => {
-    const scenario = announcedScenario;
+    const scenario = scenarioOf(announcedScenario);
     announcedScenario = undefined;
+    setSpawnable(spawnableRoles({ ...(scenario && { scenario }), subagent: false }, registry.roleNames()));
     const raw = pi.getFlag(DEPTH_FLAG);
     const flag = (reason === "startup" || reason === "new") && typeof raw === "string" ? raw : undefined;
     const lastEntry = lastDepthEntry(c.sessionManager.getBranch() as unknown[]);
     try {
-      depth = topLevelDepth({ flag, lastEntry, scenarioPreset: scenarioPreset(scenario) });
+      // Scenario.depth defaults to 1, the same as DEFAULT_DEPTH: a scenario without it needs no preset.
+      depth = topLevelDepth({ flag, lastEntry, profilePreset: scenario?.depth });
     } catch (err) {
       const message = (err as Error).message;
       stderr(`[pi-agent] ${message}`);
@@ -1012,8 +1071,9 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
   };
 
   pi.on("session_start", (event, c) => {
-    // A middle agent's depth comes from its parent (child.ts).
-    if (!middle && !startDepth(event.reason, c)) return;
+    // A middle agent's depth comes from its parent (child.ts); its tools wait for its role, announced by now.
+    if (middle) registerMiddleTools();
+    else if (!startDepth(event.reason, c)) return;
     ctx = c;
     closing = false;
     closed = undefined;
@@ -1118,279 +1178,322 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
     }
   };
 
-  const names = scenarioNames();
-  const depthGuideline = `Every subagent you spawn gets your subagent depth − 1 (your current depth is in <${DEPTH_SECTION}>); a subagent at depth 0 cannot spawn subagents of its own.`;
-  /** Fields of a spawn, task and resident alike. */
-  const spawnFields = {
-    scenario: Type.Optional(
-      Type.Unsafe<string>({ type: "string", enum: names, description: "Scenario the subagent runs; leave out for a general pi agent" }),
-    ),
-    task: Type.String({ description: middle ? "The complete task: goal, context, constraints, what to report" : "The complete task: goal, context, constraints, what to report (a resident's first message)" }),
-    project: Type.Optional(Type.String({ description: "Project (--project) for the subagent: a folder, or <repo-url>@<tag>[:<path>] for a repository pinned to a tag" })),
-    cwd: Type.Optional(
-      Type.String({
-        description:
-          "Folder the subagent runs in (absolute, ~, or relative to your entered worktree, else your working directory), e.g. a worktree from worktree_add; default: your entered worktree, else your working directory",
-      }),
-    ),
-    model: Type.Optional(
-      Type.String({ description: "Exact provider/id of the model to run on, e.g. anthropic/claude-sonnet-4-5; default: your own model" }),
-    ),
-    thinking: Type.Optional(
-      Type.Unsafe<ThinkingLevel>({
-        type: "string",
-        enum: [...THINKING_LEVELS],
-        description: "Thinking level (default: your own); clamped to what the model supports",
-      }),
-    ),
+  /**
+   * Roles the model may spawn (spawnableRoles): the top level's from its scenario, set again at each
+   * session start; a middle agent's from its role, set when its tools are registered.
+   */
+  let spawnable: string[] = middle ? [] : spawnableRoles({ subagent: false }, registry.roleNames());
+  /** subagent_spawn is registered (its enum and description list `spawnable`). */
+  let spawnRegistered = false;
+  /** A new allowlist: subagent_spawn is registered again with it when it changed. */
+  const setSpawnable = (list: string[]) => {
+    if (list.length === spawnable.length && list.every((r, i) => r === spawnable[i])) return;
+    spawnable = list;
+    if (spawnRegistered) registerSpawnTool();
   };
-  const spawnText =
-    "Start a subagent: a separate pi agent that runs one task in the background, with a scenario's prompt and tools, " +
-    "or without a scenario as a general pi agent (pi's own prompt, tools and docs). " +
-    "Returns its ID (a3) at once; its result arrives later as a `[subagent a3]` message that starts a new turn. " +
-    `Scenarios: ${names.join(", ")}. ` +
-    "Runs on your model and thinking level unless `model` (exact provider/id) or `thinking` is given.";
-  pi.registerTool({
-    name: TOOL.spawn,
-    label: "Subagent: spawn",
-    description: middle
-      ? `${spawnText} You run at most ${MAX_RUNNING_TASKS_SUBAGENT} at once, and end with ${SEND_TO_LEADER} only once all have ended.`
-      : `${spawnText} ` +
-        '`kind: "resident"` starts a long-lived subagent instead: `task` is its first message, it stays alive for more messages (subagent_send) and its replies arrive as `[subagent a3.N]` messages.',
-    promptGuidelines: middle
-      ? [
-          `Use \`${TOOL.spawn}\` to delegate self-contained parts of your task that can run in parallel. Give each everything it needs: the subagent cannot ask you questions.`,
-          `Subagent results arrive by themselves as \`[subagent aN]\` messages and start your next turn; do not poll: end your turn to wait. Call \`${SEND_TO_LEADER}\` only after all your subagents ended (or kill them with \`${TOOL.kill}\`).`,
-          depthGuideline,
-        ]
-      : [
-          `Use \`${TOOL.spawn}\` to delegate self-contained tasks that can run in parallel with your own work. Give the task everything it needs: the subagent cannot ask you questions.`,
-          `Subagent results arrive by themselves as \`[subagent aN]\` messages; do not poll or wait for them. Look results up again with \`${TOOL.get}\` / \`${TOOL.grep}\`.`,
-          `Spawn a resident (\`kind: "resident"\`) for an ongoing role that needs its context across several tasks (e.g. a reviewer you will ask again); use a task (the default) for one-off work.`,
-          `A resident's messages arrive as \`[subagent aN.M]\`; answer a \`question\` with \`${TOOL.send}\`. Kill residents you no longer need with \`${TOOL.kill}\`; \`${TOOL.list}\` lists them.`,
-          depthGuideline,
-        ],
-    // A middle agent spawns tasks only: no kind, no label.
-    parameters: middle
-      ? Type.Object(spawnFields)
-      : Type.Object({
-          kind: Type.Optional(
-            Type.Unsafe<"task" | "resident">({
-              type: "string",
-              enum: ["task", "resident"],
-              description: "task (default): one task, one result. resident: stays alive for more messages",
-            }),
-          ),
-          label: Type.Optional(Type.String({ description: `Residents only: a short name to tell it apart (at most ${LABEL_MAX} characters)` })),
-          ...spawnFields,
+
+  const depthGuideline = `Every subagent you spawn gets your subagent depth − 1 (your current depth is in <${DEPTH_SECTION}>); a subagent at depth 0 cannot spawn subagents of its own.`;
+
+  /** subagent_spawn with the current allowlist; registering it again replaces it (pi keeps it active). */
+  const registerSpawnTool = () => {
+    spawnRegistered = true;
+    const allowed = [...spawnable];
+    /** Fields of a spawn, task and resident alike. Without spawnable roles there is no `role` (an empty enum matches nothing). */
+    const spawnFields = {
+      ...(allowed.length > 0 && {
+        role: Type.Optional(
+          Type.Unsafe<string>({ type: "string", enum: allowed, description: "Role the subagent runs (see the list in the description); leave out for a general pi agent" }),
+        ),
+      }),
+      task: Type.String({ description: middle ? "The complete task: goal, context, constraints, what to report" : "The complete task: goal, context, constraints, what to report (a resident's first message)" }),
+      project: Type.Optional(Type.String({ description: "Project (--project) for the subagent: a folder, or <repo-url>@<tag>[:<path>] for a repository pinned to a tag" })),
+      cwd: Type.Optional(
+        Type.String({
+          description:
+            "Folder the subagent runs in (absolute, ~, or relative to your entered worktree, else your working directory), e.g. a worktree from worktree_add; default: your entered worktree, else your working directory",
         }),
-    async execute(
-      _id,
-      params: { kind?: "task" | "resident"; label?: string; scenario?: string; task: string; project?: string; cwd?: string; model?: string; thinking?: ThinkingLevel },
-      _signal,
-      _update,
-      c,
-    ) {
-      checkCanSpawn();
-      const resident = params.kind === "resident";
-      if (params.kind !== undefined && params.kind !== "task" && !resident) throw new Error(`Unknown kind "${params.kind}". Kinds: task, resident`);
-      if (middle && resident) throw new Error("only tasks can be spawned below the top level");
-      if (!resident && params.label !== undefined) throw new Error("label is only for residents");
-      // Nothing to hibernate into without a session file.
-      if (resident && !c.sessionManager.getSessionFile()) throw new Error("residents need a leader session file");
-      const label = resident ? checkLabel(params.label) : undefined;
-      if (params.scenario !== undefined && !names.includes(params.scenario)) throw new Error(`Unknown scenario "${params.scenario}". Scenarios: ${names.join(", ")}`);
-      if (params.thinking !== undefined && !THINKING_LEVELS.includes(params.thinking)) {
-        throw new Error(`Unknown thinking level "${params.thinking}". Levels: ${THINKING_LEVELS.join(", ")}`);
-      }
-      // Models with credentials, and the leader's own (it runs, also when not listed there).
-      if (params.model !== undefined) checkModel(params.model, [...(c.model ? [c.model] : []), ...c.modelRegistry.getAvailable()]);
-      // Absolute in the record, so a restart or revive runs in the same folder.
-      if (params.cwd !== undefined) params = { ...params, cwd: resolveChildCwd(params.cwd, defaultChildCwd(c)) };
-      if (resident) {
-        // Checked before anything is recorded (the manager checks again).
-        if (residents.count() >= MAX_RESIDENTS) throw new Error(`resident cap reached (${MAX_RESIDENTS}): kill a resident first`);
-        const { kind: _kind, label: _label, ...spec } = params;
-        const id = spawnResident(c, { ...spec, ...(label !== undefined && { label }) });
-        return text(residentStartedText(agentId(id), label, params.scenario));
-      }
-      const { kind: _kind, label: _label, ...spec } = params;
-      const id = spawn(c, spec, "model");
-      return text(
-        `Started subagent ${agentId(id)} (${scenarioLabel(params.scenario)}${params.model ? `, ${params.model}` : ""}${params.thinking ? `, thinking ${params.thinking}` : ""}). Its result arrives later as a [subagent ${agentId(id)}] message and starts a new turn; ` +
-          "do not wait or poll: continue with other work or end your turn.",
-      );
-    },
-  } as ToolDefinition<TSchema>);
-
-  pi.registerTool({
-    name: TOOL.kill,
-    label: "Subagent: kill",
-    description: middle
-      ? "Kill a running subagent and everything it started. It ends with a `killed` result."
-      : "Kill a running subagent. It ends with a `killed` result. A resident ends for good (hibernated ones too).",
-    parameters: Type.Object({ id: ID }),
-    async execute(_id, params: { id: string }, _signal, _update, c) {
-      const n = parseAgentId(params.id);
-      if (n === undefined) throw new Error(`Not an agent ID: ${params.id}`);
-      return text(await kill(n, "leader", c));
-    },
-  } as ToolDefinition<TSchema>);
-
-  top?.registerTool({
-    name: TOOL.restart,
-    label: "Subagent: restart",
-    description: "Start a finished subagent's task again in a fresh subagent (same scenario, task, project and cwd; new ID). Tasks only.",
-    parameters: Type.Object({ id: ID }),
-    async execute(_id, params: { id: string }, _signal, _update, c) {
-      checkCanSpawn();
-      const n = parseAgentId(params.id);
-      if (n === undefined) throw new Error(`Not an agent ID: ${params.id}`);
-      return text(restart(c, n, "model"));
-    },
-  } as ToolDefinition<TSchema>);
-
-  pi.registerTool({
-    name: TOOL.get,
-    label: "Subagent: get",
-    description:
-      "Show subagent results by ID: task, summary and structured detail, with numbered lines. A running subagent shows its state. " +
-      (middle ? "" : "A resident (a4) shows its conversation; a resident message (a4.3) shows that message with its full detail. ") +
-      "Use `lines` for a range and `maxChars` to see more.",
-    parameters: Type.Object({
-      ids: Type.Array(Type.String({ description: "Agent ID (a3) or resident message ID (a4.3)" }), { minItems: 1, maxItems: MAX_IDS, description: `IDs (at most ${MAX_IDS})` }),
-      lines: Type.Optional(
-        Type.Array(Type.Integer(), { minItems: 2, maxItems: 2, description: "Line range, 1-based and inclusive; negative counts from the end" }),
       ),
-      maxChars: Type.Optional(Type.Integer({ minimum: 100, description: `Characters per result (default ${DEFAULT_MAX_CHARS})` })),
-    }),
-    annotations: { readOnlyHint: true },
-    async execute(_id, params: { ids: string[]; lines?: [number, number]; maxChars?: number }, _signal, _update, c) {
-      const idx = index(c);
-      const ridx = residentIndex(c);
-      const out = params.ids.map((raw) => {
-        const ref = parseMessageRef(raw);
-        if (ref === undefined) return `${raw}: not an agent or message ID`;
-        const n = ref.id;
-        const resident = ridx.get(n);
-        if (resident) return getResident(n, ref.n, resident, params);
-        if (ref.n !== undefined) return `${raw}: ${agentId(n)} is not a resident`;
-        const live = manager.view(n);
-        if (live) return `${liveHeader(live, now())} (no result yet)`;
-        const r = idx.get(n);
-        if (!r) return `${agentId(n)}: no such subagent on this branch`;
-        const result = resultOf(n, r);
-        if (!result) return `${agentId(n)} (${scenarioLabel(r.start.scenario)}): no result recorded`;
-        const text = formatGet(result, params);
-        return r.result || r.end ? text : `${text}\n(not delivered yet: it also arrives as a [subagent ${agentId(n)}] message when you are idle)`;
-      });
-      return text(out.join("\n\n"));
-    },
-  } as ToolDefinition<TSchema>);
-
-  pi.registerTool({
-    name: TOOL.grep,
-    label: "Subagent: grep",
-    description:
-      (middle
-        ? "Find subagent results by regex over their task, summary and detail, newest first, with line numbers for subagent_get. "
-        : "Find subagent results by regex over their task, summary and detail, and resident messages by their text and detail, newest first, with line numbers for subagent_get. ") +
-      'Case-insensitive unless the pattern has an uppercase letter. `pattern: "."` lists the results.',
-    parameters: Type.Object({
-      pattern: Type.String({ description: "JavaScript regex, matched line by line" }),
-      ids: Type.Optional(Type.Array(ID, { minItems: 1, maxItems: MAX_IDS, description: "Search only these agents" })),
-      context: Type.Optional(Type.Integer({ minimum: 0, maximum: 20, description: "Lines of context around each match (default 0)" })),
-    }),
-    annotations: { readOnlyHint: true },
-    async execute(_id, params: { pattern: string; ids?: string[]; context?: number }, _signal, _update, c) {
-      let re: RegExp;
-      try {
-        re = compilePattern(params.pattern);
-      } catch (err) {
-        throw new Error(`Invalid pattern: ${(err as Error).message}`);
-      }
-      // `a4.3` narrows to its resident, like `a4`.
-      const only = params.ids && new Set(params.ids.map((raw) => parseMessageRef(raw)?.id).filter((n) => n !== undefined));
-      return text(formatGrep(grepDocs(searchDocs(c, only), re, params.context ?? 0)));
-    },
-  } as ToolDefinition<TSchema>);
-
-  top?.registerTool({
-    name: TOOL.send,
-    label: "Subagent: send",
-    description:
-      "Send a message to a resident subagent. Idle or hibernated: it starts its next turn (a hibernated one is woken first). " +
-      "Busy: `deliver` steer (default; reaches it before its next model call) or followUp (after its current turn). " +
-      "Its answer arrives later as a [subagent aN.M] message; do not poll.",
-    parameters: Type.Object({
-      id: Type.String({ description: "Resident ID, e.g. a4" }),
-      message: Type.String({ description: "The message" }),
-      deliver: Type.Optional(
-        Type.Unsafe<"steer" | "followUp">({ type: "string", enum: ["steer", "followUp"], description: "When the resident is busy: steer (default) or followUp" }),
+      model: Type.Optional(
+        Type.String({ description: "Exact provider/id of the model to run on, e.g. anthropic/claude-sonnet-4-5; default: your own model" }),
       ),
-    }),
-    async execute(_id, params: { id: string; message: string; deliver?: "steer" | "followUp" }, _signal, _update, c) {
-      ctx = c;
-      const n = residentId(params.id, c, TOOL.send);
-      const deliver = params.deliver ?? "steer";
-      if (deliver !== "steer" && deliver !== "followUp") throw new Error(`Unknown deliver "${String(deliver)}": steer or followUp`);
-      const outcome = await residents.send(n, params.message, deliver);
-      // Recorded once RPC accepted it, so the record says what really happened.
-      const k = known.get(n);
-      const seq = k ? k.seq++ : 1;
-      const send: ResidentSendRecord = { id: n, seq, text: params.message, deliver: outcome.deliver, woke: outcome.woke, ts: now() };
-      pi.appendEntry(RESIDENT_ENTRY.send, send);
-      return text(sentText(agentId(n), outcome));
-    },
-  } as ToolDefinition<TSchema>);
+      thinking: Type.Optional(
+        Type.Unsafe<ThinkingLevel>({
+          type: "string",
+          enum: [...THINKING_LEVELS],
+          description: "Thinking level (default: your own); clamped to what the model supports",
+        }),
+      ),
+    };
+    const roleLines = allowed.map((name) => {
+      const role = roleOf(name);
+      return `- ${name}${role ? `: ${role.description}` : ""}`;
+    });
+    const spawnText =
+      "Start a subagent: a separate pi agent that runs one task in the background, with a role's prompt, tools and result format, " +
+      "or without `role` as a general pi agent (pi's own prompt, tools and docs). " +
+      "Returns its ID (a3) at once; its result arrives later as a `[subagent a3]` message that starts a new turn. " +
+      (allowed.length ? `Roles you may spawn:\n${roleLines.join("\n")}\nLeave \`role\` out to start a general pi agent. ` : "You may spawn no role: leave `role` out to start a general pi agent. ") +
+      "Runs on your model and thinking level unless `model` (exact provider/id) or `thinking` is given.";
+    pi.registerTool({
+      name: TOOL.spawn,
+      label: "Subagent: spawn",
+      description: middle
+        ? `${spawnText} You run at most ${MAX_RUNNING_TASKS_SUBAGENT} at once, and end with ${SEND_TO_LEADER} only once all have ended.`
+        : `${spawnText} ` +
+          '`kind: "resident"` starts a long-lived subagent instead: `task` is its first message, it stays alive for more messages (subagent_send) and its replies arrive as `[subagent a3.N]` messages.',
+      promptGuidelines: middle
+        ? [
+            `Use \`${TOOL.spawn}\` to delegate self-contained parts of your task that can run in parallel. Give each everything it needs: the subagent cannot ask you questions.`,
+            `Subagent results arrive by themselves as \`[subagent aN]\` messages and start your next turn; do not poll: end your turn to wait. Call \`${SEND_TO_LEADER}\` only after all your subagents ended (or kill them with \`${TOOL.kill}\`).`,
+            depthGuideline,
+          ]
+        : [
+            `Use \`${TOOL.spawn}\` to delegate self-contained tasks that can run in parallel with your own work. Give the task everything it needs: the subagent cannot ask you questions.`,
+            `Subagent results arrive by themselves as \`[subagent aN]\` messages; do not poll or wait for them. Look results up again with \`${TOOL.get}\` / \`${TOOL.grep}\`.`,
+            `Spawn a resident (\`kind: "resident"\`) for an ongoing role that needs its context across several tasks (e.g. a reviewer you will ask again); use a task (the default) for one-off work.`,
+            `A resident's messages arrive as \`[subagent aN.M]\`; answer a \`question\` with \`${TOOL.send}\`. Kill residents you no longer need with \`${TOOL.kill}\`; \`${TOOL.list}\` lists them.`,
+            depthGuideline,
+          ],
+      // A middle agent spawns tasks only: no kind, no label.
+      parameters: middle
+        ? Type.Object(spawnFields)
+        : Type.Object({
+            kind: Type.Optional(
+              Type.Unsafe<"task" | "resident">({
+                type: "string",
+                enum: ["task", "resident"],
+                description: "task (default): one task, one result. resident: stays alive for more messages",
+              }),
+            ),
+            label: Type.Optional(Type.String({ description: `Residents only: a short name to tell it apart (at most ${LABEL_MAX} characters)` })),
+            ...spawnFields,
+          }),
+      // Before pi's schema check, so the model gets these errors rather than a generic enum or extra-field one.
+      prepareArguments: (args: unknown) => checkSpawnArgs(args, allowed),
+      async execute(
+        _id,
+        params: { kind?: "task" | "resident"; label?: string; role?: string; task: string; project?: string; cwd?: string; model?: string; thinking?: ThinkingLevel },
+        _signal,
+        _update,
+        c,
+      ) {
+        checkSpawnArgs(params, allowed);
+        checkCanSpawn();
+        const resident = params.kind === "resident";
+        if (params.kind !== undefined && params.kind !== "task" && !resident) throw new Error(`Unknown kind "${params.kind}". Kinds: task, resident`);
+        if (middle && resident) throw new Error("only tasks can be spawned below the top level");
+        if (!resident && params.label !== undefined) throw new Error("label is only for residents");
+        // Nothing to hibernate into without a session file.
+        if (resident && !c.sessionManager.getSessionFile()) throw new Error("residents need a leader session file");
+        const label = resident ? checkLabel(params.label) : undefined;
+        if (params.thinking !== undefined && !THINKING_LEVELS.includes(params.thinking)) {
+          throw new Error(`Unknown thinking level "${params.thinking}". Levels: ${THINKING_LEVELS.join(", ")}`);
+        }
+        // Models with credentials, and the leader's own (it runs, also when not listed there).
+        if (params.model !== undefined) checkModel(params.model, [...(c.model ? [c.model] : []), ...c.modelRegistry.getAvailable()]);
+        // Absolute in the record, so a restart or revive runs in the same folder.
+        if (params.cwd !== undefined) params = { ...params, cwd: resolveChildCwd(params.cwd, defaultChildCwd(c)) };
+        const { kind: _kind, label: _label, role, ...rest } = params;
+        const spec = { ...rest, ...withRole(role) };
+        if (resident) {
+          // Checked before anything is recorded (the manager checks again).
+          if (residents.count() >= MAX_RESIDENTS) throw new Error(`resident cap reached (${MAX_RESIDENTS}): kill a resident first`);
+          const id = spawnResident(c, { ...spec, ...(label !== undefined && { label }) });
+          return text(residentStartedText(agentId(id), label, role));
+        }
+        const id = spawn(c, spec, "model");
+        return text(
+          `Started subagent ${agentId(id)} (${roleLabel(role)}${params.model ? `, ${params.model}` : ""}${params.thinking ? `, thinking ${params.thinking}` : ""}). Its result arrives later as a [subagent ${agentId(id)}] message and starts a new turn; ` +
+            "do not wait or poll: continue with other work or end your turn.",
+        );
+      },
+    } as ToolDefinition<TSchema>);
+  };
 
-  top?.registerTool({
-    name: TOOL.abort,
-    label: "Subagent: abort",
-    description: "Stop a resident subagent's current turn; the resident stays (kill it with subagent_kill to end it).",
-    parameters: Type.Object({ id: Type.String({ description: "Resident ID, e.g. a4" }) }),
-    async execute(_id, params: { id: string }, _signal, _update, c) {
-      const n = residentId(params.id, c, TOOL.abort);
-      return text((await residents.abort(n)) ? `Aborted ${agentId(n)}'s turn.` : `${agentId(n)} is not busy.`);
-    },
-  } as ToolDefinition<TSchema>);
+  /** A middle agent's task tools: registered at its first session start, only when it may spawn. */
+  let middleTools = false;
+  const registerMiddleTools = () => {
+    if (!middle || middleTools || !middle.canSpawn()) return;
+    middleTools = true;
+    const role = middle.role();
+    spawnable = spawnableRoles({ ...(role && { role }), subagent: true });
+    registerTools();
+  };
 
-  pi.registerTool({
-    name: TOOL.list,
-    label: "Subagent: list",
-    description: middle
-      ? "List your running subagents: ID, scenario, state."
-      : "List the alive resident subagents and the running tasks: ID, label, scenario, state, messages, cost.",
-    parameters: Type.Object({}),
-    annotations: { readOnlyHint: true },
-    async execute(_id, _params, _signal, _update, c) {
-      const ridx = residentIndex(c);
-      const rows: Array<[number, ListItem]> = [];
-      for (const v of residents.views()) {
-        const n = parseAgentId(v.id)!;
-        const r = ridx.get(n);
-        const shown = r ? shownMessages(r) : [];
-        const cost = lastCost(shown);
-        rows.push([n, {
-          kind: "resident",
-          id: v.id,
-          ...(v.label !== undefined && { label: v.label }),
-          scenario: v.scenario,
-          state: v.state,
-          since: stateSince(v, r),
-          messages: shown.length,
-          ...(cost !== undefined && { costUsd: cost }),
-          ...(v.report && { report: v.report }),
-        }]);
-      }
-      for (const v of manager.views()) {
-        rows.push([parseAgentId(v.id)!, { kind: "task", id: v.id, scenario: v.scenario, state: v.state, since: v.startedAt, ...(v.report && { report: v.report }) }]);
-      }
-      rows.sort(([a], [b]) => a - b);
-      const listed = listText(rows.map(([, item]) => item), residents.count(), MAX_RESIDENTS, now());
-      return text(middle ? tasksOnlyList(listed) : listed);
-    },
-  } as ToolDefinition<TSchema>);
+  /** The tools: all of them at the top level (at load), the task tools in a middle agent (registerMiddleTools). */
+  function registerTools(): void {
+    registerSpawnTool();
+
+    pi.registerTool({
+      name: TOOL.kill,
+      label: "Subagent: kill",
+      description: middle
+        ? "Kill a running subagent and everything it started. It ends with a `killed` result."
+        : "Kill a running subagent. It ends with a `killed` result. A resident ends for good (hibernated ones too).",
+      parameters: Type.Object({ id: ID }),
+      async execute(_id, params: { id: string }, _signal, _update, c) {
+        const n = parseAgentId(params.id);
+        if (n === undefined) throw new Error(`Not an agent ID: ${params.id}`);
+        return text(await kill(n, "leader", c));
+      },
+    } as ToolDefinition<TSchema>);
+
+    top?.registerTool({
+      name: TOOL.restart,
+      label: "Subagent: restart",
+      description: "Start a finished subagent's task again in a fresh subagent (same role, task, project and cwd; new ID). Tasks only.",
+      parameters: Type.Object({ id: ID }),
+      async execute(_id, params: { id: string }, _signal, _update, c) {
+        checkCanSpawn();
+        const n = parseAgentId(params.id);
+        if (n === undefined) throw new Error(`Not an agent ID: ${params.id}`);
+        return text(restart(c, n, "model"));
+      },
+    } as ToolDefinition<TSchema>);
+
+    pi.registerTool({
+      name: TOOL.get,
+      label: "Subagent: get",
+      description:
+        "Show subagent results by ID: task, summary and structured detail, with numbered lines. A running subagent shows its state. " +
+        (middle ? "" : "A resident (a4) shows its conversation; a resident message (a4.3) shows that message with its full detail. ") +
+        "Use `lines` for a range and `maxChars` to see more.",
+      parameters: Type.Object({
+        ids: Type.Array(Type.String({ description: "Agent ID (a3) or resident message ID (a4.3)" }), { minItems: 1, maxItems: MAX_IDS, description: `IDs (at most ${MAX_IDS})` }),
+        lines: Type.Optional(
+          Type.Array(Type.Integer(), { minItems: 2, maxItems: 2, description: "Line range, 1-based and inclusive; negative counts from the end" }),
+        ),
+        maxChars: Type.Optional(Type.Integer({ minimum: 100, description: `Characters per result (default ${DEFAULT_MAX_CHARS})` })),
+      }),
+      annotations: { readOnlyHint: true },
+      async execute(_id, params: { ids: string[]; lines?: [number, number]; maxChars?: number }, _signal, _update, c) {
+        const idx = index(c);
+        const ridx = residentIndex(c);
+        const out = params.ids.map((raw) => {
+          const ref = parseMessageRef(raw);
+          if (ref === undefined) return `${raw}: not an agent or message ID`;
+          const n = ref.id;
+          const resident = ridx.get(n);
+          if (resident) return getResident(n, ref.n, resident, params);
+          if (ref.n !== undefined) return `${raw}: ${agentId(n)} is not a resident`;
+          const live = manager.view(n);
+          if (live) return `${liveHeader(live, now())} (no result yet)`;
+          const r = idx.get(n);
+          if (!r) return `${agentId(n)}: no such subagent on this branch`;
+          const result = resultOf(n, r);
+          if (!result) return `${agentId(n)} (${roleLabel(recordedRole(r.start))}): no result recorded`;
+          const text = formatGet(result, params);
+          return r.result || r.end ? text : `${text}\n(not delivered yet: it also arrives as a [subagent ${agentId(n)}] message when you are idle)`;
+        });
+        return text(out.join("\n\n"));
+      },
+    } as ToolDefinition<TSchema>);
+
+    pi.registerTool({
+      name: TOOL.grep,
+      label: "Subagent: grep",
+      description:
+        (middle
+          ? "Find subagent results by regex over their task, summary and detail, newest first, with line numbers for subagent_get. "
+          : "Find subagent results by regex over their task, summary and detail, and resident messages by their text and detail, newest first, with line numbers for subagent_get. ") +
+        'Case-insensitive unless the pattern has an uppercase letter. `pattern: "."` lists the results.',
+      parameters: Type.Object({
+        pattern: Type.String({ description: "JavaScript regex, matched line by line" }),
+        ids: Type.Optional(Type.Array(ID, { minItems: 1, maxItems: MAX_IDS, description: "Search only these agents" })),
+        context: Type.Optional(Type.Integer({ minimum: 0, maximum: 20, description: "Lines of context around each match (default 0)" })),
+      }),
+      annotations: { readOnlyHint: true },
+      async execute(_id, params: { pattern: string; ids?: string[]; context?: number }, _signal, _update, c) {
+        let re: RegExp;
+        try {
+          re = compilePattern(params.pattern);
+        } catch (err) {
+          throw new Error(`Invalid pattern: ${(err as Error).message}`);
+        }
+        // `a4.3` narrows to its resident, like `a4`.
+        const only = params.ids && new Set(params.ids.map((raw) => parseMessageRef(raw)?.id).filter((n) => n !== undefined));
+        return text(formatGrep(grepDocs(searchDocs(c, only), re, params.context ?? 0)));
+      },
+    } as ToolDefinition<TSchema>);
+
+    top?.registerTool({
+      name: TOOL.send,
+      label: "Subagent: send",
+      description:
+        "Send a message to a resident subagent. Idle or hibernated: it starts its next turn (a hibernated one is woken first). " +
+        "Busy: `deliver` steer (default; reaches it before its next model call) or followUp (after its current turn). " +
+        "Its answer arrives later as a [subagent aN.M] message; do not poll.",
+      parameters: Type.Object({
+        id: Type.String({ description: "Resident ID, e.g. a4" }),
+        message: Type.String({ description: "The message" }),
+        deliver: Type.Optional(
+          Type.Unsafe<"steer" | "followUp">({ type: "string", enum: ["steer", "followUp"], description: "When the resident is busy: steer (default) or followUp" }),
+        ),
+      }),
+      async execute(_id, params: { id: string; message: string; deliver?: "steer" | "followUp" }, _signal, _update, c) {
+        ctx = c;
+        const n = residentId(params.id, c, TOOL.send);
+        const deliver = params.deliver ?? "steer";
+        if (deliver !== "steer" && deliver !== "followUp") throw new Error(`Unknown deliver "${String(deliver)}": steer or followUp`);
+        const outcome = await residents.send(n, params.message, deliver);
+        // Recorded once RPC accepted it, so the record says what really happened.
+        const k = known.get(n);
+        const seq = k ? k.seq++ : 1;
+        const send: ResidentSendRecord = { id: n, seq, text: params.message, deliver: outcome.deliver, woke: outcome.woke, ts: now() };
+        pi.appendEntry(RESIDENT_ENTRY.send, send);
+        return text(sentText(agentId(n), outcome));
+      },
+    } as ToolDefinition<TSchema>);
+
+    top?.registerTool({
+      name: TOOL.abort,
+      label: "Subagent: abort",
+      description: "Stop a resident subagent's current turn; the resident stays (kill it with subagent_kill to end it).",
+      parameters: Type.Object({ id: Type.String({ description: "Resident ID, e.g. a4" }) }),
+      async execute(_id, params: { id: string }, _signal, _update, c) {
+        const n = residentId(params.id, c, TOOL.abort);
+        return text((await residents.abort(n)) ? `Aborted ${agentId(n)}'s turn.` : `${agentId(n)} is not busy.`);
+      },
+    } as ToolDefinition<TSchema>);
+
+    pi.registerTool({
+      name: TOOL.list,
+      label: "Subagent: list",
+      description: middle
+        ? "List your running subagents: ID, role, state."
+        : "List the alive resident subagents and the running tasks: ID, label, role, state, messages, cost.",
+      parameters: Type.Object({}),
+      annotations: { readOnlyHint: true },
+      async execute(_id, _params, _signal, _update, c) {
+        const ridx = residentIndex(c);
+        const rows: Array<[number, ListItem]> = [];
+        for (const v of residents.views()) {
+          const n = parseAgentId(v.id)!;
+          const r = ridx.get(n);
+          const shown = r ? shownMessages(r) : [];
+          const cost = lastCost(shown);
+          rows.push([n, {
+            kind: "resident",
+            id: v.id,
+            ...(v.label !== undefined && { label: v.label }),
+            role: v.role,
+            state: v.state,
+            since: stateSince(v, r),
+            messages: shown.length,
+            ...(cost !== undefined && { costUsd: cost }),
+            ...(v.report && { report: v.report }),
+          }]);
+        }
+        for (const v of manager.views()) {
+          rows.push([parseAgentId(v.id)!, { kind: "task", id: v.id, role: v.role, state: v.state, since: v.startedAt, ...(v.report && { report: v.report }) }]);
+        }
+        rows.sort(([a], [b]) => a - b);
+        const listed = listText(rows.map(([, item]) => item), residents.count(), MAX_RESIDENTS, now());
+        return text(middle ? tasksOnlyList(listed) : listed);
+      },
+    } as ToolDefinition<TSchema>);
+  }
+  if (!middle) registerTools();
 
   // ── depth ──
 
@@ -1446,7 +1549,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
       const title = r?.result || r?.end ? resultHeader(result) : `${resultHeader(result)} · not delivered yet`;
       return { title, ...resultPage(result), live: false };
     }
-    if (r) return { title: `${agentId(id)} · ${scenarioLabel(r.start.scenario)}`, ...noResultPage(r.start.task), live: false };
+    if (r) return { title: `${agentId(id)} · ${roleLabel(recordedRole(r.start))}`, ...noResultPage(r.start.task), live: false };
     return { title: agentId(id), lines: ["no such subagent on this branch"], live: false };
   };
 

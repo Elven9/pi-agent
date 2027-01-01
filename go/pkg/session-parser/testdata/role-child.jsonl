@@ -1,0 +1,7 @@
+{"type":"session","version":3,"id":"019b8c00-0000-7000-8000-000000000003","timestamp":"2027-01-01T10:00:02Z","cwd":"/w"}
+{"type":"custom","customType":"pi-agent.session-version","id":"v1","parentId":null,"timestamp":"2027-01-01T10:00:02Z","data":{"version":"0.23.0"}}
+{"type":"custom","customType":"pi-agent.parent","id":"pl1","parentId":"v1","timestamp":"2027-01-01T10:00:02Z","data":{"sessionId":"019b8c00-0000-7000-8000-0000000000aa","agentId":"a3"}}
+{"type":"model_change","id":"m1","parentId":"pl1","timestamp":"2027-01-01T10:00:02Z","provider":"cpa","modelId":"opus"}
+{"type":"custom","customType":"pi-agent.role","id":"ro1","parentId":"m1","timestamp":"2027-01-01T10:00:02Z","data":{"version":1,"name":"code-writer"}}
+{"type":"custom","customType":"pi-agent.tags","id":"t1","parentId":"ro1","timestamp":"2027-01-01T10:00:02Z","data":{"version":1,"tags":["w"],"source":"default"}}
+{"type":"message","id":"u1","parentId":"t1","timestamp":"2027-01-01T10:00:03Z","message":{"role":"user","content":[{"type":"text","text":"Task from your leader: fix x.go"}],"timestamp":1798797603000}}

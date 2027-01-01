@@ -7,6 +7,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import scenarioProfile from "./index.ts";
 import projectContext from "../project/index.ts";
 import { ENTRY } from "../shared/protocol.ts";
+import { TEST_REGISTRY } from "./test-profiles.ts";
 
 type Factory = (pi: ExtensionAPI) => void;
 
@@ -55,7 +56,7 @@ async function startSession(order: Factory[], flags: Record<string, string | boo
   return { entries, shutdown, registeredFlags };
 }
 
-const scenario: Factory = (pi) => scenarioProfile(pi, "/pkg/skills");
+const scenario: Factory = (pi) => scenarioProfile(pi, "/pkg/skills", [], "", {}, { registry: TEST_REGISTRY, env: {} });
 const project: Factory = (pi) => projectContext(pi);
 
 test("together they register each flag once (pi rejects a flag owned by two extensions)", async () => {
@@ -81,13 +82,13 @@ test("--allow-setup-change reaches the project extension too", async () => {
 });
 
 test("scenario-profile before project: no error", async () => {
-  const run = await startSession([scenario, project], { scenario: "debugger" });
+  const run = await startSession([scenario, project], { scenario: "lead" });
   assert.equal(run.shutdown, false);
   assert.deepEqual(run.entries.map((e) => e.customType), [ENTRY.scenario]);
 });
 
 test("project before scenario-profile under --scenario: error entry and shutdown", async () => {
-  const run = await startSession([project, scenario], { scenario: "debugger" });
+  const run = await startSession([project, scenario], { scenario: "lead" });
   assert.equal(run.shutdown, true);
   assert.equal(run.entries[0].customType, ENTRY.error);
   assert.match((run.entries[0].data as { message: string }).message, /must load before the project extension/);

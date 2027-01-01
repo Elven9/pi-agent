@@ -3,7 +3,7 @@
 version: 1
 name: pi-agent
 description: |
-  pi package: extensions, skills, prompts and scenarios for the pi coding agent, plus a Go
+  pi package: extensions, skills, scenarios and roles for the pi coding agent, plus a Go
   session parser (go/). TypeScript on Node 26, no runtime dependencies outside the bundles.
 
 # Short, always-on rules, in this order.
@@ -16,4 +16,4 @@ rules:
 # Strictly step-by-step instructions for one specific task each. Read on demand.
 workflows:
   - path: workflows/add-scenario.md
-    when: Adding a new scenario or changing a scenario's result schema.
+    when: Adding a new scenario or role, or changing a role's result schema.

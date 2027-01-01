@@ -12,13 +12,13 @@ const residentStart = (id: number, extra: Partial<ResidentStartRecord> = {}): En
 const start = (id: number, extra: Partial<StartRecord> = {}): EntryLike => ({
   type: "custom",
   customType: ENTRY.start,
-  data: { id, scenario: "review", kind: "task", task: `task ${id}`, startedAt: 1000, taskMessageId: `m${id}`, ...extra } satisfies StartRecord,
+  data: { id, role: "review", kind: "task", task: `task ${id}`, startedAt: 1000, taskMessageId: `m${id}`, ...extra } satisfies StartRecord,
 });
 
 const details = (id: number, status: ResultDetails["envelope"]["body"]["status"], reason?: string): ResultDetails => ({
   agentId: `a${id}`,
   resultId: `a${id}`,
-  scenario: "review",
+  role: "review",
   kind: "task",
   task: `task ${id}`,
   startedAt: 1000,

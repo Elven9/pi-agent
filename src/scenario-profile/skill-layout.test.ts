@@ -4,20 +4,20 @@ import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { scenarioNames } from "../shared/scenarios/index.ts";
-import { resolveSkills } from "./skill-layout.ts";
+import { profileNames, roleNames } from "../shared/profiles/index.ts";
+import { isManualOnly, resolveSkills } from "./skill-layout.ts";
 
 /** Creates `files` (paths relative to a new temp dir) and returns the dir. */
-async function tree(files: string[]): Promise<string> {
+async function tree(files: string[], contents: Record<string, string> = {}): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "pi-agent-skills-"));
-  for (const f of files) {
+  for (const f of [...files, ...Object.keys(contents)]) {
     await mkdir(dirname(join(root, f)), { recursive: true });
-    await writeFile(join(root, f), "x");
+    await writeFile(join(root, f), contents[f] ?? "x");
   }
   return root;
 }
 
-test("resolveSkills: shared skills first, then the scenario's, each sorted", async () => {
+test("resolveSkills: shared skills first, then the profile's, each sorted", async () => {
   const dir = await tree([
     "README.md",
     "zeta/SKILL.md",
@@ -35,7 +35,7 @@ test("resolveSkills: shared skills first, then the scenario's, each sorted", asy
     join(dir, "review/a-skill"),
     join(dir, "review/b-skill"),
   ]);
-  // Another scenario gets the shared skills and its own only.
+  // Another profile gets the shared skills and its own only.
   assert.deepEqual(await resolveSkills(dir, "other", ["review", "other"]), [
     join(dir, "alpha"),
     join(dir, "zeta"),
@@ -43,7 +43,7 @@ test("resolveSkills: shared skills first, then the scenario's, each sorted", asy
   ]);
 });
 
-test("resolveSkills: a scenario without a folder gets the shared skills", async () => {
+test("resolveSkills: a profile without a folder gets the shared skills", async () => {
   const dir = await tree(["alpha/SKILL.md"]);
   assert.deepEqual(await resolveSkills(dir, "code-writer", ["code-writer"]), [join(dir, "alpha")]);
 });
@@ -61,7 +61,7 @@ test("resolveSkills follows symlinked skill directories", async () => {
 
 test("resolveSkills rejects an unknown top-level folder", async () => {
   const dir = await tree(["typo/x-skill/SKILL.md"]);
-  await assert.rejects(resolveSkills(dir, "code-writer", ["code-writer"], ["grp"]), /typo: neither a shared skill .*grp.* \(known scenarios: code-writer\)/);
+  await assert.rejects(resolveSkills(dir, "code-writer", ["code-writer"], ["grp"]), /typo: neither a shared skill .*grp.* \(known profiles: code-writer\)/);
 });
 
 test("resolveSkills: group skills are shared, sorted in the group's place", async () => {
@@ -97,9 +97,9 @@ test("resolveSkills rejects a group folder that is also a skill", async () => {
   await assert.rejects(resolveSkills(dir, "code-writer", ["code-writer"], ["grp"]), /grp: has SKILL\.md but is also a skill group/);
 });
 
-test("resolveSkills rejects a group named like a scenario", async () => {
+test("resolveSkills rejects a group named like a profile", async () => {
   const dir = await tree(["alpha/SKILL.md"]);
-  await assert.rejects(resolveSkills(dir, "code-writer", ["code-writer"], ["code-writer"]), /"code-writer" is both a skill group and a scenario name/);
+  await assert.rejects(resolveSkills(dir, "code-writer", ["code-writer"], ["code-writer"]), /"code-writer" is both a skill group and a profile name/);
 });
 
 test("resolveSkills rejects a grouped skill named like a shared one", async () => {
@@ -107,22 +107,56 @@ test("resolveSkills rejects a grouped skill named like a shared one", async () =
   await assert.rejects(resolveSkills(dir, "code-writer", ["code-writer"], ["grp"]), /skill "alpha" is defined twice/);
 });
 
-test("resolveSkills rejects a folder that is both a skill and a scenario", async () => {
+test("resolveSkills rejects a folder that is both a skill and a profile", async () => {
   const dir = await tree(["code-writer/SKILL.md"]);
-  await assert.rejects(resolveSkills(dir, "code-writer", ["code-writer"]), /code-writer: has SKILL\.md but is also a scenario name/);
+  await assert.rejects(resolveSkills(dir, "code-writer", ["code-writer"]), /code-writer: has SKILL\.md but is also a profile name/);
 });
 
-test("resolveSkills rejects a scenario subfolder without SKILL.md", async () => {
+test("resolveSkills rejects a profile subfolder without SKILL.md", async () => {
   const dir = await tree(["code-writer/notes/readme.md"]);
-  await assert.rejects(resolveSkills(dir, "code-writer", ["code-writer"]), /code-writer\/notes: scenario skill without SKILL\.md/);
+  await assert.rejects(resolveSkills(dir, "code-writer", ["code-writer"]), /code-writer\/notes: profile skill without SKILL\.md/);
 });
 
-test("resolveSkills rejects a scenario skill named like a shared one", async () => {
+test("resolveSkills rejects a profile skill named like a shared one", async () => {
   const dir = await tree(["alpha/SKILL.md", "code-writer/alpha/SKILL.md"]);
   await assert.rejects(resolveSkills(dir, "code-writer", ["code-writer"]), /skill "alpha" is defined twice/);
 });
 
-test("the repo's skills folder is valid for every scenario", async () => {
+test("resolveSkills: a role and a scenario both get their own profile folder", async () => {
+  const dir = await tree(["sculptor-lead/lead-skill/SKILL.md", "the-sculptor/role-skill/SKILL.md"]);
+  const known = ["sculptor-lead", "the-sculptor"];
+  assert.deepEqual(await resolveSkills(dir, "sculptor-lead", known), [join(dir, "sculptor-lead/lead-skill")]);
+  assert.deepEqual(await resolveSkills(dir, "the-sculptor", known), [join(dir, "the-sculptor/role-skill")]);
+});
+
+const MANUAL_ONLY = "---\nname: design-docs\ndescription: d\ndisable-model-invocation: true\n---\nbody\n";
+
+test("isManualOnly reads disable-model-invocation from the frontmatter only", () => {
+  assert.equal(isManualOnly(MANUAL_ONLY), true);
+  assert.equal(isManualOnly("---\nname: x\ndisable-model-invocation: false\n---\n"), false);
+  assert.equal(isManualOnly("---\nname: x\n---\ndisable-model-invocation: true\n"), false);
+  assert.equal(isManualOnly("no frontmatter"), false);
+});
+
+test("resolveSkills with roles: a manual-only skill in a role folder fails, in a scenario folder it passes", async () => {
+  const known = ["sculptor-lead", "the-sculptor"];
+  const options = { roles: ["the-sculptor"] };
+  const inRole = await tree([], { "the-sculptor/design-docs/SKILL.md": MANUAL_ONLY });
+  for (const profile of known) {
+    await assert.rejects(resolveSkills(inRole, profile, known, [], options), { message: "skills/the-sculptor/design-docs: manual-only skill in a role folder" });
+  }
+  const inScenario = await tree([], { "sculptor-lead/design-docs/SKILL.md": MANUAL_ONLY, "the-sculptor/model-skill/SKILL.md": "---\nname: model-skill\n---\n" });
+  assert.deepEqual(await resolveSkills(inScenario, "sculptor-lead", known, [], options), [join(inScenario, "sculptor-lead/design-docs")]);
+  assert.deepEqual(await resolveSkills(inScenario, "the-sculptor", known, [], options), [join(inScenario, "the-sculptor/model-skill")]);
+});
+
+test("resolveSkills without roles does not check for manual-only skills", async () => {
+  const dir = await tree([], { "the-sculptor/design-docs/SKILL.md": MANUAL_ONLY });
+  assert.deepEqual(await resolveSkills(dir, "the-sculptor", ["the-sculptor"], []), [join(dir, "the-sculptor/design-docs")]);
+});
+
+test("the repo's skills folder is valid for every profile", async () => {
   const skillsDir = resolve(dirname(fileURLToPath(import.meta.url)), "../../skills");
-  for (const name of scenarioNames()) await resolveSkills(skillsDir, name, scenarioNames());
+  // With the manual-only check for role folders: no role folder holds a manual-only skill.
+  for (const name of profileNames()) await resolveSkills(skillsDir, name, profileNames(), undefined, { roles: roleNames() });
 });

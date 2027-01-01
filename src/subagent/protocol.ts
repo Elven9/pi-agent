@@ -93,7 +93,9 @@ export type ThinkingLevel = (typeof THINKING_LEVELS)[number];
 export interface StartRecord {
   /** Agent number: `a<id>`. */
   id: number;
-  /** Missing: a general subagent (pi's own prompt and tools, no `--scenario`). */
+  /** The child's role (`--role`). Missing: a general subagent (pi's own prompt and tools). */
+  role?: string;
+  /** Written before roles (pi-agent 0.22.0 and older) for the role: read through recordedRole, never written. */
   scenario?: string;
   kind: "task";
   task: string;
@@ -127,7 +129,9 @@ export interface ResultDetails {
   agentId: string;
   /** Equal to `agentId` in v1; herd results will get a suffix (`a4.2`). */
   resultId: string;
-  /** Missing: a general subagent (no scenario). */
+  /** From the start record. Missing: a general subagent (no role). */
+  role?: string;
+  /** Written before roles (pi-agent 0.22.0 and older) for the role: read through recordedRole, never written. */
   scenario?: string;
   kind: "task";
   task: string;
@@ -155,6 +159,17 @@ export interface EndRecord {
 }
 
 export const agentId = (n: number): string => `a${n}`;
+
+/**
+ * Role of a start record, result details or resident message, written now (`role`) or before
+ * roles (`scenario`, pi-agent 0.22.0 and older; files are never rewritten). Undefined: general.
+ */
+export function recordedRole(d: { role?: string; scenario?: string }): string | undefined {
+  return d.role ?? d.scenario;
+}
+
+/** `{ role }` to spread into a record, or nothing for a general subagent. Writers write `role` only. */
+export const withRole = (role: string | undefined): { role?: string } => (role !== undefined ? { role } : {});
 
 /** `a3`, `A3` or `3` -> 3; undefined when not an agent ID. */
 export function parseAgentId(text: string): number | undefined {
@@ -204,6 +219,8 @@ export interface ResidentStartRecord {
   id: number;
   kind: "resident";
   /** Missing: general. */
+  role?: string;
+  /** Written before roles (pi-agent 0.22.0 and older) for the role: read through recordedRole, never written. */
   scenario?: string;
   /** At most LABEL_MAX chars, trimmed, no newlines. */
   label?: string;
@@ -251,6 +268,9 @@ export interface MessageDetails {
   text: string;
   detail?: unknown;
   detailKind?: string;
+  /** The resident's role; missing: general. */
+  role?: string;
+  /** Written before roles (pi-agent 0.22.0 and older) for the role: read through recordedRole, never written. */
   scenario?: string;
   label?: string;
   /** interrupted: leader_exit | reload | new | resume | crashed…; killed: user | leader; failed: session_missing. */

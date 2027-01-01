@@ -111,7 +111,7 @@ function fakeUi(answer = true) {
 
 /** Spawns resident a1 (code-writer) and lets its first turn end with `reply`. */
 async function spawnAndReply(s: Awaited<ReturnType<typeof makeSession>>, reply = "first reply", spawnArgs: object = {}) {
-  s.faux.setResponses([call("subagent_spawn", { kind: "resident", scenario: "code-writer", task: "review auth", ...spawnArgs }, "s1"), fauxAssistantMessage(fauxText("spawned"))]);
+  s.faux.setResponses([call("subagent_spawn", { kind: "resident", role: "code-writer", task: "review auth", ...spawnArgs }, "s1"), fauxAssistantMessage(fauxText("spawned"))]);
   await s.session.prompt("start a reviewer");
   s.faux.setResponses([fauxAssistantMessage(fauxText("got the reply"))]);
   turn(s.child(1), "reply", reply);
@@ -123,7 +123,7 @@ async function spawnAndReply(s: Awaited<ReturnType<typeof makeSession>>, reply =
 const RESIDENT: ResidentStartRecord = {
   id: 4,
   kind: "resident",
-  scenario: "code-writer",
+  role: "code-writer",
   label: "auth-reviewer",
   project: "/p",
   model: "anthropic/claude-x",
@@ -136,7 +136,7 @@ const RESIDENT: ResidentStartRecord = {
 
 test("a new resident child runs in RPC mode with its name, recorded model and thinking, in the subagents folder with its session ID", () => {
   assert.deepEqual(residentChildArgs(RESIDENT, { model: { provider: "openai", id: "gpt-x" }, thinking: "low" }, "/sessions/x/subagents"), [
-    "--mode", "rpc", "--scenario", "code-writer", "--name", "subagent a4 (code-writer, auth-reviewer)",
+    "--mode", "rpc", "--role", "code-writer", "--name", "subagent a4 (code-writer, auth-reviewer)",
     "--project", "/p", "--model", "anthropic/claude-x", "--thinking", "high",
     "--session-dir", "/sessions/x/subagents", "--session-id", "c-4",
   ]);
@@ -149,7 +149,7 @@ test("a revived resident child opens its session file instead of a session folde
 });
 
 test("a general resident without label gets codemode tools, the general name and the leader's model", () => {
-  const { scenario: _s, label: _l, project: _p, model: _m, thinking: _t, ...general } = RESIDENT;
+  const { role: _s, label: _l, project: _p, model: _m, thinking: _t, ...general } = RESIDENT;
   assert.deepEqual(residentChildArgs(general, { model: { provider: "openai", id: "gpt-x" }, thinking: "low" }, "/d"), [
     "--mode", "rpc", "--tools", "+codemode", "--name", "subagent a4 (general)", "--model", "openai/gpt-x", "--thinking", "low",
     "--session-dir", "/d", "--session-id", "c-4",
@@ -200,7 +200,7 @@ test("reportedUsage sums the leader's subagent usage entries of one agent per mo
 
 test("spawn resident: start and send #1 records, the task is the first prompt, the result names the resident", async () => {
   const s = await makeSession();
-  s.faux.setResponses([call("subagent_spawn", { kind: "resident", label: "auth-reviewer", scenario: "code-writer", task: "review auth" }, "s1"), fauxAssistantMessage(fauxText("ok"))]);
+  s.faux.setResponses([call("subagent_spawn", { kind: "resident", label: "auth-reviewer", role: "code-writer", task: "review auth" }, "s1"), fauxAssistantMessage(fauxText("ok"))]);
   await s.session.prompt("go");
   const [start] = custom(s.sessionManager, RESIDENT_ENTRY.start) as ResidentStartRecord[];
   assert.equal(start!.id, 1);
@@ -287,7 +287,7 @@ test("spawning a 31st resident fails with the cap error and records nothing", as
 
 test("a question names subagent_send a1; the answer reaches the idle resident as prompt", async () => {
   const s = await makeSession();
-  s.faux.setResponses([call("subagent_spawn", { kind: "resident", scenario: "code-writer", task: "review auth" }, "s1"), fauxAssistantMessage(fauxText("ok"))]);
+  s.faux.setResponses([call("subagent_spawn", { kind: "resident", role: "code-writer", task: "review auth" }, "s1"), fauxAssistantMessage(fauxText("ok"))]);
   await s.session.prompt("go");
   s.faux.setResponses([call("subagent_send", { id: "a1", message: "yes, include tests" }, "q1"), fauxAssistantMessage(fauxText("answered"))]);
   turn(s.child(1), "question", "Should I include the tests?");
@@ -439,7 +439,7 @@ test("subagent_list: alive residents and running tasks in spawn order, then the 
   const s = await makeSession();
   await spawnAndReply(s, "done", { label: "auth-reviewer" });
   s.faux.setResponses([
-    call("subagent_spawn", { scenario: "debugger", task: "one-off" }, "s2"),
+    call("subagent_spawn", { role: "debugger", task: "one-off" }, "s2"),
     call("subagent_spawn", { kind: "resident", task: "second" }, "s3"),
     call("subagent_list", {}, "l1"),
     fauxAssistantMessage(fauxText("ok")),
@@ -463,7 +463,7 @@ function fiftyMessages() {
   const start: ResidentStartRecord = {
     id: 1,
     kind: "resident",
-    scenario: "code-writer",
+    role: "code-writer",
     label: "reviewer",
     startedAt: 1_000,
     childSessionId: "c-1",
@@ -479,7 +479,7 @@ function fiftyMessages() {
       n: i,
       kind: "reply",
       text: `answer ${i} with a few more words to fill the line`,
-      scenario: "code-writer",
+      role: "code-writer",
       label: "reviewer",
       ts: 1_005 + i * 10,
       ...(i === 3 && { detail: { files: ["auth.ts"] }, detailKind: "code-writer/v1" }),
@@ -866,7 +866,7 @@ test("the widget does not refresh while residents only sleep", async () => {
   s.session.dispose();
 });
 
-const residentMessage = (kind: MessageDetails["kind"], text: string): MessageDetails => ({ agentId: "a4", messageId: "a4.3", n: 3, kind, text, scenario: "code-writer", ts: 0 });
+const residentMessage = (kind: MessageDetails["kind"], text: string): MessageDetails => ({ agentId: "a4", messageId: "a4.3", n: 3, kind, text, role: "code-writer", ts: 0 });
 
 const renderRow = (s: Awaited<ReturnType<typeof makeSession>>, d: MessageDetails) => {
   const th = { fg: (c: string, t: string) => `<${c}>${t}`, bold: (t: string) => t };

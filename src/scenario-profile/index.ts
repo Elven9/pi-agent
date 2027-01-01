@@ -7,15 +7,26 @@ import { externalSkillRoots, findExternalSkills } from "../shared/external-skill
 import {
   ENTRY,
   PROJECT_CHANNEL,
+  ROLE_CHANNEL,
+  ROLE_FLAG,
   SCENARIO_CHANNEL,
   SCENARIO_FLAG,
   SKILLS_CHANNEL,
   type ProjectAnnounced,
+  type RoleSelected,
   type ScenarioSelected,
   type SkillsAnnounced,
 } from "../shared/protocol.ts";
 import { decideMcpServers, mcpServerConfig, type McpEnv } from "../shared/mcp-servers.ts";
-import { getScenario, scenarioNames, type Scenario } from "../shared/scenarios/index.ts";
+import {
+  getRole,
+  getScenario,
+  profileNames,
+  roleNames,
+  scenarioNames,
+  type ProfileBase,
+  type Registry,
+} from "../shared/profiles/index.ts";
 import {
   ALLOW_SETUP_CHANGE_CHANNEL,
   ALLOW_SETUP_CHANGE_DESCRIPTION,
@@ -23,13 +34,24 @@ import {
   decideSetup,
   type AllowSetupChange,
   sameEntry,
+  ROLE_ENTRY_VERSION,
   SCENARIO_ENTRY_VERSION,
-  sessionScenario,
+  sessionRoleEntry,
   sessionScenarioEntry,
+  type RoleEntry,
   type ScenarioEntry,
 } from "../shared/session-setup.ts";
+import { SUBAGENT_ENV } from "../subagent/protocol.ts";
 import { GLOBAL_RULES, GLOBAL_RULES_SECTION, globalRulesSection } from "./global-rules.ts";
 import { scenarioActiveTools, scenarioRules, skillActive, type SkillRules } from "./profile.ts";
+
+/** The registered profiles (src/shared/profiles). */
+const REGISTRY: Registry = { scenarioNames, roleNames, profileNames, getScenario, getRole };
+
+/** The error of `--role` at the top level. */
+export const roleAtTopLevelError = (name: string) => `--role is for subagents: roles run under subagent_spawn (role: "${name}")`;
+/** The error of `--scenario` in a subagent. */
+export const scenarioInSubagentError = (name: string) => `A subagent runs a role, not a scenario (--scenario ${name})`;
 
 /**
  * This package's skills folder. Bundled: dist/scenario-profile.js -> ../skills. From source
@@ -53,8 +75,10 @@ function real(path: string): string {
  * Scenario profile extension (package manifest: dist/scenario-profile.js; subagents load it
  * too). In every session it adds the global rules (GLOBAL_RULES,
  * `rules/global.md`, opened by a precedence line; none when empty) as a `<global_rules>` section, after `<rules>` (pi's own without a scenario,
- * the scenario's with one). Otherwise inert unless pi is started with `--scenario <name>`; then
- * the session gets that scenario's profile:
+ * the scenario's with one). Otherwise inert unless pi is started with a profile: `--scenario <name>`
+ * at the top level, `--role <name>` in a subagent (PI_AGENT_SUBAGENT=1). The other flag is refused
+ * in each (the session stops, like an unknown name). The session then gets that profile (a
+ * scenario or a role, both applied the same way; "scenario" below means either):
  *
  * - system prompt: the scenario's prompt replaces pi's default preamble (`customPrompt`, as
  *   `--system-prompt` would); appended prompts, context files, skills, cwd and extension
@@ -65,7 +89,7 @@ function real(path: string): string {
  *   codemode's; hidden tools' rules too (with `codemode.mode: "only"` they are in codemode's
  *   description),
  * - tools: built-in tools are exactly the scenario's; tools from extensions stay,
- * - skills: other scenarios' skills (`skills/<other scenario>/`) are left out of the prompt.
+ * - skills: other profiles' skills (`skills/<other profile>/`) are left out of the prompt.
  *   External skills (not from this package, e.g. ~/.agents/skills or other pi packages) are left
  *   out unless the scenario includes them (`externalSkills.include`); included ones are added
  *   (after pi's, in include order) when installed and not already there, e.g. turned off in
@@ -82,8 +106,11 @@ function real(path: string): string {
  * - announces the resulting skill names on SKILLS_CHANNEL at session start (and again when the
  *   project's skills arrive), for the activation hint.
  *
- * This extension owns the `--scenario` flag and announces the scenario on SCENARIO_CHANNEL (the
- * subagent child and the context view listen).
+ * This extension owns the `--scenario` and `--role` flags and announces the profile on
+ * SCENARIO_CHANNEL (top level) or ROLE_CHANNEL (subagent); the subagent child and the context view
+ * listen. It records it as `pi-agent.scenario` or `pi-agent.role` with the same setup rules
+ * (shared/session-setup.ts). A subagent session from before roles has only `pi-agent.scenario`:
+ * that counts as its recorded role.
  *
  * Load order: this extension must load before the project extension, so `<rules>` is added
  * before the project's sections (block B) and stays in cache block A. Under `--scenario` the
@@ -103,12 +130,51 @@ function loadIncluded(names: readonly string[], roots: readonly string[]): Skill
   });
 }
 
-/** Appends a `pi-agent.scenario` entry unless the session's last one already says the same. */
-function recordScenarioEntry(pi: ExtensionAPI, entries: Iterable<unknown>, name: string | null): void {
-  const entry: ScenarioEntry = { version: SCENARIO_ENTRY_VERSION, name };
-  const last = sessionScenarioEntry(entries);
-  // No entry already means none.
-  if (name === null ? last?.name : !sameEntry(last, entry)) pi.appendEntry<ScenarioEntry>(ENTRY.scenario, entry);
+/** What a session runs: a scenario (top level) or a role (subagent), and how each is told and recorded. */
+interface ProfileKind {
+  what: "scenario" | "role";
+  flag: string;
+  channel: string;
+  entryType: string;
+  lookup: (name: string) => ProfileBase;
+  /** The session's recorded entry of this kind (a role: an old subagent's pi-agent.scenario too). */
+  recorded: (entries: Iterable<unknown>) => ScenarioEntry | RoleEntry | undefined;
+  /** The session's last entry of this kind's own type. */
+  own: (entries: Iterable<unknown>) => ScenarioEntry | RoleEntry | undefined;
+  version: typeof SCENARIO_ENTRY_VERSION | typeof ROLE_ENTRY_VERSION;
+}
+
+function profileKind(subagent: boolean, registry: Registry): ProfileKind {
+  return subagent
+    ? {
+        what: "role",
+        flag: ROLE_FLAG,
+        channel: ROLE_CHANNEL,
+        entryType: ENTRY.role,
+        lookup: (n) => registry.getRole(n),
+        recorded: (e) => sessionRoleEntry(e),
+        own: (e) => sessionRoleEntry(e, false),
+        version: ROLE_ENTRY_VERSION,
+      }
+    : {
+        what: "scenario",
+        flag: SCENARIO_FLAG,
+        channel: SCENARIO_CHANNEL,
+        entryType: ENTRY.scenario,
+        lookup: (n) => registry.getScenario(n),
+        recorded: sessionScenarioEntry,
+        own: sessionScenarioEntry,
+        version: SCENARIO_ENTRY_VERSION,
+      };
+}
+
+/** Appends the kind's entry (`pi-agent.scenario` / `pi-agent.role`) unless the session's last one already says the same. */
+function recordProfileEntry(pi: ExtensionAPI, kind: ProfileKind, entries: Iterable<unknown>, name: string | null): void {
+  const entry = { version: kind.version, name };
+  const list = [...entries];
+  // No entry already means none; an old subagent's pi-agent.scenario counts, so dropping it is recorded.
+  // A name is recorded in the kind's own entry (an old subagent resumed with its role gets a pi-agent.role).
+  if (name === null ? kind.recorded(list)?.name : !sameEntry(kind.own(list), entry)) pi.appendEntry(kind.entryType, entry);
 }
 
 export default function scenarioProfile(
@@ -117,17 +183,31 @@ export default function scenarioProfile(
   externalRoots: readonly string[] = externalSkillRoots(),
   globalRules: string = GLOBAL_RULES,
   mcpEnv: McpEnv = {},
+  deps: {
+    /** The profiles (tests inject; default: the registered ones). */
+    registry?: Registry;
+    /** Tells a subagent (SUBAGENT_ENV=1) from a top-level session (default: process.env). */
+    env?: NodeJS.ProcessEnv;
+  } = {},
 ) {
+  const registry = deps.registry ?? REGISTRY;
+  const subagent = (deps.env ?? process.env)[SUBAGENT_ENV] === "1";
+  const kind = profileKind(subagent, registry);
   pi.registerFlag(SCENARIO_FLAG, {
     type: "string",
     description: "pi-agent scenario: use its system prompt, tools and skills",
+  });
+  pi.registerFlag(ROLE_FLAG, {
+    type: "string",
+    description: "pi-agent role of a subagent (set by its leader; refused at the top level)",
   });
   // Owned here; the project extension gets its value on ALLOW_SETUP_CHANGE_CHANNEL.
   pi.registerFlag(ALLOW_SETUP_CHANGE_FLAG, { type: "boolean", description: ALLOW_SETUP_CHANGE_DESCRIPTION });
   /** A startup error in the TUI, printed on shutdown (the TUI would paint over it now). */
   let startupError: string | undefined;
 
-  let scenario: Scenario | undefined;
+  /** The session's profile: the scenario (`--scenario`, top level) or role (`--role`, subagent). */
+  let scenario: ProfileBase | undefined;
   const root = real(skillsDir);
   /** Skill folder -> kept, for the current rules (cleared when they change). */
   const kept = new Map<string, boolean>();
@@ -139,7 +219,7 @@ export default function scenarioProfile(
   /** The project's skills that are installed: this package's skills first, then the external roots. */
   let projectSkills: Skill[] = [];
 
-  const recordScenario = (ctx: ExtensionContext, name: string | null) => recordScenarioEntry(pi, ctx.sessionManager.getEntries(), name);
+  const recordProfile = (ctx: ExtensionContext, name: string | null) => recordProfileEntry(pi, kind, ctx.sessionManager.getEntries(), name);
 
   pi.on("session_shutdown", () => {
     if (startupError === undefined) return;
@@ -154,7 +234,7 @@ export default function scenarioProfile(
 
   const rules = (): SkillRules => ({
     skillsDir: root,
-    ...(scenario && { scenario: { name: scenario.name, known: scenarioNames(), include: includedNames } }),
+    ...(scenario && { scenario: { name: scenario.name, known: registry.profileNames(), include: includedNames } }),
     ...(projectInclude && { project: new Set(projectInclude) }),
   });
 
@@ -192,7 +272,7 @@ export default function scenarioProfile(
   };
 
   /** Register the scenario's MCP servers that apply here; warn about missing programs, never fail. */
-  const registerMcpServers = (s: Scenario, ctx: Pick<ExtensionContext, "cwd" | "hasUI" | "ui">) => {
+  const registerMcpServers = (s: ProfileBase, ctx: Pick<ExtensionContext, "cwd" | "hasUI" | "ui">) => {
     if (!s.mcpServers?.length) return;
     const warn = (message: string) => {
       if (ctx.hasUI) ctx.ui.notify(message, "warning");
@@ -231,12 +311,35 @@ export default function scenarioProfile(
       else console.error(`[pi-agent] ${message}`);
       abortSession(pi, ctx, message);
     };
-    // The session's setup is fixed (shared/session-setup.ts): recorded scenario vs --scenario.
-    const flag = pi.getFlag(SCENARIO_FLAG);
-    const current = typeof flag === "string" && flag !== "" ? flag : undefined;
-    const recorded = sessionScenario(ctx.sessionManager.getEntries());
+    const flagValue = (flag: string) => {
+      const v = pi.getFlag(flag);
+      return typeof v === "string" && v !== "" ? v : undefined;
+    };
+    // Scenarios run at the top level, roles in subagents; the other flag stops the session.
+    const misplaced = subagent ? flagValue(SCENARIO_FLAG) : flagValue(ROLE_FLAG);
+    if (misplaced !== undefined) {
+      fail(subagent ? scenarioInSubagentError(misplaced) : roleAtTopLevelError(misplaced));
+      return;
+    }
+    // The session's setup is fixed (shared/session-setup.ts): recorded profile vs the flag.
+    const current = flagValue(kind.flag);
+    const entries = ctx.sessionManager.getEntries();
+    const recorded = kind.recorded(entries)?.name ?? undefined;
+    /** A recorded name that is no longer a profile of this kind: the lookup error, and how to go on. */
+    const unknownRecorded = (): string | undefined => {
+      if (recorded === undefined) return undefined;
+      try {
+        kind.lookup(recorded);
+        return undefined;
+      } catch (err) {
+        return (
+          `${(err as Error).message}. This session was recorded with it: pass --${ALLOW_SETUP_CHANGE_FLAG} ` +
+          `to start it with another ${kind.what} or none.`
+        );
+      }
+    };
     const decision = decideSetup({
-      what: "scenario",
+      what: kind.what,
       reason: event.reason,
       recorded,
       current,
@@ -245,15 +348,16 @@ export default function scenarioProfile(
       allowChange,
     });
     if ("error" in decision) {
-      fail(decision.error);
+      fail(unknownRecorded() ?? decision.error);
       return;
     }
     const name = decision.use === "recorded" ? recorded : current;
     if (decision.use === "recorded" && recorded !== current && ctx.hasUI) {
-      ctx.ui.notify(`[pi-agent] Scenario ${recorded}, as recorded in this session`, "info");
+      const label = kind.what === "role" ? "Role" : "Scenario";
+      ctx.ui.notify(`[pi-agent] ${label} ${recorded}, as recorded in this session`, "info");
     }
     if (name === undefined) {
-      recordScenario(ctx, null); // only after --allow-setup-change dropped a recorded one
+      recordProfile(ctx, null); // only after --allow-setup-change dropped a recorded one
       announceSkills();
       return;
     }
@@ -264,21 +368,29 @@ export default function scenarioProfile(
       );
       return;
     }
+    let profile: ProfileBase;
     try {
-      scenario = getScenario(name);
+      profile = kind.lookup(name);
     } catch (err) {
-      fail((err as Error).message);
+      fail((name === recorded && unknownRecorded()) || (err as Error).message);
       return;
     }
-    included = loadIncluded(scenario.externalSkills?.include ?? [], externalRoots);
-    includedNames = new Set(scenario.externalSkills?.include ?? []);
-    kept.clear();
-    pi.events.emit(SCENARIO_CHANNEL, { name } satisfies ScenarioSelected);
-    recordScenario(ctx, name);
-    pi.setActiveTools(scenarioActiveTools(scenario.tools, pi.getActiveTools(), pi.getAllTools()));
-    registerMcpServers(scenario, ctx);
-    announceSkills();
+    if (kind.what === "role") pi.events.emit(ROLE_CHANNEL, { name } satisfies RoleSelected);
+    else pi.events.emit(SCENARIO_CHANNEL, { name } satisfies ScenarioSelected);
+    recordProfile(ctx, name);
+    applyProfile(profile, ctx);
   });
+
+  /** Applies a scenario or a role the same way: tools, included external skills, MCP servers, skills. */
+  const applyProfile = (profile: ProfileBase, ctx: ExtensionContext) => {
+    scenario = profile;
+    included = loadIncluded(profile.externalSkills?.include ?? [], externalRoots);
+    includedNames = new Set(profile.externalSkills?.include ?? []);
+    kept.clear();
+    pi.setActiveTools(scenarioActiveTools(profile.tools, pi.getActiveTools(), pi.getAllTools()));
+    registerMcpServers(profile, ctx);
+    announceSkills();
+  };
 
   // pi rebuilds the options from its base for every prompt, so set them every time; they
   // never change within a session, so pi sees no delta.

@@ -26,7 +26,7 @@ const LEADER = "leader-1";
 const startData = (id: number, extra: Partial<ResidentStartRecord> = {}): ResidentStartRecord => ({
   id,
   kind: "resident",
-  scenario: "code-writer",
+  role: "code-writer",
   label: `label ${id}`,
   startedAt: 1000,
   childSessionId: `c${id}`,
@@ -196,7 +196,7 @@ test("reconcile: a resident whose last record is a send gets exactly one interru
       n: 2,
       kind: "interrupted",
       text: INTERRUPTED_LEADER_EXIT,
-      scenario: "code-writer",
+      role: "code-writer",
       label: "label 1",
       reason: "leader_exit",
       ts: 9000,
@@ -218,11 +218,12 @@ test("reconcile: a resident without any send, or killed after a send, gets no in
 
 test("reconcile: an interrupted notice numbers after the pending messages written in the same call", () => {
   // Pending a1.1 was recorded at session end, then a send the leader never saw the end of.
-  const messages = residentReconcile(indexResidents([start(1, { label: undefined, scenario: undefined }), send(1, 1), pending(1, 1), send(1, 2)], LEADER), 9000);
+  const messages = residentReconcile(indexResidents([start(1, { label: undefined, role: undefined }), send(1, 1), pending(1, 1), send(1, 2)], LEADER), 9000);
   assert.deepEqual(messages.map((m) => [m.messageId, m.kind]), [
     ["a1.1", "reply"],
     ["a1.2", "interrupted"],
   ]);
+  assert.equal("role" in messages[1]!, false);
   assert.equal("scenario" in messages[1]!, false);
   assert.equal("label" in messages[1]!, false);
 });

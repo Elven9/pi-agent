@@ -8,7 +8,7 @@ const th = { fg: (color: string, text: string) => `<${color}>${text}`, bold: (te
 const result = (body: Partial<ResultBody> = {}): ResultDetails => ({
   agentId: "a3",
   resultId: "a3",
-  scenario: "review",
+  role: "review",
   kind: "task",
   task: "check auth",
   startedAt: 0,
@@ -16,7 +16,7 @@ const result = (body: Partial<ResultBody> = {}): ResultDetails => ({
   envelope: { v: 1, id: "m", from: "agent:a3", to: "leader", kind: "result", ts: 0, body: { status: "ok", summary: "first line\nsecond line", ...body } },
 });
 
-test("header: label like codemode's (accent), ID, scenario, coloured status, duration", () => {
+test("header: label like codemode's (accent), ID, role, coloured status, duration", () => {
   assert.equal(headerLine(result(), th), "<accent>[subagent] a3 <muted>· review <muted>· <success>ok <muted>· <dim>2m14s");
   assert.match(headerLine(result({ status: "error" }), th), /<error>error/);
   assert.match(headerLine({ ...result(), costUsd: 0.0641 }, th), /<dim>2m14s <muted>· <dim>\$0\.06$/);
@@ -84,7 +84,7 @@ const message = (d: Partial<MessageDetails> = {}): MessageDetails => ({
   n: 3,
   kind: "reply",
   text: "the token is reused in login\nsecond line",
-  scenario: "code-writer",
+  role: "code-writer",
   label: "auth-reviewer",
   ts: 0,
   ...d,
@@ -106,9 +106,9 @@ test("message row: header with message ID, label and kind, the text's first line
   ]);
 });
 
-test("message row: without a label the scenario names the agent; an implicit reply says so", () => {
+test("message row: without a label the role names the agent; an implicit reply says so", () => {
   assert.match(messageHeaderLine(message({ label: undefined, kind: "implicit" }), th), /· code-writer <muted>· <success>reply \(implicit\)$/);
-  assert.match(messageHeaderLine(message({ label: undefined, scenario: undefined }), th), /· general <muted>·/);
+  assert.match(messageHeaderLine(message({ label: undefined, role: undefined }), th), /· general <muted>·/);
 });
 
 test("message row: the text is cut at TASK_CHARS with ...", () => {

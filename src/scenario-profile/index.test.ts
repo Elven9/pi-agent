@@ -7,9 +7,9 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import scenarioProfile from "./index.ts";
 import { keepSkill, scenarioActiveTools, scenarioRules, skillActive } from "./profile.ts";
 import { GLOBAL_RULES, GLOBAL_RULES_PRECEDENCE, globalRulesSection } from "./global-rules.ts";
-import { ENTRY, PROJECT_CHANNEL, SCENARIO_CHANNEL, SKILLS_CHANNEL } from "../shared/protocol.ts";
-import { defineScenario, getScenario } from "../shared/scenarios/index.ts";
-import { Type } from "typebox";
+import { ENTRY, PROJECT_CHANNEL, ROLE_CHANNEL, SCENARIO_CHANNEL, SKILLS_CHANNEL } from "../shared/protocol.ts";
+import { defineScenario, getRole, type Registry } from "../shared/profiles/index.ts";
+import { LEAD, RULED_LEAD, SUBAGENT, TEST_REGISTRY } from "./test-profiles.ts";
 import { chmod } from "node:fs/promises";
 import type { McpEnv } from "../shared/mcp-servers.ts";
 
@@ -25,6 +25,10 @@ interface FakeOptions {
   mcpEnv?: McpEnv;
   /** registerMcpServer throws this message. */
   registerError?: string;
+  /** Default: TEST_REGISTRY (test scenarios, registered roles). */
+  registry?: Registry;
+  /** Process environment; default {} (top level), SUBAGENT for a subagent. */
+  env?: NodeJS.ProcessEnv;
 }
 
 function fakePi(flags: Record<string, string | undefined>, externalRoots: string[] = [], globalRules = "", skillsDir = SKILLS, o: FakeOptions = {}) {
@@ -71,7 +75,10 @@ function fakePi(flags: Record<string, string | undefined>, externalRoots: string
       mcp.push({ name, config });
     },
   } as unknown as ExtensionAPI;
-  scenarioProfile(pi, skillsDir, externalRoots, globalRules, o.mcpEnv ?? { env: { PATH: "" }, home: "/nonexistent" });
+  scenarioProfile(pi, skillsDir, externalRoots, globalRules, o.mcpEnv ?? { env: { PATH: "" }, home: "/nonexistent" }, {
+    registry: o.registry ?? TEST_REGISTRY,
+    env: o.env ?? {},
+  });
   const ctx = {
     shutdown: () => (shutdown = true),
     cwd: o.cwd ?? "/nonexistent",
@@ -146,7 +153,7 @@ test("global rules without --scenario: only a <global_rules> section, precedence
 });
 
 test("global rules with --scenario: <global_rules> after the scenario's <rules>, not in it", () => {
-  const pi = fakePi({ scenario: "debugger" }, [], "- Global 1");
+  const pi = fakePi({ scenario: "lead" }, [], "- Global 1");
   pi.emit("session_start");
   const options = promptOptions();
   pi.emit("before_agent_start", { systemPromptOptions: options });
@@ -160,7 +167,7 @@ test("globalRulesSection: precedence line only with rules", () => {
   assert.equal(globalRulesSection(" \n "), undefined);
   assert.equal(globalRulesSection("\n- a\n"), `${GLOBAL_RULES_PRECEDENCE}\n\n- a`);
   // Empty rules file: no <global_rules> section, even with a scenario.
-  const pi = fakePi({ scenario: "debugger" }, [], " \n");
+  const pi = fakePi({ scenario: "lead" }, [], " \n");
   pi.emit("session_start");
   const options = promptOptions();
   pi.emit("before_agent_start", { systemPromptOptions: options });
@@ -184,11 +191,12 @@ test("unknown scenario: records an error entry and shuts down", () => {
 });
 
 test("applies the scenario's prompt, tools and skills", () => {
-  const pi = fakePi({ scenario: "debugger" });
+  const pi = fakePi({ scenario: "lead" });
   pi.emit("session_start");
   assert.deepEqual(pi.announced, [
-    { channel: SCENARIO_CHANNEL, data: { name: "debugger" } },
-    { channel: SKILLS_CHANNEL, data: { skills: ["shared", "synology-nas", "debugger-only"], missing: [] } },
+    { channel: SCENARIO_CHANNEL, data: { name: "lead" } },
+    // Roles' folders are other profiles' skills.
+    { channel: SKILLS_CHANNEL, data: { skills: ["shared", "synology-nas"], missing: [] } },
   ]);
   assert.deepEqual(pi.active, ["codemode", "read", "bash", "my_tool"]);
 
@@ -196,11 +204,11 @@ test("applies the scenario's prompt, tools and skills", () => {
   for (let i = 0; i < 2; i++) {
     const options = promptOptions();
     pi.emit("before_agent_start", { systemPromptOptions: options });
-    assert.equal(options.customPrompt, getScenario("debugger").systemPrompt);
+    assert.equal(options.customPrompt, LEAD.systemPrompt);
     assert.deepEqual(
       options.skills.map((s) => s.name),
       // "personal" is an external skill the scenario does not include.
-      ["shared", "synology-nas", "debugger-only"],
+      ["shared", "synology-nas"],
     );
     // Only the extension tool's guideline; read's (built-in) stays out.
     assert.deepEqual(options.sections, { rules: "- Use my_tool for X" });
@@ -213,11 +221,10 @@ test("externalSkills: only included external skills stay; installed missing ones
     await mkdir(join(root, name));
     await writeFile(join(root, name, "SKILL.md"), `---\nname: ${name}\ndescription: The ${name} skill\n---\n`);
   }
-  const writer = getScenario("code-writer");
-  const saved = writer.externalSkills;
-  writer.externalSkills = { include: ["agent-browser", "not-installed", "extra", "shared"] };
+  const saved = LEAD.externalSkills;
+  LEAD.externalSkills = { include: ["agent-browser", "not-installed", "extra", "shared"] };
   try {
-    const pi = fakePi({ scenario: "code-writer" }, [root]);
+    const pi = fakePi({ scenario: "lead" }, [root]);
     pi.emit("session_start");
     for (let i = 0; i < 2; i++) {
       const options = promptOptions();
@@ -227,12 +234,12 @@ test("externalSkills: only included external skills stay; installed missing ones
       assert.deepEqual(
         options.skills.map((s) => s.name),
         // "shared" is this package's skill (kept as is); "personal" is not included; "extra" is added.
-        ["shared", "synology-nas", "writer-only", "agent-browser", "extra"],
+        ["shared", "synology-nas", "agent-browser", "extra"],
       );
       assert.equal((options.skills.at(-1) as { baseDir: string }).baseDir, join(root, "extra"));
     }
   } finally {
-    writer.externalSkills = saved;
+    LEAD.externalSkills = saved;
   }
 });
 
@@ -267,13 +274,13 @@ test("project skills without a scenario: only the project's, missing ones added,
 
 test("project skills with a scenario: added to the scenario's (also another scenario's skill)", async () => {
   const { ext } = await installed();
-  const pi = fakePi({ scenario: "code-writer" }, [ext]);
+  const pi = fakePi({ scenario: "lead" }, [ext]);
   pi.emit("session_start");
   pi.hear(PROJECT_CHANNEL, { project: { name: "p", dir: "/p" }, block: "", skills: ["debugger-only", "personal"] });
-  assert.deepEqual(pi.skills, { skills: ["shared", "synology-nas", "writer-only", "debugger-only", "personal"], missing: [] });
+  assert.deepEqual(pi.skills, { skills: ["shared", "synology-nas", "debugger-only", "personal"], missing: [] });
   const options = promptOptions();
   pi.emit("before_agent_start", { systemPromptOptions: options });
-  assert.deepEqual(options.skills.map((s) => s.name), ["shared", "synology-nas", "writer-only", "debugger-only", "personal"]);
+  assert.deepEqual(options.skills.map((s) => s.name), ["shared", "synology-nas", "debugger-only", "personal"]);
 });
 
 test("project skills: an empty include leaves no skills", () => {
@@ -312,18 +319,18 @@ test("scenarioRules: the scenario's own rules come first, as is (trimmed)", () =
 });
 
 test("defineScenario trims rules and rejects empty ones", () => {
-  const base = { name: "t", detailKind: "t/v1", systemPrompt: "p", tools: [], detailSchema: Type.Object({}) };
+  const base = { name: "t", systemPrompt: "p", tools: [] };
   assert.equal(defineScenario({ ...base, rules: "\n- a\n- b\n" }).rules, "- a\n- b");
   assert.equal(defineScenario(base).rules, undefined);
   assert.throws(() => defineScenario({ ...base, rules: " \n " }), /rules must not be empty/);
 });
 
 test("the scenario's rules open its <rules> section", () => {
-  const pi = fakePi({ scenario: "the-sculptor" });
+  const pi = fakePi({ scenario: "ruled-lead" });
   pi.emit("session_start");
   const options = promptOptions();
   pi.emit("before_agent_start", { systemPromptOptions: options });
-  assert.equal(options.sections.rules, `${getScenario("the-sculptor").rules}\n- Use my_tool for X`);
+  assert.equal(options.sections.rules, `${RULED_LEAD.rules}\n- Use my_tool for X`);
 });
 
 test("scenarioRules: codemode's guidelines stay; hidden tools' are left out (they are in codemode's description)", () => {
@@ -365,7 +372,7 @@ async function goWorkdir() {
 
 test("code-writer in a Go module: registers gopls (codemode only, vulncheck hidden)", async () => {
   const { root, bin } = await goWorkdir();
-  const pi = fakePi({ scenario: "code-writer" }, [], "", SKILLS, { cwd: root, mcpEnv: { env: { PATH: bin }, home: root } });
+  const pi = fakePi({ role: "code-writer" }, [], "", SKILLS, { env: SUBAGENT, cwd: root, mcpEnv: { env: { PATH: bin }, home: root } });
   pi.emit("session_start");
   assert.equal(pi.mcp.length, 1);
   const { name, config } = pi.mcp[0] as { name: string; config: any };
@@ -378,13 +385,13 @@ test("code-writer in a Go module: registers gopls (codemode only, vulncheck hidd
   assert.deepEqual(pi.notes, []);
 });
 
-test("code-writer outside a Go module, or another scenario: no MCP server", async () => {
+test("code-writer outside a Go module, or another profile: no MCP server", async () => {
   const { root, bin } = await goWorkdir();
   const env = { env: { PATH: bin }, home: root };
   const notGo = await mkdtemp(join(tmpdir(), "pi-agent-nogo-"));
-  const a = fakePi({ scenario: "code-writer" }, [], "", SKILLS, { cwd: notGo, mcpEnv: env });
+  const a = fakePi({ role: "code-writer" }, [], "", SKILLS, { env: SUBAGENT, cwd: notGo, mcpEnv: env });
   a.emit("session_start");
-  const b = fakePi({ scenario: "debugger" }, [], "", SKILLS, { cwd: root, mcpEnv: env });
+  const b = fakePi({ role: "debugger" }, [], "", SKILLS, { env: SUBAGENT, cwd: root, mcpEnv: env });
   b.emit("session_start");
   const c = fakePi({}, [], "", SKILLS, { cwd: root, mcpEnv: env });
   c.emit("session_start");
@@ -396,7 +403,7 @@ test("code-writer outside a Go module, or another scenario: no MCP server", asyn
 
 test("code-writer in a Go module without gopls: warns (UI) and continues without it", async () => {
   const { root } = await goWorkdir();
-  const pi = fakePi({ scenario: "code-writer" }, [], "", SKILLS, { cwd: root, hasUI: true, mcpEnv: { env: { PATH: "" }, home: root } });
+  const pi = fakePi({ role: "code-writer" }, [], "", SKILLS, { env: SUBAGENT, cwd: root, hasUI: true, mcpEnv: { env: { PATH: "" }, home: root } });
   pi.emit("session_start");
   assert.deepEqual(pi.mcp, []);
   assert.equal(pi.shutdown, false);
@@ -404,13 +411,14 @@ test("code-writer in a Go module without gopls: warns (UI) and continues without
   assert.equal(pi.notes[0].type, "warning");
   assert.match(pi.notes[0].message, /gopls is not installed/);
   assert.deepEqual(pi.entries.filter((e) => e.customType === ENTRY.error), []);
-  // The scenario still applies.
-  assert.deepEqual(pi.announced[0], { channel: SCENARIO_CHANNEL, data: { name: "code-writer" } });
+  // The role still applies.
+  assert.deepEqual(pi.announced[0], { channel: ROLE_CHANNEL, data: { name: "code-writer" } });
 });
 
 test("registerMcpServer failing (e.g. MCP replaced): a warning, not an error", async () => {
   const { root, bin } = await goWorkdir();
-  const pi = fakePi({ scenario: "code-writer" }, [], "", SKILLS, {
+  const pi = fakePi({ role: "code-writer" }, [], "", SKILLS, {
+    env: SUBAGENT,
     cwd: root,
     hasUI: true,
     mcpEnv: { env: { PATH: bin }, home: root },
@@ -422,10 +430,10 @@ test("registerMcpServer failing (e.g. MCP replaced): a warning, not an error", a
 });
 
 test("pi-agent.scenario entry: once per scenario, none without one or for an unknown one", () => {
-  const pi = fakePi({ scenario: "debugger" });
+  const pi = fakePi({ scenario: "ruled-lead" });
   pi.emit("session_start");
   pi.emit("session_start", { reason: "resume" });
-  assert.deepEqual(pi.entries.filter((e) => e.customType === ENTRY.scenario).map((e) => e.data), [{ version: 1, name: "debugger" }]);
+  assert.deepEqual(pi.entries.filter((e) => e.customType === ENTRY.scenario).map((e) => e.data), [{ version: 1, name: "ruled-lead" }]);
   const none = fakePi({});
   none.emit("session_start");
   assert.equal(none.entries.length, 0);
@@ -441,7 +449,7 @@ test("pi-agent.scenario entry: once per scenario, none without one or for an unk
 });
 
 test("setup rule: /resume switches to the recorded scenario; startup mismatch is an error unless overridden", () => {
-  const recorded = { customType: ENTRY.scenario, data: { version: 1, name: "code-writer" } };
+  const recorded = { customType: ENTRY.scenario, data: { version: 1, name: "lead" } };
   const quiet = (f: () => void) => {
     const error = console.error;
     console.error = () => {};
@@ -452,31 +460,196 @@ test("setup rule: /resume switches to the recorded scenario; startup mismatch is
     }
   };
   // /resume into a code-writer session from a process started with another scenario.
-  const resumed = fakePi({ scenario: "debugger" }, [], "", SKILLS, { hasUI: true });
+  const resumed = fakePi({ scenario: "ruled-lead" }, [], "", SKILLS, { hasUI: true });
   resumed.entries.push(recorded);
   resumed.emit("session_start", { reason: "resume" });
-  assert.deepEqual(resumed.announced[0], { channel: SCENARIO_CHANNEL, data: { name: "code-writer" } });
-  assert.match(resumed.notes[0]!.message, /Scenario code-writer, as recorded in this session/);
+  assert.deepEqual(resumed.announced[0], { channel: SCENARIO_CHANNEL, data: { name: "lead" } });
+  assert.match(resumed.notes[0]!.message, /Scenario lead, as recorded in this session/);
   assert.equal(resumed.entries.length, 1);
 
   // startup (pi -c / --session) with another scenario, or none: error and exit.
-  for (const flags of [{ scenario: "debugger" }, {}]) {
+  for (const flags of [{ scenario: "ruled-lead" }, {}]) {
     const pi = fakePi(flags);
     pi.entries.push(recorded);
     quiet(() => pi.emit("session_start", { reason: "startup" }));
     assert.equal(pi.shutdown, true);
-    assert.match((pi.entries[1]!.data as { message: string }).message, /recorded with the scenario code-writer/);
+    assert.match((pi.entries[1]!.data as { message: string }).message, /recorded with the scenario lead/);
   }
 
   // --allow-setup-change: switch, or drop it (recorded as none).
-  const switched = fakePi({ scenario: "debugger", "allow-setup-change": true as unknown as string });
+  const switched = fakePi({ scenario: "ruled-lead", "allow-setup-change": true as unknown as string });
   switched.entries.push(recorded);
   switched.emit("session_start", { reason: "startup" });
   assert.equal(switched.shutdown, false);
-  assert.deepEqual(switched.entries[1]!.data, { version: 1, name: "debugger" });
+  assert.deepEqual(switched.entries[1]!.data, { version: 1, name: "ruled-lead" });
   const dropped = fakePi({ "allow-setup-change": true as unknown as string });
   dropped.entries.push(recorded);
   dropped.emit("session_start", { reason: "startup" });
   assert.deepEqual(dropped.entries[1]!.data, { version: 1, name: null });
   assert.equal(dropped.announced.some((a: any) => a.channel === SCENARIO_CHANNEL), false);
+});
+
+/** Runs `f` with console.error silenced (startup errors also go to stderr outside the TUI). */
+function quietly(f: () => void): void {
+  const error = console.error;
+  console.error = () => {};
+  try {
+    f();
+  } finally {
+    console.error = error;
+  }
+}
+
+const errorOf = (pi: { entries: Array<{ customType: string; data: unknown }> }) =>
+  (pi.entries.find((e) => e.customType === ENTRY.error)?.data as { message: string } | undefined)?.message;
+
+test("--role at the top level stops the session: roles are for subagents", () => {
+  const pi = fakePi({ role: "code-writer" });
+  quietly(() => pi.emit("session_start"));
+  assert.equal(pi.shutdown, true);
+  assert.equal(errorOf(pi), '--role is for subagents: roles run under subagent_spawn (role: "code-writer")');
+  assert.deepEqual(pi.announced.map((a: any) => a.channel), ["pi-agent.session-aborted"]);
+  assert.deepEqual(pi.active, ["read", "bash", "edit", "write", "my_tool"]);
+});
+
+test("--scenario in a subagent stops the child: a subagent runs a role", () => {
+  const pi = fakePi({ scenario: "sculptor-lead" }, [], "", SKILLS, { env: SUBAGENT });
+  quietly(() => pi.emit("session_start"));
+  assert.equal(pi.shutdown, true);
+  assert.equal(errorOf(pi), "A subagent runs a role, not a scenario (--scenario sculptor-lead)");
+  // Also with a valid --role next to it.
+  const both = fakePi({ scenario: "lead", role: "code-writer" }, [], "", SKILLS, { env: SUBAGENT });
+  quietly(() => both.emit("session_start"));
+  assert.equal(errorOf(both), "A subagent runs a role, not a scenario (--scenario lead)");
+});
+
+test("--scenario at the top level is looked up as a scenario: a role name is unknown there", () => {
+  const pi = fakePi({ scenario: "code-writer" });
+  quietly(() => pi.emit("session_start"));
+  assert.equal(pi.shutdown, true);
+  assert.match(errorOf(pi)!, /^Unknown scenario "code-writer" \(known: lead, ruled-lead\)\. code-writer is a role/);
+});
+
+test("--role in a subagent is looked up as a role: a scenario name or an unknown one stops the child", () => {
+  for (const [name, message] of [
+    ["lead", /^Unknown role "lead" \(known: .*\)\. lead is a scenario/],
+    ["nope", /^Unknown role "nope"/],
+  ] as const) {
+    const pi = fakePi({ role: name }, [], "", SKILLS, { env: SUBAGENT });
+    quietly(() => pi.emit("session_start"));
+    assert.equal(pi.shutdown, true);
+    assert.match(errorOf(pi)!, message);
+    assert.equal(pi.entries.some((e) => e.customType === ENTRY.role), false);
+  }
+});
+
+test("a subagent with --role gets the role's prompt, rules, tools and own skills, announces it on the role channel and records pi-agent.role", () => {
+  const role = getRole("debugger");
+  const pi = fakePi({ role: "debugger" }, [], "- Global 1", SKILLS, { env: SUBAGENT });
+  pi.emit("session_start");
+  assert.equal(pi.shutdown, false);
+  assert.deepEqual(pi.announced, [
+    { channel: ROLE_CHANNEL, data: { name: "debugger" } },
+    { channel: SKILLS_CHANNEL, data: { skills: ["shared", "synology-nas", "debugger-only"], missing: [] } },
+  ]);
+  assert.deepEqual(pi.entries, [{ customType: ENTRY.role, data: { version: 1, name: "debugger" } }]);
+  assert.deepEqual(pi.active, [...role.tools, "my_tool"]);
+  const options = promptOptions();
+  pi.emit("before_agent_start", { systemPromptOptions: options });
+  assert.equal(options.customPrompt, role.systemPrompt);
+  assert.deepEqual(options.skills.map((s) => s.name), ["shared", "synology-nas", "debugger-only"]);
+  assert.equal(options.sections.rules, [role.rules, "- Use my_tool for X"].filter(Boolean).join("\n"));
+  assert.equal(options.sections.global_rules, `${GLOBAL_RULES_PRECEDENCE}\n\n- Global 1`);
+});
+
+test("a child with --role code-writer gets code-writer's prompt and tools and records pi-agent.role", () => {
+  const role = getRole("code-writer");
+  const pi = fakePi({ role: "code-writer" }, [], "", SKILLS, { env: SUBAGENT });
+  pi.emit("session_start");
+  pi.emit("session_start", { reason: "reload" });
+  assert.deepEqual(pi.entries, [{ customType: ENTRY.role, data: { version: 1, name: "code-writer" } }]);
+  assert.deepEqual(pi.active.slice(0, role.tools.length), role.tools);
+  const options = promptOptions();
+  pi.emit("before_agent_start", { systemPromptOptions: options });
+  assert.equal(options.customPrompt, role.systemPrompt);
+});
+
+test("a subagent without --role is unchanged: pi's prompt and tools, no entry", () => {
+  const pi = fakePi({}, [], "", SKILLS, { env: SUBAGENT });
+  pi.emit("session_start");
+  assert.deepEqual(pi.announced, [{ channel: SKILLS_CHANNEL, data: { skills: ALL, missing: [] } }]);
+  assert.deepEqual(pi.entries, []);
+  const options = promptOptions();
+  pi.emit("before_agent_start", { systemPromptOptions: options });
+  assert.deepEqual(options, promptOptions());
+});
+
+test("resuming an old child session with only pi-agent.scenario: code-writer with --role code-writer starts and records pi-agent.role", () => {
+  const pi = fakePi({ role: "code-writer" }, [], "", SKILLS, { env: SUBAGENT });
+  pi.entries.push({ customType: ENTRY.scenario, data: { version: 1, name: "code-writer" } });
+  quietly(() => pi.emit("session_start", { reason: "startup" }));
+  assert.equal(pi.shutdown, false);
+  assert.deepEqual(pi.announced[0], { channel: ROLE_CHANNEL, data: { name: "code-writer" } });
+  assert.deepEqual(pi.entries.at(-1), { customType: ENTRY.role, data: { version: 1, name: "code-writer" } });
+  // That old scenario entry is its recorded role: another role at startup is a mismatch.
+  const other = fakePi({ role: "debugger" }, [], "", SKILLS, { env: SUBAGENT });
+  other.entries.push({ customType: ENTRY.scenario, data: { version: 1, name: "code-writer" } });
+  quietly(() => other.emit("session_start", { reason: "startup" }));
+  assert.equal(other.shutdown, true);
+  assert.match(errorOf(other)!, /recorded with the role code-writer, not debugger/);
+});
+
+test("setup rule for roles: /resume uses the recorded role; a startup mismatch is an error unless --allow-setup-change", () => {
+  const recorded = { customType: ENTRY.role, data: { version: 1, name: "code-writer" } };
+  const resumed = fakePi({ role: "debugger" }, [], "", SKILLS, { env: SUBAGENT, hasUI: true });
+  resumed.entries.push(recorded);
+  resumed.emit("session_start", { reason: "resume" });
+  assert.deepEqual(resumed.announced[0], { channel: ROLE_CHANNEL, data: { name: "code-writer" } });
+  assert.match(resumed.notes[0]!.message, /Role code-writer, as recorded in this session/);
+  assert.equal(resumed.entries.length, 1);
+
+  for (const flags of [{ role: "debugger" }, {}]) {
+    const pi = fakePi(flags, [], "", SKILLS, { env: SUBAGENT });
+    pi.entries.push(recorded);
+    quietly(() => pi.emit("session_start", { reason: "startup" }));
+    assert.equal(pi.shutdown, true);
+    assert.match(errorOf(pi)!, /recorded with the role code-writer.*--allow-setup-change/);
+  }
+
+  const allow = { "allow-setup-change": true as unknown as string };
+  const switched = fakePi({ role: "debugger", ...allow }, [], "", SKILLS, { env: SUBAGENT });
+  switched.entries.push(recorded);
+  switched.emit("session_start", { reason: "startup" });
+  assert.deepEqual(switched.entries.at(-1), { customType: ENTRY.role, data: { version: 1, name: "debugger" } });
+  // Dropping an old child's scenario entry (its role) is recorded as no role.
+  const dropped = fakePi(allow, [], "", SKILLS, { env: SUBAGENT });
+  dropped.entries.push({ customType: ENTRY.scenario, data: { version: 1, name: "code-writer" } });
+  dropped.emit("session_start", { reason: "startup" });
+  assert.deepEqual(dropped.entries.at(-1), { customType: ENTRY.role, data: { version: 1, name: null } });
+  assert.equal(dropped.announced.some((a: any) => a.channel === ROLE_CHANNEL), false);
+});
+
+test("resuming a top-level session recorded with a name that is now a role fails: Unknown scenario, naming --allow-setup-change", () => {
+  const recorded = { customType: ENTRY.scenario, data: { version: 1, name: "the-sculptor" } };
+  const starts: Array<[Record<string, string>, string]> = [
+    [{}, "startup"],
+    [{ scenario: "the-sculptor" }, "startup"],
+    [{ scenario: "lead" }, "startup"],
+    [{}, "resume"],
+  ];
+  for (const [flags, reason] of starts) {
+    const pi = fakePi(flags);
+    pi.entries.push(recorded);
+    quietly(() => pi.emit("session_start", { reason }));
+    assert.equal(pi.shutdown, true, JSON.stringify(flags));
+    const message = errorOf(pi)!;
+    assert.match(message, /^Unknown scenario "the-sculptor"/);
+    assert.match(message, /--allow-setup-change/);
+  }
+  // With it, the session continues with the given scenario.
+  const switched = fakePi({ scenario: "lead", "allow-setup-change": true as unknown as string });
+  switched.entries.push(recorded);
+  switched.emit("session_start", { reason: "startup" });
+  assert.equal(switched.shutdown, false);
+  assert.deepEqual(switched.entries.at(-1), { customType: ENTRY.scenario, data: { version: 1, name: "lead" } });
 });

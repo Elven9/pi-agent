@@ -13,12 +13,12 @@ export interface ExternalSkillsConfig {
   include?: string[];
 }
 
-/** Throws on an empty name or a name listed twice (called by defineScenario). */
-export function validateExternalSkills(scenario: string, config: ExternalSkillsConfig | undefined): void {
+/** Throws on an empty name or a name listed twice (called by defineScenario and defineRole). */
+export function validateExternalSkills(profile: string, config: ExternalSkillsConfig | undefined): void {
   const names = config?.include ?? [];
   const dup = names.find((n, i) => names.indexOf(n) !== i);
-  if (dup !== undefined) throw new Error(`scenario "${scenario}": external skill "${dup}" is listed twice in include`);
-  if (names.some((n) => n.trim() === "")) throw new Error(`scenario "${scenario}": empty external skill name in include`);
+  if (dup !== undefined) throw new Error(`Profile "${profile}": externalSkills: external skill "${dup}" is listed twice in include`);
+  if (names.some((n) => n.trim() === "")) throw new Error(`Profile "${profile}": externalSkills: empty external skill name in include`);
 }
 
 /**

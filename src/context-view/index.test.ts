@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import contextView, { sessionSystemPrompt } from "./index.ts";
-import { PROJECT_CHANNEL, SCENARIO_CHANNEL } from "../shared/protocol.ts";
+import { PROJECT_CHANNEL, ROLE_CHANNEL, SCENARIO_CHANNEL } from "../shared/protocol.ts";
 
 /** Minimal stand-in for the parts of ExtensionAPI the extension uses. */
 function fakePi() {
@@ -89,6 +89,15 @@ test("scenario and project: prompt split at block B", async () => {
     text,
     /system prompt \(last sent\) · block A \(shared\) ─+\nYou write code\.\n\n<cwd>\n\/w\n<\/cwd>\n──── block B \(project\) ─+\n<project>\nname: demo\n<\/project>\n──── end/,
   );
+});
+
+test("a subagent's role: /context shows role x instead of a scenario", async () => {
+  const pi = fakePi();
+  pi.announce(ROLE_CHANNEL, { name: "code-writer" });
+  pi.emit("session_start");
+  const text = await pi.context();
+  assert.match(text, /^role: +code-writer\nproject:  \(none\)\n/m);
+  assert.doesNotMatch(text, /scenario:/);
 });
 
 test("after a run: shows the prompt that was sent, not pi's base prompt", async () => {

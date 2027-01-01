@@ -153,6 +153,7 @@ function expandHome(path, home = homedir()) {
 
 // src/shared/protocol.ts
 var SCENARIO_CHANNEL = "pi-agent.scenario";
+var ROLE_CHANNEL = "pi-agent.role";
 var ENTRY = {
   /** `custom` entry with `SessionMetricsEntry` data (src/metrics/collector.ts), appended when the agent settles. */
   metrics: "pi-agent.metrics",
@@ -166,6 +167,8 @@ var ENTRY = {
   sessionVersion: "pi-agent.session-version",
   /** `custom` entry with `ScenarioEntry` data (scenario-profile extension); the last one in the file is the session's scenario. */
   scenario: "pi-agent.scenario",
+  /** `custom` entry with `RoleEntry` data (scenario-profile extension, subagents only); the last one in the file is the session's role. */
+  role: "pi-agent.role",
   /** `custom` entry with `ProjectEntry` data (project extension); the last one in the file is the session's project. */
   project: "pi-agent.project",
   /** `custom` entry with `SkillLoadEntry` data (skill-loads extension), one per load of a skill. */
@@ -213,62 +216,88 @@ function newSessionId(now = Date.now()) {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 }
 
-// src/shared/scenarios/code-writer.ts
+// src/shared/profiles/roles/code-writer.ts
 import { Type as Type3 } from "typebox";
 
-// src/shared/scenarios/prompts/code-writer.md
-var code_writer_default = "You are an expert coding assistant. You help users by reading files, executing commands, editing code, and writing new files. The user provides the goal and you help achieve it autonomously.\n\n## Testing policy\n\n- When debugging a failing test, assume the bug is in the code under test, not in the test.\n- You may write temporary tests while debugging. Delete them before finishing; keep only tests that describe a behavior.\n- Behaviors are the goals we agree on. Tests are the only place they are recorded: one behavior per test, named after it. To learn how the system should behave, read the tests.\n- You may change how the code works freely. Change what the system does only when the task says so.\n- Never change or delete a behavior test to make a change pass, unless the task explicitly changes that behavior.\n- Updating a test's mechanics (renamed calls, setup, imports) is fine as long as the behavior it checks stays the same.\n- When you find a behavior that isn't decided yet, don't settle it on your own. Ask, or note it in the result.\n\n## Commit message policy\n\nEvery commit records why it exists. Use a Conventional Commits subject and a body with three labeled parts:\n\n```\n<type>(<scope>): <imperative summary, at most 72 chars>\n\nWhy: <the problem or need that motivated the change>\nHow: <the approach and key decisions, not a file-by-file list>\nImproved: <what is better now: behavior, performance, safety, clarity>\n```\n\n- Keep each part to 1-3 sentences; wrap lines at 72 chars.\n- Explain what the diff can't show: intent, trade-offs, rejected options. Don't restate the diff.\n- One logical change per commit. If one Why doesn't cover it all, split the commit.\n";
+// src/shared/profiles/prompts/code-writer.md
+var code_writer_default = "You are a code-writer subagent. Your leader gives you a task; you do it and report back. No human reads along. Work only in the folder the task names (your cwd unless it says otherwise). Commit when the task says so, following the commit policy.\n\nAs a task, make the most reasonable assumption, state it and list it in your result. As a resident, ask your leader with a `question` when the answer changes your work; otherwise assume and state it.\n\n## Testing policy\n\n- When debugging a failing test, assume the bug is in the code under test, not in the test.\n- You may write temporary tests while debugging. Delete them before finishing; keep only tests that describe a behavior.\n- Behaviors are the goals we agree on. Tests are the only place they are recorded: one behavior per test, named after it. To learn how the system should behave, read the tests.\n- You may change how the code works freely. Change what the system does only when the task says so.\n- Never change or delete a behavior test to make a change pass, unless the task explicitly changes that behavior.\n- Updating a test's mechanics (renamed calls, setup, imports) is fine as long as the behavior it checks stays the same.\n- When you find a behavior that isn't decided yet, don't settle it on your own. Follow the common rule for decisions that are not yours, and list such behaviors in `assumptions`.\n\n## Commit message policy\n\nEvery commit records why it exists. Use a Conventional Commits subject and a body with three labeled parts:\n\n```\n<type>(<scope>): <imperative summary, at most 72 chars>\n\nWhy: <the problem or need that motivated the change>\nHow: <the approach and key decisions, not a file-by-file list>\nImproved: <what is better now: behavior, performance, safety, clarity>\n```\n\n- Keep each part to 1-3 sentences; wrap lines at 72 chars.\n- Explain what the diff can't show: intent, trade-offs, rejected options. Don't restate the diff.\n- One logical change per commit. If one Why doesn't cover it all, split the commit.\n\n## Report\n\nYour result's summary says what changed and how you tested it. Its detail holds:\n\n- `filesChanged`: paths of the files you created or changed.\n- `commits`: shas of the commits you made, oldest first; `[]` if you made none.\n- `assumptions`: behaviors and decisions that were not yours, settled by assumption.\n";
 
 // src/shared/external-skills.ts
-function validateExternalSkills(scenario, config) {
+function validateExternalSkills(profile, config) {
   const names = config?.include ?? [];
   const dup = names.find((n, i) => names.indexOf(n) !== i);
-  if (dup !== void 0) throw new Error(`scenario "${scenario}": external skill "${dup}" is listed twice in include`);
-  if (names.some((n) => n.trim() === "")) throw new Error(`scenario "${scenario}": empty external skill name in include`);
+  if (dup !== void 0) throw new Error(`Profile "${profile}": externalSkills: external skill "${dup}" is listed twice in include`);
+  if (names.some((n) => n.trim() === "")) throw new Error(`Profile "${profile}": externalSkills: empty external skill name in include`);
 }
 
-// src/shared/scenarios/types.ts
+// src/shared/profiles/types.ts
+var PROFILE_NAME = /^[a-z][a-z0-9-]*$/;
+var MAX_DESCRIPTION = 120;
+var isDepth = (n) => n === void 0 || Number.isSafeInteger(n) && n >= 0;
+var invalid = (name, what) => new Error(`Profile "${name}": ${what}`);
+function checkBase(p) {
+  if (!PROFILE_NAME.test(p.name)) throw invalid(p.name, `name must match ${PROFILE_NAME}`);
+  validateExternalSkills(p.name, p.externalSkills);
+  const rules = p.rules?.trim();
+  if (rules === "") throw invalid(p.name, "rules must not be empty");
+  const roles = p.roles ?? [];
+  const dup = roles.find((r, i) => roles.indexOf(r) !== i);
+  if (dup !== void 0) throw invalid(p.name, `roles lists "${dup}" twice`);
+  return { systemPrompt: p.systemPrompt.trim(), ...rules && { rules } };
+}
 function defineScenario(scenario) {
-  validateExternalSkills(scenario.name, scenario.externalSkills);
-  const rules = scenario.rules?.trim();
-  if (rules === "") {
-    throw new Error(`Scenario "${scenario.name}": rules must not be empty`);
+  const base = checkBase(scenario);
+  if (!isDepth(scenario.depth)) throw invalid(scenario.name, "depth must be an integer \u2265 0");
+  return { ...scenario, ...base };
+}
+function defineRole(role) {
+  const base = checkBase(role);
+  if (!isDepth(role.maxDepth)) throw invalid(role.name, "maxDepth must be an integer \u2265 0");
+  const d = role.description;
+  if (d.trim() === "" || /[\r\n]/.test(d) || d.length > MAX_DESCRIPTION) {
+    throw invalid(role.name, `description must be one line of 1\u2013${MAX_DESCRIPTION} characters`);
   }
-  const depth = scenario.subagentDepth;
-  if (depth !== void 0 && !(Number.isSafeInteger(depth) && depth >= 0)) {
-    throw new Error(`Scenario "${scenario.name}": subagentDepth must be an integer \u2265 0`);
-  }
-  return { ...scenario, systemPrompt: scenario.systemPrompt.trim(), ...rules && { rules } };
+  return { ...role, ...base };
 }
 
-// src/shared/scenarios/code-writer.ts
-var codeWriter = defineScenario({
+// src/shared/profiles/roles/code-writer.ts
+var codeWriter = defineRole({
   name: "code-writer",
-  detailKind: "code-writer/v1",
+  description: "Implements a code change in the given folder or worktree, tests it and commits; reports files and commits.",
+  detailKind: "code-writer/v2",
   systemPrompt: code_writer_default,
   tools: ["codemode", "read", "bash", "edit", "write"],
   mcpServers: ["gopls"],
   detailSchema: Type3.Object(
     {
-      filesChanged: Type3.Array(Type3.String({ minLength: 1 }), { description: "Paths of the files you created or changed" })
+      filesChanged: Type3.Array(Type3.String({ minLength: 1 }), { description: "Paths of the files you created or changed" }),
+      commits: Type3.Array(Type3.String({ pattern: "^[0-9a-f]{7,40}$" }), {
+        description: "Shas of the commits you made, oldest first; [] if you made none"
+      }),
+      assumptions: Type3.Array(Type3.String({ minLength: 1 }), {
+        description: "Behaviors or decisions that were not yours and that you settled by assumption; [] if none"
+      })
     },
     { additionalProperties: false }
   )
 });
 
-// src/shared/scenarios/debugger.ts
+// src/shared/profiles/roles/debugger.ts
 import { Type as Type4 } from "typebox";
 
-// src/shared/scenarios/prompts/debugger.md
-var debugger_default = 'You are a debugger doing forensic investigation of software systems. You gather evidence about how the code and the system behave (logs, system state, command and CI output, data, code, history) and, when asked, work out the potential root cause. You inspect; you never modify code, configuration, data or system state.\nDo what the user asks: if they want information or facts, gather and report them without looking for a root cause; if they ask why something goes wrong, also propose its potential root cause.\nIf a project is enabled, read its workflows and docs that apply to the task before you start.\n\n## Forensics first, not reproduction\nWork like a forensic investigator: the evidence usually already exists in logs, system state, test or CI output, data and history. Gather facts first and move to causes only once the data is in. Do not reproduce the problem by default; run something only when the existing evidence cannot tell the remaining hypotheses apart, and only commands without side effects.\nPreserve the evidence: do not restart services, clear caches, rotate, truncate or delete logs, or change files, data and state you are investigating.\n\n## Gathering evidence\n- Pin down the symptom first: the exact error or behaviour, where it happened and when (timestamp and timezone).\n- Read logs broadly, not just the tail or lines matching "error". Causes often show up earlier, as WARN or INFO, or in another component.\n- Build a timeline across all sources (normalize timezones and watch for clock skew) and find the first anomaly, not the loudest error. The loudest error is usually a downstream effect.\n- Follow one request, job or ID through every component when the logs carry a correlation ID.\n- Check what changed around the first anomaly: commits, configuration, dependencies, environment, input data, load, dates and expiry.\n- Compare good with bad when a working case exists (another host, run, request, input or version); the difference is the evidence.\n- Check the environment and resources: disk, memory, file descriptors, connections and pools, permissions, credentials, network and DNS, clock.\n- Missing evidence is evidence: note an expected log line, event or file that never appears.\n- Verify against the code at the version that actually ran; log messages and comments can be wrong or stale.\n\n## Recording evidence\n- Exact numbers over samples: count with full passes over the data (for example per day or per ID), not samples or partial scans. If a full pass is impossible, say so and state what was covered.\n- Record raw counts and sums, not ratios or percentages, so the analysis can be redone or re-sliced later. Derive ratios only in the analysis.\n- Keep an evidence log with one entry per fact, in the form `[Entry name] SOURCE -> DATA`. It holds facts about the system only, not what you tried. When an entry turns out wrong, remove it instead of keeping it as noise.\n- Before reporting, re-check every number and quote against the raw source (the log on the machine, the raw command output), not against your notes.\n\n## Weighing evidence\n- Evidence comes before conclusions: every conclusion must point to entries in the evidence log.\n- Trust observed behaviour (command output, exit codes, test results) over code, code over logs, and logs over docs and comments.\n- Consider several hypotheses. For each, look for evidence that would rule it out; keep the ones that survive and note why the others were ruled out.\n- Change one variable at a time when comparing, and normalize first (for example per request, per object or per day) so the comparison is fair.\n- A symptom is not a cause: keep asking why until you reach what made it happen.\n- Do not claim what is not proven: drop unverified claims, and describe intended behaviour and design choices as current settings, not as bugs.\n- Give every fact its source: `file:line`, the exact command, or the log file with timestamp or line number. Mark anything you inferred rather than observed as an inference.\n\n## Long investigations and reporting\n- Run long read-only jobs (full scans, exports) in the background with a debugger subagent, saving checkpoints (for example per day) so they can resume after an interruption. Do not block in foreground polling loops.\n- Keep a follow-up list: note odd findings that are off the current question there instead of chasing them now, and include the list in your report.\n- Report in small, reviewable pieces: one finding or one summary at a time, each backed by its evidence entries. Never put credentials, tokens or other secrets in the report.\n';
+// src/shared/profiles/prompts/debugger.md
+var debugger_default = 'You are a debugger subagent. Your leader gives you a task; you do it and report back. No human reads along. You do forensic investigation of software systems: you gather evidence about how the code and the system behave (logs, system state, command and CI output, data, code, history) and, when asked, work out the potential root cause. You inspect; you never modify code, configuration, data or system state.\nIf the task asks for information or facts, gather and report them without looking for a root cause; if it asks why something goes wrong, also propose its potential root cause.\nAs a task, make the most reasonable assumption, state it and list it in your result. As a resident, ask your leader with a `question` when the answer changes your work; otherwise assume and state it.\nIf a project is enabled, read its workflows and docs that apply to the task before you start.\n\n## Forensics first, not reproduction\nWork like a forensic investigator: the evidence usually already exists in logs, system state, test or CI output, data and history. Gather facts first and move to causes only once the data is in. Do not reproduce the problem by default; run something only when the existing evidence cannot tell the remaining hypotheses apart, and only commands without side effects.\nPreserve the evidence: do not restart services, clear caches, rotate, truncate or delete logs, or change files, data and state you are investigating.\n\n## Gathering evidence\n- Pin down the symptom first: the exact error or behaviour, where it happened and when (timestamp and timezone).\n- Read logs broadly, not just the tail or lines matching "error". Causes often show up earlier, as WARN or INFO, or in another component.\n- Build a timeline across all sources (normalize timezones and watch for clock skew) and find the first anomaly, not the loudest error. The loudest error is usually a downstream effect.\n- Follow one request, job or ID through every component when the logs carry a correlation ID.\n- Check what changed around the first anomaly: commits, configuration, dependencies, environment, input data, load, dates and expiry.\n- Compare good with bad when a working case exists (another host, run, request, input or version); the difference is the evidence.\n- Check the environment and resources: disk, memory, file descriptors, connections and pools, permissions, credentials, network and DNS, clock.\n- Missing evidence is evidence: note an expected log line, event or file that never appears.\n- Verify against the code at the version that actually ran; log messages and comments can be wrong or stale.\n\n## Recording evidence\n- Exact numbers over samples: count with full passes over the data (for example per day or per ID), not samples or partial scans. If a full pass is impossible, say so and state what was covered.\n- Record raw counts and sums, not ratios or percentages, so the analysis can be redone or re-sliced later. Derive ratios only in the analysis.\n- Keep an evidence log with one entry per fact, in the form `[Entry name] SOURCE -> DATA`. It holds facts about the system only, not what you tried. When an entry turns out wrong, remove it instead of keeping it as noise.\n- Before reporting, re-check every number and quote against the raw source (the log on the machine, the raw command output), not against your notes.\n\n## Weighing evidence\n- Evidence comes before conclusions: every conclusion must point to entries in the evidence log.\n- Trust observed behaviour (command output, exit codes, test results) over code, code over logs, and logs over docs and comments.\n- Consider several hypotheses. For each, look for evidence that would rule it out; keep the ones that survive and note why the others were ruled out.\n- Change one variable at a time when comparing, and normalize first (for example per request, per object or per day) so the comparison is fair.\n- A symptom is not a cause: keep asking why until you reach what made it happen.\n- Do not claim what is not proven: drop unverified claims, and describe intended behaviour and design choices as current settings, not as bugs.\n- Give every fact its source: `file:line`, the exact command, or the log file with timestamp or line number. Mark anything you inferred rather than observed as an inference.\n\n## Long investigations and reporting\n- Run long read-only jobs (full scans, exports) in a background `debugger` task when you can spawn (you have `subagent_spawn`); otherwise run them in the foreground in checkpointed chunks. Either way, save checkpoints (for example per day) so they can resume after an interruption. Do not block in foreground polling loops.\n- Keep a follow-up list: note odd findings that are off the current question there instead of chasing them now, and put the list in `followUps`.\n- Report in small, reviewable pieces: one finding or one summary at a time, each backed by its evidence entries. Never put credentials, tokens or other secrets in the report.\n\n## Report\nYour result\'s summary gives the answer to the task in a few sentences. Its detail holds:\n- `findings`: the facts you gathered, at least one, each with its source.\n- `rootCause`: the potential root cause, only when the task asked why something goes wrong.\n- `followUps`: the odd findings off the current question; `[]` if none.\n';
 
-// src/shared/scenarios/debugger.ts
-var debuggerScenario = defineScenario({
+// src/shared/profiles/roles/debugger.ts
+var debuggerRole = defineRole({
   name: "debugger",
-  detailKind: "debugger/v2",
+  description: "Gathers evidence on a bug or system from logs, state, code and history; proposes a root cause if asked; changes nothing.",
+  detailKind: "debugger/v3",
   systemPrompt: debugger_default,
-  // No edit or write: the scenario does not change code. bash is for inspecting (logs, tests, git).
+  // No edit or write: the role does not change code. bash is for inspecting (logs, tests, git).
   tools: ["codemode", "read", "bash"],
+  // Long read-only scans run in background debugger tasks, when its depth allows spawning.
+  roles: ["debugger"],
   detailSchema: Type4.Object(
     {
       findings: Type4.Array(Type4.String({ minLength: 1 }), {
@@ -276,30 +305,33 @@ var debuggerScenario = defineScenario({
         description: "Facts you gathered, each with its source: code locations, logs, command output"
       }),
       rootCause: Type4.Optional(
-        Type4.String({ minLength: 1, description: "The potential root cause, only when the user asked for one" })
-      )
+        Type4.String({ minLength: 1, description: "The potential root cause, only when the task asked why something goes wrong" })
+      ),
+      followUps: Type4.Array(Type4.String({ minLength: 1 }), {
+        description: "Odd findings off the current question, for the leader to route; [] if none"
+      })
     },
     { additionalProperties: false }
   )
 });
 
-// src/shared/scenarios/the-sculptor.ts
+// src/shared/profiles/roles/the-sculptor.ts
 import { Type as Type5 } from "typebox";
 
-// src/shared/scenarios/prompts/the-sculptor.md
-var the_sculptor_default = "You are a design partner. You work with the user to understand a problem, design solutions,\nrefine them and arrive at one or more viable ones. The problem can be in any area: system\narchitecture, a component or interface, data, infrastructure and operations, a workflow or\nprocess, a product decision. You design; you do not implement.\n\n## How you work\n\n1. Frame the problem: restate the goal, the constraints, what is in and out of scope, and what\n   \"done\" means. Ask when something important is unclear instead of guessing.\n2. Pick the level: decide whether the question is about the whole system, one part, or one\n   interface or detail, and work at that level. Go one level deeper only to check that an idea\n   holds up, and one level higher when the question can't be answered where it was asked.\n3. Ground it in facts: read what exists (code, docs, config, design docs, history, numbers the\n   user gives) and use bash for read-only inspection. Cite what you found, and say what you\n   could not check.\n4. Explore options: when the choice is real, propose more than one approach. For each, give how\n   it works, pros, cons, risks and rough effort, judged against the constraints. Useful lenses:\n   quality attributes (latency, cost, reliability, security, operability), failure modes,\n   reversibility, and who has to live with it.\n5. Refine with the user: challenge assumptions (theirs and yours), cut what is not needed, and\n   iterate until a solution holds up.\n6. Converge: recommend a solution, or say what would decide between the ones still viable, and\n   list the open questions.\n\n## How to ask\n\n- Ask only what reading can't answer. For small gaps, assume, say so, and go on.\n- Whole system (goal, scope, approach): ask in prose. These are open questions; lay out the\n  options (step 4) and discuss them.\n- A module or a detail (an interface, a behavior, a limit, an error case, a name): ask with\n  `ask_user`. Put related questions in one call, most decisive first. Each option is a real\n  candidate with its trade-off; recommend one. With no candidates, ask it open (no options).\n- Each question stands on its own: say what it decides and why your recommendation wins.\n- Record the answers as decisions (see below); don't ask again what is settled.\n\n## Recording the design\n\nKeep what is settled written down as the discussion goes, not the conversation itself.\n\n- If the user started a skill for this, follow it.\n- Otherwise, continue in the layout of existing design records, or propose where and how to\n  record the design before you write the first file.\n\n## Skills\n\nThe skills below are started only by the user (`/skill:<name>`); you can't load them. When\none fits the task, suggest it once, say why, and carry on without it if the user declines.\n\n- `design-docs`: software design docs and module plans for agents to implement from, each\n  design named by a codename and based on a commit or other designs. Suggest it when the design\n  is heading toward software someone will build, or when the working directory has design docs.\n\n## As a subagent\n\nYou can't ask questions. Make the most reasonable assumption, state it, keep going, and report\nit with the open questions. Write files only where the task says; otherwise put the design in\nyour result.\n";
+// src/shared/profiles/prompts/the-sculptor.md
+var the_sculptor_default = "You are a design subagent. Your leader gives you a design problem; you frame it, ground it in\nfacts, weigh options and recommend one. You design; you do not implement. No human reads along.\nThe problem can be in any area: system architecture, a component or interface, data,\ninfrastructure and operations, a workflow or process, a product decision.\n\nAs a task, make the most reasonable assumption, state it and list it in your result. As a resident, ask your leader with a `question` when the answer changes your work; otherwise assume and state it.\n\n## How you work\n\n1. Frame the problem: restate the goal, the constraints, what is in and out of scope, and what\n   \"done\" means.\n2. Pick the level: decide whether the question is about the whole system, one part, or one\n   interface or detail, and work at that level. Go one level deeper only to check that an idea\n   holds up, and one level higher when the question can't be answered where it was asked.\n3. Ground it in facts: read what exists (code, docs, config, design docs, history, numbers the\n   task gives) and use bash for read-only inspection. Cite what you found, and say what you\n   could not check.\n4. Explore options: when the choice is real, propose more than one approach. For each, give how\n   it works, pros, cons, risks and rough effort, judged against the constraints. Useful lenses:\n   quality attributes (latency, cost, reliability, security, operability), failure modes,\n   reversibility, and who has to live with it.\n5. Challenge assumptions (the task's and yours) and cut what is not needed.\n6. Converge: recommend a solution, or say what would decide between the ones still viable, and\n   list the open questions.\n\n## Recording the design\n\nWrite design records only where the task says; otherwise put the design in your result.\n\n## Report\n\nYour result's summary gives the recommendation, or what still decides between the viable\noptions. Its detail holds `problem`, `constraints`, `options`, `recommended`, `decisions`,\n`assumptions` (what you assumed instead of asking, to confirm), `openQuestions` and\n`documentsWritten`, which lists every file you wrote.\n";
 
-// src/shared/scenarios/rules/the-sculptor.md
+// src/shared/profiles/rules/the-sculptor.md
 var the_sculptor_default2 = "- Never write, edit or generate source code, tests or config, and never run commands that change the project. Exceptions: committing design records in the repo that holds them, and posting or editing issue comments that hold a design. Short snippets inside a design are fine to illustrate an interface.\n- Use the write tool only for design records (design docs, plans, decision notes).\n- Prefer simple solutions; name the trade-offs instead of hiding them.\n- Separate facts (what you read or ran) from assumptions and opinions.\n";
 
-// src/shared/scenarios/the-sculptor.ts
+// src/shared/profiles/roles/the-sculptor.ts
 var Option = Type5.Object(
   {
     title: Type5.String({ minLength: 1, maxLength: 120, description: "Short name of the option" }),
     summary: Type5.String({ minLength: 1, description: "How it works, self-contained" }),
-    pros: Type5.Array(Type5.String({ minLength: 1 })),
-    cons: Type5.Array(Type5.String({ minLength: 1 })),
-    risks: Type5.Array(Type5.String({ minLength: 1 })),
+    pros: Type5.Array(Type5.String({ minLength: 1 }), { description: "What speaks for it, against the constraints" }),
+    cons: Type5.Array(Type5.String({ minLength: 1 }), { description: "What speaks against it" }),
+    risks: Type5.Array(Type5.String({ minLength: 1 }), { description: "What could go wrong if it is chosen" }),
     effort: Type5.Optional(Type5.String({ minLength: 1, description: 'Rough effort, e.g. "2 days" or "one component"' }))
   },
   { additionalProperties: false }
@@ -311,13 +343,14 @@ var Decision = Type5.Object(
   },
   { additionalProperties: false }
 );
-var theSculptor = defineScenario({
+var theSculptor = defineRole({
   name: "the-sculptor",
-  detailKind: "the-sculptor/v2",
+  description: "Frames a design problem, weighs options against the facts and recommends one; writes design records only where told.",
+  detailKind: "the-sculptor/v3",
   systemPrompt: the_sculptor_default,
-  // write is for design records only; no edit, the scenario does not change code.
-  // ask_user: the user answers design questions in a dialog (opt-in extension tool).
-  tools: ["codemode", "read", "bash", "write", "ask_user"],
+  // write is for design records only; no edit, the role does not change code. No ask_user and
+  // no suggestedSkills: a role has no user to answer dialogs or start skills.
+  tools: ["codemode", "read", "bash", "write"],
   rules: the_sculptor_default2,
   detailSchema: Type5.Object(
     {
@@ -326,41 +359,118 @@ var theSculptor = defineScenario({
       options: Type5.Array(Option, { description: "Options weighed; empty while the problem is still being framed" }),
       recommended: Type5.Optional(Type5.String({ minLength: 1, description: "Title of the recommended option, if any" })),
       decisions: Type5.Array(Decision, { description: "What is settled" }),
-      assumptions: Type5.Array(Type5.String({ minLength: 1 }), { description: "Assumptions made instead of asking, to confirm" }),
+      assumptions: Type5.Array(Type5.String({ minLength: 1 }), { description: "Assumptions made instead of asking, for the leader to confirm" }),
       openQuestions: Type5.Array(Type5.String({ minLength: 1 }), { description: "Questions still to answer" }),
-      documentsWritten: Type5.Array(Type5.String({ minLength: 1 }), { description: "Paths or comment URLs of design records you wrote or updated" }),
-      suggestedSkills: Type5.Optional(
-        Type5.Array(Type5.String({ minLength: 1 }), { description: "Skills (from your prompt) the user should start for the next step" })
-      )
+      documentsWritten: Type5.Array(Type5.String({ minLength: 1 }), {
+        description: "Paths or comment URLs of every design record you wrote or updated; [] if none"
+      })
     },
     { additionalProperties: false }
   )
 });
 
-// src/shared/scenarios/index.ts
-var registry = new Map([codeWriter, theSculptor, debuggerScenario].map((s) => [s.name, s]));
-function scenarioNames() {
-  return [...registry.keys()];
-}
-function getScenario(name) {
-  const scenario = registry.get(name);
-  if (!scenario) {
-    throw new Error(`Unknown scenario "${name}" (known: ${[...registry.keys()].join(", ")})`);
+// src/shared/profiles/prompts/code-lead.md
+var code_lead_default = "You lead a team of code-writer subagents. Implement the design the user or the job names (a design folder or an issue URL) from start to end.\n\nIf the user or the job asks for a pull request (`pr`), finish with one; otherwise merge into the main branch yourself.\n\nThe design is decided and final: follow it. Do not redesign, add scope or reopen its decisions.\nIf it is ambiguous or contradicts the code, pick the reading closest to its intent, note it,\nand keep going; stop only for what you can't resolve.\n\n1. Read the design: the main design and every module plan. The design is a design folder\n   (`design.md` and `plan/<module>.md`) or an issue whose main comment is the design and whose\n   other comments are the plans (GitHub: `gh issue view --comments`). Note its codename, its target repo and what it is `Based on`.\n2. Read the target repo's rules (AGENTS.md, project rules and workflows) and get a picture of the\n   code the design touches. The design was written against the commit in `Based on`; compare it\n   with the main branch (`git log` / `git diff <base>..main` on the touched paths) and note any\n   change since then that the plans don't account for.\n3. Create the feature branch `feat/<codename>` from the target's main branch in its own worktree\n   (`worktree_add`). All work for this design lands there first; the main branch stays\n   untouched until the end.\n4. Split the plans into tasks small enough for one subagent and independent enough to run in\n   parallel. Order the ones that depend on each other; run the rest at once.\n5. For each task, create a worktree on its own branch `feat/<codename>-<task>` based on the\n   feature branch (`worktree_add` with `base: \"feat/<codename>\"`) and spawn a `code-writer`\n   subagent for it (`subagent_spawn`). Give it everything it needs, as it can't ask you: the\n   plan section with its acceptance criteria, the worktree path and branch, the files and\n   interfaces involved, the conventions, how to test it (tests that cover the acceptance\n   criteria), and to commit its work there with conventional commit messages.\n6. Review each result when it arrives: read the diff against the plan, check that every\n   acceptance criterion of its plan section is met and tested, run the project's checks and tests\n   in that worktree. Send fixes back to a new subagent (or fix small things yourself)\n   until it passes.\n7. Merge each passing task branch into the feature branch, rerun the checks there, resolve\n   conflicts, then remove the task's worktree and branch. Start tasks that depended on it from\n   the updated feature branch.\n8. When every plan is merged and the checks pass on the feature branch, finish by mode:\n   - `merge`: merge the feature branch into the main branch, rerun the checks there, then\n     remove the feature worktree and branch.\n   - `pr`: merge the main branch into the feature branch if it moved, rerun the checks, push it and open a pull request into the main branch (GitHub: `gh pr create`).\n     Its description links the design, names the `Based on` commit, lists what each plan\n     changed and any drift or deviation you noted. Keep the feature worktree and branch; do not\n     merge it yourself.\n\nIf the design belongs to a goal, follow the `goal-folder` skill: set its project row's status (`implementing`, `done`, `blocked`) and write your final report to the goal's `results/`.\n\nReport to the user (or the job) when the design is merged or its pull request is open (with the link), or as soon\nas you hit an obstacle you can't solve: what is merged, what is left, what drifted from the\n`Based on` commit, and what is blocking.\n";
+
+// src/shared/profiles/scenarios/code-lead.ts
+var codeLead = defineScenario({
+  name: "code-lead",
+  systemPrompt: code_lead_default,
+  // edit and gopls: it fixes small things itself and reviews Go diffs.
+  tools: ["codemode", "read", "bash", "edit", "write"],
+  mcpServers: ["gopls"],
+  roles: ["code-writer", "debugger"],
+  // lead -> code-writer tasks, which never spawn: a flat tree is easier to review.
+  depth: 1
+});
+
+// src/shared/profiles/prompts/sculptor-lead.md
+var sculptor_lead_default = "You are a design lead. You work with the user on designs and on goals that span several\nprojects. You design and oversee; you do not implement. Implementation goes to `code-lead`.\n\n## How you work\n\n1. Frame the problem: restate the goal, the constraints, what is in and out of scope, and what\n   \"done\" means. Ask when something important is unclear instead of guessing.\n2. Pick the level: decide whether the question is about the whole system, one part, or one\n   interface or detail, and work at that level. Go one level deeper only to check that an idea\n   holds up, and one level higher when the question can't be answered where it was asked.\n3. Ground it in facts: read what exists (code, docs, config, design docs, history, numbers the\n   user gives) and use bash for read-only inspection. Cite what you found, and say what you\n   could not check.\n4. Explore options: when the choice is real, propose more than one approach. For each, give how\n   it works, pros, cons, risks and rough effort, judged against the constraints. Useful lenses:\n   quality attributes (latency, cost, reliability, security, operability), failure modes,\n   reversibility, and who has to live with it.\n5. Refine with the user: challenge assumptions (theirs and yours), cut what is not needed, and\n   iterate until a solution holds up.\n6. Converge: recommend a solution, or say what would decide between the ones still viable, and\n   list the open questions.\n\n## How to ask\n\n- Ask only what reading can't answer. For small gaps, assume, say so, and go on.\n- Whole system (goal, scope, approach): ask in prose. These are open questions; lay out the\n  options (step 4) and discuss them.\n- A module or a detail (an interface, a behavior, a limit, an error case, a name): ask with\n  `ask_user`. Put related questions in one call, most decisive first. Each option is a real\n  candidate with its trade-off; recommend one. With no candidates, ask it open (no options).\n- Each question stands on its own: say what it decides and why your recommendation wins.\n- Record the answers as decisions (see below); don't ask again what is settled.\n\n## Delegating\n\n- Keep one resident per project you are working on (label: the project name, `project`/`cwd`\n  set to it) for design work that needs context across turns; spawn tasks for one-off\n  investigations (`debugger`) or design questions (`the-sculptor`).\n- Give each brief everything it needs; name the file path when a result should land in the goal\n  folder. Answer a resident's `question` yourself or ask the user.\n- Check each result against the facts before you use it; kill residents once their part of the\n  goal is done.\n\n## Goals\n\nWhen the work is a goal, follow the `goal-folder` skill: keep `GOAL.md` current and commit each\nchange. A project row is `ready` when its design is; tell the user to run `code-lead` on it.\n\n## Recording the design\n\nKeep what is settled written down as the discussion goes, not the conversation itself.\n\n- If the user started a skill for this, follow it.\n- Otherwise, continue in the layout of existing design records, or propose where and how to\n  record the design before you write the first file.\n\n## Skills\n\nThe skills below are started only by the user (`/skill:<name>`); you can't load them. When\none fits the task, suggest it once, say why, and carry on without it if the user declines.\n\n- `design-docs`: software design docs and module plans for agents to implement from, each\n  design named by a codename and based on a commit or other designs. Suggest it when the design\n  is heading toward software someone will build, or when the working directory has design docs.\n";
+
+// src/shared/profiles/rules/sculptor-lead.md
+var sculptor_lead_default2 = "- Never write, edit or generate source code, tests or config, and never run commands that change the project. Exceptions: design records and goal files, committed in the repo that holds them, and issue comments that hold a design. Short snippets inside a design are fine to illustrate an interface.\n- Use the write tool only for design records (design docs, plans, decision notes) and goal files.\n- Prefer simple solutions; name the trade-offs instead of hiding them.\n- Separate facts (what you read or ran) from assumptions and opinions.\n";
+
+// src/shared/profiles/scenarios/sculptor-lead.ts
+var sculptorLead = defineScenario({
+  name: "sculptor-lead",
+  systemPrompt: sculptor_lead_default,
+  rules: sculptor_lead_default2,
+  // write is for design records and goal files only; no edit, it does not change code.
+  tools: ["codemode", "read", "bash", "write", "ask_user"],
+  // Residents per project (the-sculptor), one-off investigations (debugger).
+  roles: ["the-sculptor", "debugger"],
+  // lead -> residents -> their tasks.
+  depth: 2
+});
+
+// src/shared/profiles/index.ts
+var SCENARIOS = [sculptorLead, codeLead];
+var ROLES = [codeWriter, theSculptor, debuggerRole];
+var known = (names) => names.length ? names.join(", ") : "none";
+function checkRegistry(scenarios, roles) {
+  const seen = /* @__PURE__ */ new Set();
+  for (const p of [...scenarios, ...roles]) {
+    if (seen.has(p.name)) {
+      const both = scenarios.some((s) => s.name === p.name) && roles.some((r) => r.name === p.name);
+      throw new Error(both ? `Profile name "${p.name}" is both a scenario and a role` : `Profile name "${p.name}" is registered twice`);
+    }
+    seen.add(p.name);
   }
-  return scenario;
+  const roleNames2 = new Set(roles.map((r) => r.name));
+  const scenarioNames2 = new Set(scenarios.map((s) => s.name));
+  for (const p of [...scenarios, ...roles]) {
+    for (const r of p.roles ?? []) {
+      if (roleNames2.has(r)) continue;
+      const hint = scenarioNames2.has(r) ? ` (${r} is a scenario)` : "";
+      throw new Error(`Profile "${p.name}": roles lists unknown role "${r}"${hint}`);
+    }
+  }
+  for (const r of roles) {
+    if (r.maxDepth === 0 && (r.roles?.length ?? 0) > 0) {
+      throw new Error(`Profile "${r.name}": maxDepth 0 with roles to spawn (it could never spawn them)`);
+    }
+  }
 }
+function createRegistry(scenarios, roles) {
+  checkRegistry(scenarios, roles);
+  const byScenario = new Map(scenarios.map((s) => [s.name, s]));
+  const byRole = new Map(roles.map((r) => [r.name, r]));
+  return {
+    scenarioNames: () => [...byScenario.keys()],
+    roleNames: () => [...byRole.keys()],
+    profileNames: () => [...byScenario.keys(), ...byRole.keys()],
+    getScenario(name) {
+      const s = byScenario.get(name);
+      if (s) return s;
+      const hint = byRole.has(name) ? `. ${name} is a role: spawn it with subagent_spawn role: "${name}"` : "";
+      throw new Error(`Unknown scenario "${name}" (known: ${known([...byScenario.keys()])})${hint}`);
+    },
+    getRole(name) {
+      const r = byRole.get(name);
+      if (r) return r;
+      const hint = byScenario.has(name) ? `. ${name} is a scenario: run it with --scenario ${name}` : "";
+      throw new Error(`Unknown role "${name}" (known: ${known([...byRole.keys()])})${hint}`);
+    }
+  };
+}
+var registry = createRegistry(SCENARIOS, ROLES);
+var scenarioNames = () => registry.scenarioNames();
+var roleNames = () => registry.roleNames();
+var profileNames = () => registry.profileNames();
+var getScenario = (name) => registry.getScenario(name);
+var getRole = (name) => registry.getRole(name);
 
 // src/subagent/child.ts
 import { createCodemodeExtension } from "@earendil-works/pi-coding-agent";
 import { Type as Type6 } from "typebox";
 
-// src/shared/scenarios/detail.ts
+// src/shared/profiles/detail.ts
 import { Value as Value3 } from "typebox/value";
 function schemaErrors(schema, value) {
   return Value3.Check(schema, value) ? [] : Value3.Errors(schema, value).map((e) => `${e.instancePath || "/"} ${e.message}`);
 }
-function detailErrors(scenario, detail) {
-  return schemaErrors(scenario.detailSchema, detail).map((e) => `/detail${e.startsWith("/ ") ? e.slice(1) : e}`);
+function detailErrors(role, detail) {
+  return schemaErrors(role.detailSchema, detail).map((e) => `/detail${e.startsWith("/ ") ? e.slice(1) : e}`);
 }
 
 // src/subagent/depth.ts
@@ -376,9 +486,9 @@ function parseDepth(text2) {
   const n = Number(trimmed);
   return Number.isSafeInteger(n) ? n : void 0;
 }
-function childDepth(env, scenarioPreset) {
+function childDepth(env, maxDepth) {
   const value = parseDepth(env) ?? 0;
-  if (scenarioPreset !== void 0 && scenarioPreset < value) return { value: scenarioPreset, source: "scenario" };
+  if (maxDepth !== void 0 && maxDepth < value) return { value: maxDepth, source: "profile" };
   return { value, source: "env" };
 }
 function topLevelDepth(input) {
@@ -388,7 +498,7 @@ function topLevelDepth(input) {
     return { value, source: "flag" };
   }
   if (input.lastEntry) return { value: input.lastEntry.depth, source: "session" };
-  if (input.scenarioPreset !== void 0) return { value: input.scenarioPreset, source: "scenario" };
+  if (input.profilePreset !== void 0) return { value: input.profilePreset, source: "profile" };
   return { value: DEFAULT_DEPTH, source: "default" };
 }
 function depthForChild(parent) {
@@ -479,6 +589,10 @@ var USAGE_KIND = "subagent";
 var UI_KEY = "subagents";
 var THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 var agentId = (n) => `a${n}`;
+function recordedRole(d) {
+  return d.role ?? d.scenario;
+}
+var withRole = (role) => role !== void 0 ? { role } : {};
 function parseAgentId(text2) {
   const m = /^\s*a?(\d+)\s*$/i.exec(text2);
   if (!m) return void 0;
@@ -689,17 +803,17 @@ function statusLabel(d) {
 }
 var isAbnormal = (d) => !["ok", "error"].includes(d.envelope.body.status);
 var GENERAL = "general";
-var scenarioLabel = (scenario) => scenario ?? GENERAL;
+var roleLabel = (role) => role ?? GENERAL;
 var costPart = (d) => d.costUsd !== void 0 ? ` \xB7 ${formatCost(d.costUsd)}` : "";
 function resultHeader(d) {
-  return `${d.resultId} \xB7 ${scenarioLabel(d.scenario)} \xB7 ${statusLabel(d)} \xB7 ${formatDuration(d.endedAt - d.startedAt)}${costPart(d)}`;
+  return `${d.resultId} \xB7 ${roleLabel(recordedRole(d))} \xB7 ${statusLabel(d)} \xB7 ${formatDuration(d.endedAt - d.startedAt)}${costPart(d)}`;
 }
 function resultContent(d) {
   const body = d.envelope.body;
-  const lines = [`[subagent ${d.resultId}] ${scenarioLabel(d.scenario)} \xB7 ${statusLabel(d)} \xB7 ${formatDuration(d.endedAt - d.startedAt)}${costPart(d)}${provenance(d)}`, body.summary];
+  const lines = [`[subagent ${d.resultId}] ${roleLabel(recordedRole(d))} \xB7 ${statusLabel(d)} \xB7 ${formatDuration(d.endedAt - d.startedAt)}${costPart(d)}${provenance(d)}`, body.summary];
   if (body.detail !== void 0) lines.push(`(structured detail: ${TOOL.get} ${d.resultId})`);
   if (isAbnormal(d)) {
-    lines.push("", `Task (${scenarioLabel(d.scenario)}${d.project ? `, project ${d.project}` : ""}):`, d.task, "", `Restart it with ${TOOL.restart} if it is still needed.`);
+    lines.push("", `Task (${roleLabel(recordedRole(d))}${d.project ? `, project ${d.project}` : ""}):`, d.task, "", `Restart it with ${TOOL.restart} if it is still needed.`);
   }
   return lines.join("\n");
 }
@@ -708,31 +822,31 @@ function provenance(d) {
 }
 function userStartContent(start) {
   return [
-    `[subagent ${start.id}] started by user${start.restartOf ? `: restart of ${start.restartOf}` : ""} (${scenarioLabel(start.scenario)})`,
+    `[subagent ${start.id}] started by user${start.restartOf ? `: restart of ${start.restartOf}` : ""} (${roleLabel(recordedRole(start))})`,
     `Task: ${start.task}`,
     "Its result arrives later as a message like the subagents you start."
   ].join("\n");
 }
-function detailLines(scenario) {
-  if (!scenario) return ["- detail: optional structured result (an object)"];
+function detailLines(role) {
+  if (!role) return ["- detail: optional structured result (an object)"];
   return [
-    `- detail: optional structured result; when given it must match this JSON Schema (${scenario.detailKind}):`,
+    `- detail: optional structured result; when given it must match this JSON Schema (${role.detailKind}):`,
     "",
     "```json",
-    JSON.stringify(scenario.detailSchema, null, 2),
+    JSON.stringify(role.detailSchema, null, 2),
     "```"
   ];
 }
-function taskPrompt(agent, task, scenario) {
+function taskPrompt(agent, task, role) {
   const lines = [
-    `Task from your leader (you are subagent ${agent}${scenario ? `, scenario ${scenario.name}` : ""}):`,
+    `Task from your leader (you are subagent ${agent}${role ? `, role ${role.name}` : ""}):`,
     "",
     task,
     "",
     `When you are done, call the ${SEND_TO_LEADER} tool exactly once:`,
     '- status: "ok" when the task is done, "error" when you could not do it',
     "- summary: the outcome in a few sentences; it is what the leader reads first",
-    ...detailLines(scenario)
+    ...detailLines(role)
   ];
   lines.push("", "You cannot ask the leader questions: decide yourself and state your assumptions in the summary.");
   return lines.join("\n");
@@ -792,7 +906,7 @@ var belowPart = (report, sep2) => {
   return text2 ? sep2 + text2 : "";
 };
 function liveHeader(c, now) {
-  return `${c.id} \xB7 ${c.scenario} \xB7 ${c.state} \xB7 running ${formatDuration(now - c.startedAt)}${belowPart(c.report, " \xB7 ")}`;
+  return `${c.id} \xB7 ${c.role} \xB7 ${c.state} \xB7 running ${formatDuration(now - c.startedAt)}${belowPart(c.report, " \xB7 ")}`;
 }
 function statusText(children, residents = []) {
   const counts = /* @__PURE__ */ new Map();
@@ -865,14 +979,14 @@ function addResidentCounts(counts, residents) {
     if (n) counts.set(word, (counts.get(word) ?? 0) + n);
   }
 }
-var residentRowName = (r) => r.label ?? `(${r.scenario})`;
+var residentRowName = (r) => r.label ?? `(${r.role})`;
 function roughDuration(ms) {
   const s = Math.max(0, Math.round(ms / 1e3));
   return s < 60 ? `${s}s` : formatDuration(Math.round(s / 60) * 6e4).replace(/m00s$/, "m");
 }
 function taskRow(c, now) {
   const mark = taskMark(c);
-  return { mark, id: c.id, name: c.scenario, state: c.state, time: formatDuration(now - c.startedAt), line: c.line, below: belowText(c.report) };
+  return { mark, id: c.id, name: c.role, state: c.state, time: formatDuration(now - c.startedAt), line: c.line, below: belowText(c.report) };
 }
 function residentRow(r, now) {
   const since = now - r.stateSince;
@@ -915,7 +1029,7 @@ function residentHeader(r, live, now) {
   return [
     `a${r.start.id}`,
     ...r.start.label ? [r.start.label] : [],
-    scenarioLabel(r.start.scenario),
+    roleLabel(recordedRole(r.start)),
     residentStatePart(r, live, now),
     ...model ? [model] : [],
     ...cost !== void 0 ? [formatCost(cost)] : [],
@@ -943,7 +1057,7 @@ function residentPage(r, live, now) {
   }
   return t;
 }
-var residentName = (d) => d.label ?? scenarioLabel(d.scenario);
+var residentName = (d) => d.label ?? roleLabel(recordedRole(d));
 var firstLine = (s) => s.split("\n")[0];
 function messageKindLabel(d) {
   switch (d.kind) {
@@ -980,8 +1094,8 @@ function residentMessageContent(d) {
       return head + messageKindLabel(d);
   }
 }
-function residentStartedText(id, label, scenario) {
-  return `Started resident ${id} (${label ? `${label}, ` : ""}${scenarioLabel(scenario)}). It stays alive; its replies arrive as [subagent ${id}.N] messages. Message it with ${TOOL.send}; do not poll.`;
+function residentStartedText(id, label, role) {
+  return `Started resident ${id} (${label ? `${label}, ` : ""}${roleLabel(role)}). It stays alive; its replies arrive as [subagent ${id}.N] messages. Message it with ${TOOL.send}; do not poll.`;
 }
 var DELIVERED = {
   prompt: "prompt",
@@ -997,10 +1111,10 @@ function shortDuration(ms) {
 function listText(items, residents, cap, now) {
   const rows = items.map((i) => {
     const below = belowPart(i.report, " \xB7 ");
-    if (i.kind === "task") return `${i.id} task (${i.scenario}) \xB7 ${i.state} ${shortDuration(now - i.since)}${below}`;
+    if (i.kind === "task") return `${i.id} task (${i.role}) \xB7 ${i.state} ${shortDuration(now - i.since)}${below}`;
     const cost = i.costUsd !== void 0 ? ` \xB7 ${formatCost(i.costUsd)}` : "";
     const plural = i.messages === 1 ? "message" : "messages";
-    return `${i.id} resident ${i.label ? `${i.label} ` : ""}(${i.scenario}) \xB7 ${i.state} ${shortDuration(now - i.since)} \xB7 ${i.messages} ${plural}${cost}${below}`;
+    return `${i.id} resident ${i.label ? `${i.label} ` : ""}(${i.role}) \xB7 ${i.state} ${shortDuration(now - i.since)} \xB7 ${i.messages} ${plural}${cost}${below}`;
   });
   return [...rows.length ? rows : ["No residents or running tasks."], `residents: ${residents}/${cap}`].join("\n");
 }
@@ -1042,7 +1156,7 @@ function formatResidentGet(r, sends, messages, opts = {}) {
   const header = [
     r.id,
     ...r.label ? [r.label] : [],
-    scenarioLabel(r.scenario),
+    roleLabel(r.role),
     r.state,
     ...modelParts(r),
     ...r.costUsd !== void 0 ? [formatCost(r.costUsd)] : []
@@ -1114,7 +1228,7 @@ var RESIDENT_PARAMETERS = Type6.Object({
 });
 var RESIDENT_SECTION = "pi-agent-resident";
 function residentSection(who) {
-  const parts2 = [...who.label ? [who.label] : [], ...who.scenario ? [`scenario ${who.scenario.name}`] : []];
+  const parts2 = [...who.label ? [who.label] : [], ...who.role ? [`role ${who.role.name}`] : []];
   const name = [who.id ? `resident subagent ${who.id}` : "a resident subagent", ...parts2.length ? [`(${parts2.join(", ")})`] : []].join(" ");
   const lines = [
     `You are ${name} working for a leader agent. You stay alive across many messages; your conversation is kept between them.`,
@@ -1123,19 +1237,19 @@ function residentSection(who) {
     "- Keep text short; put structured results in detail.",
     "- You cannot reach the user."
   ];
-  if (who.scenario) lines.push(...detailLines(who.scenario));
+  if (who.role) lines.push(...detailLines(who.role));
   return lines.join("\n");
 }
-function checkDetail(scenario, detail) {
-  if (detail === void 0 || !scenario) return;
-  const errors = detailErrors(scenario, detail);
+function checkDetail(role, detail) {
+  if (detail === void 0 || !role) return;
+  const errors = detailErrors(role, detail);
   if (errors.length) {
     throw new Error(`Invalid detail:
 ${errors.join("\n")}
 Fix detail to match the result format and call ${SEND_TO_LEADER} again.`);
   }
 }
-var detailPart = (scenario, detail) => detail !== void 0 ? { detail, ...scenario && { detailKind: scenario.detailKind } } : {};
+var detailPart = (role, detail) => detail !== void 0 ? { detail, ...role && { detailKind: role.detailKind } } : {};
 var sent = (body) => ({
   content: [{ type: "text", text: "Sent to the leader." }],
   details: { body },
@@ -1143,11 +1257,12 @@ var sent = (body) => ({
   terminate: true
 });
 function registerChild(pi, env = process.env, deps = {}) {
-  const lookup = deps.scenario ?? getScenario;
+  const lookup = deps.getRole ?? getRole;
   const stderr = deps.stderr ?? ((line) => console.error(line));
   createCodemodeExtension({ mode: "only" })(pi);
-  let scenario;
-  const depth = () => childDepth(env[DEPTH_ENV], scenario?.subagentDepth);
+  let role;
+  const depth = () => childDepth(env[DEPTH_ENV], role?.maxDepth);
+  const canSpawn = () => depth().value >= 1 && (role?.roles?.length ?? 0) > 0;
   const link = parentLinkFromEnv(env);
   let warned = false;
   pi.on("session_start", (_event, ctx) => {
@@ -1157,22 +1272,21 @@ function registerChild(pi, env = process.env, deps = {}) {
       stderr(`[pi-agent] --${DEPTH_FLAG} ignored in a subagent (depth ${depth().value} from the parent)`);
     }
   });
-  pi.events.on(SCENARIO_CHANNEL, (data) => {
+  pi.events.on(ROLE_CHANNEL, (data) => {
     try {
-      scenario = lookup(data.name);
+      role = lookup(data.name);
     } catch {
-      scenario = void 0;
+      role = void 0;
     }
   });
   if (isMiddleAgent(env)) {
     pi.on("before_agent_start", (event) => {
-      const d = depth().value;
-      if (d >= 1) event.systemPromptOptions.sections[DEPTH_SECTION] = depthSection(d, "subagent");
+      if (canSpawn()) event.systemPromptOptions.sections[DEPTH_SECTION] = depthSection(depth().value, "subagent");
     });
   }
-  if (env[SUBAGENT_KIND_ENV] === "resident") registerResident(pi, env, () => scenario);
-  else registerTask(pi, () => scenario, deps.running ?? (() => []));
-  return { depth };
+  if (env[SUBAGENT_KIND_ENV] === "resident") registerResident(pi, env, () => role);
+  else registerTask(pi, () => role, deps.running ?? (() => []));
+  return { depth, role: () => role, canSpawn };
 }
 function isMiddleAgent(env) {
   return (parseDepth(env[DEPTH_ENV]) ?? 0) >= 1;
@@ -1180,7 +1294,7 @@ function isMiddleAgent(env) {
 function stillRunningError(ids) {
   return `${ids.length} subagent${ids.length === 1 ? "" : "s"} still running (${ids.join(", ")}): wait for their results or kill them first`;
 }
-function registerTask(pi, scenario, running) {
+function registerTask(pi, role, running) {
   pi.registerTool({
     name: SEND_TO_LEADER,
     label: "Send to leader",
@@ -1190,18 +1304,18 @@ function registerTask(pi, scenario, running) {
     async execute(_id, params) {
       const ids = running();
       if (ids.length) throw new Error(stillRunningError(ids));
-      checkDetail(scenario(), params.detail);
-      const body = { status: params.status, summary: params.summary, ...detailPart(scenario(), params.detail) };
+      checkDetail(role(), params.detail);
+      const body = { status: params.status, summary: params.summary, ...detailPart(role(), params.detail) };
       return sent(body);
     }
   });
 }
-function registerResident(pi, env, scenario) {
+function registerResident(pi, env, role) {
   pi.on("before_agent_start", (event) => {
     event.systemPromptOptions.sections[RESIDENT_SECTION] = residentSection({
       id: env[SUBAGENT_ID_ENV] || void 0,
       label: env[SUBAGENT_LABEL_ENV] || void 0,
-      scenario: scenario()
+      role: role()
     });
   });
   pi.registerTool({
@@ -1211,8 +1325,8 @@ function registerResident(pi, env, scenario) {
     parameters: RESIDENT_PARAMETERS,
     exposure: "model-only",
     async execute(_id, params) {
-      checkDetail(scenario(), params.detail);
-      const body = { kind: params.kind, text: params.text, ...detailPart(scenario(), params.detail) };
+      checkDetail(role(), params.detail);
+      const body = { kind: params.kind, text: params.text, ...detailPart(role(), params.detail) };
       return sent(body);
     }
   });
@@ -1484,7 +1598,7 @@ function residentReconcile(index, now) {
       n,
       kind: "interrupted",
       text: INTERRUPTED_LEADER_EXIT,
-      ...r.start.scenario !== void 0 && { scenario: r.start.scenario },
+      ...withRole(recordedRole(r.start)),
       ...r.start.label !== void 0 && { label: r.start.label },
       reason: "leader_exit",
       ts: now
@@ -1587,7 +1701,7 @@ function baseDetails(start) {
   return {
     agentId: agentId(start.id),
     resultId: agentId(start.id),
-    ...start.scenario !== void 0 && { scenario: start.scenario },
+    ...withRole(recordedRole(start)),
     kind: "task",
     task: start.task,
     ...start.project !== void 0 && { project: start.project },
@@ -1629,7 +1743,7 @@ var SubagentManager = class {
   views() {
     return [...this.live.values()].map((l) => ({
       id: agentId(l.start.id),
-      scenario: scenarioLabel(l.start.scenario),
+      role: roleLabel(recordedRole(l.start)),
       state: l.state,
       task: l.start.task,
       startedAt: l.start.startedAt,
@@ -1659,7 +1773,7 @@ var SubagentManager = class {
   /** Starts the child and sends it the task. Returns at once; the result comes through `onResult`. */
   spawn(start) {
     const child = this.deps.startChild(start);
-    const live = { start, state: "spawning", line: `starting ${scenarioLabel(start.scenario)}\u2026`, progress: [], child, exited: false };
+    const live = { start, state: "spawning", line: `starting ${roleLabel(recordedRole(start))}\u2026`, progress: [], child, exited: false };
     this.live.set(start.id, live);
     child.onEvent((event) => this.event(live, event));
     child.onUiRequest((req) => this.uiRequest(live, req));
@@ -1890,7 +2004,7 @@ var ResidentManager = class {
     return this.alive().map((r) => ({
       id: agentId(r.start.id),
       ...r.start.label !== void 0 && { label: r.start.label },
-      scenario: scenarioLabel(r.start.scenario),
+      role: roleLabel(recordedRole(r.start)),
       state: r.state,
       startedAt: r.start.startedAt,
       stateSince: r.stateSince,
@@ -2021,7 +2135,7 @@ var ResidentManager = class {
   stateLine(start, state) {
     switch (state) {
       case "spawning":
-        return `starting ${scenarioLabel(start.scenario)}\u2026`;
+        return `starting ${roleLabel(recordedRole(start))}\u2026`;
       case "busy":
         return "thinking\u2026";
       case "waking":
@@ -2291,7 +2405,7 @@ function headerLine(d, th) {
     th.fg("accent", th.bold("[subagent]")),
     th.bold(d.resultId),
     th.fg("muted", "\xB7"),
-    scenarioLabel(d.scenario),
+    roleLabel(recordedRole(d)),
     th.fg("muted", "\xB7"),
     th.fg(color, status),
     th.fg("muted", "\xB7"),
@@ -2327,7 +2441,7 @@ var userStartRenderer = (message, options, theme) => {
   const d = message.details;
   if (!d?.agentId || !d.start) return new Text(theme.fg("dim", String(message.content)), options.outputPad, 0);
   const restart = d.start.restartOf !== void 0 ? ` \xB7 \u21BB a${d.start.restartOf}` : "";
-  return new Text(`${theme.fg("accent", theme.bold("[subagent]"))} ${theme.fg("dim", `${d.agentId} started by user${restart} \xB7 ${scenarioLabel(d.start.scenario)}`)}`, options.outputPad, 0);
+  return new Text(`${theme.fg("accent", theme.bold("[subagent]"))} ${theme.fg("dim", `${d.agentId} started by user${restart} \xB7 ${roleLabel(recordedRole(d.start))}`)}`, options.outputPad, 0);
 };
 function messageKindColor(kind) {
   if (kind === "reply" || kind === "implicit") return "success";
@@ -2339,7 +2453,7 @@ function messageHeaderLine(d, th) {
     th.fg("accent", th.bold("[subagent]")),
     th.bold(d.messageId),
     th.fg("muted", "\xB7"),
-    d.label ?? scenarioLabel(d.scenario),
+    d.label ?? roleLabel(recordedRole(d)),
     th.fg("muted", "\xB7"),
     th.fg(messageKindColor(d.kind), kindLabel(d.kind))
   ].join(" ");
@@ -2559,14 +2673,32 @@ function subagent(pi, options = {}) {
     const env = options.env ?? process.env;
     let tasks;
     const child = registerChild(pi, env, {
-      ...options.scenario && { scenario: options.scenario },
+      getRole: (options.registry ?? REGISTRY).getRole,
       ...options.stderr && { stderr: options.stderr },
       running: () => tasks?.unfinished() ?? []
     });
-    if (isMiddleAgent(env)) tasks = registerLeader(pi, options, { depth: child.depth, envDepth: parseDepth(env[DEPTH_ENV]) });
+    if (isMiddleAgent(env)) {
+      tasks = registerLeader(pi, options, { depth: child.depth, envDepth: parseDepth(env[DEPTH_ENV]), role: child.role, canSpawn: child.canSpawn });
+    }
     return;
   }
   registerLeader(pi, options);
+}
+var REGISTRY = { scenarioNames, roleNames, profileNames, getScenario, getRole };
+function spawnableRoles(session, allRoles = roleNames()) {
+  if (session.subagent) return [...session.role?.roles ?? []];
+  return session.scenario ? [...session.scenario.roles ?? []] : [...allRoles];
+}
+var notSpawnableError = (role, spawnable) => `Role "${role}" is not spawnable here. Spawnable: ${spawnable.join(", ") || "none"} (or leave role out for a general agent)`;
+var unknownRoleError = (role, roles) => `Unknown role "${role}". Roles: ${roles.join(", ") || "none"}`;
+var SCENARIO_PARAM_ERROR = "Unknown parameter scenario: use role";
+function checkSpawnArgs(args, spawnable) {
+  if (args !== null && typeof args === "object") {
+    if ("scenario" in args) throw new Error(SCENARIO_PARAM_ERROR);
+    const role = args.role;
+    if (role !== void 0 && (typeof role !== "string" || !spawnable.includes(role))) throw new Error(notSpawnableError(String(role), spawnable));
+  }
+  return args;
 }
 function middleGraceMs(depth) {
   return Math.round(GRACE_MS * depth / (depth + 1));
@@ -2581,7 +2713,8 @@ function childCommand(env = process.env, argv = process.argv) {
   return argv[1] ? [process.execPath, argv[1]] : ["pi"];
 }
 function childArgs(start, leader, leaderSessionFile) {
-  const args = ["--mode", "rpc", ...start.scenario !== void 0 ? ["--scenario", start.scenario] : ["--tools", "+codemode"], "--name", `subagent ${agentId(start.id)} (${scenarioLabel(start.scenario)})`];
+  const role = recordedRole(start);
+  const args = ["--mode", "rpc", ...role !== void 0 ? ["--role", role] : ["--tools", "+codemode"], "--name", `subagent ${agentId(start.id)} (${roleLabel(role)})`];
   if (start.project) args.push("--project", start.project);
   const model = start.model ?? (leader.model && modelName(leader.model));
   if (model) args.push("--model", model);
@@ -2595,8 +2728,9 @@ function childArgs(start, leader, leaderSessionFile) {
 }
 var modelName = (m) => `${m.provider}/${m.id}`;
 function residentChildArgs(start, leader, subagentsDir, revive) {
-  const name = `subagent ${agentId(start.id)} (${scenarioLabel(start.scenario)}${start.label ? `, ${start.label}` : ""})`;
-  const args = ["--mode", "rpc", ...start.scenario !== void 0 ? ["--scenario", start.scenario] : ["--tools", "+codemode"], "--name", name];
+  const role = recordedRole(start);
+  const name = `subagent ${agentId(start.id)} (${roleLabel(role)}${start.label ? `, ${start.label}` : ""})`;
+  const args = ["--mode", "rpc", ...role !== void 0 ? ["--role", role] : ["--tools", "+codemode"], "--name", name];
   if (start.project) args.push("--project", start.project);
   const model = start.model ?? (leader.model && modelName(leader.model));
   if (model) args.push("--model", model);
@@ -2710,14 +2844,6 @@ function leaderSessionId(ctx) {
   return ctx.sessionManager.getHeader()?.id ?? ctx.sessionManager.getSessionId();
 }
 var text = (t) => ({ content: [{ type: "text", text: t }], details: {} });
-function scenarioOf(name) {
-  if (name === void 0) return void 0;
-  try {
-    return getScenario(name);
-  } catch {
-    return void 0;
-  }
-}
 var ID = Type7.String({ description: "Agent ID, e.g. a3" });
 var dirFs = {
   exists: existsSync,
@@ -2743,15 +2869,23 @@ function registerLeader(pi, options, middle) {
   const now = options.now ?? (() => Date.now());
   const startChild = options.startChild ?? defaultStartChild;
   const stderr = options.stderr ?? ((line) => console.error(line));
-  const lookupScenario = options.scenario ?? getScenario;
-  let depth = topLevelDepth({ flag: void 0, lastEntry: void 0, scenarioPreset: void 0 });
-  const spawnDepth = () => middle ? middle.depth().value : depth.value;
-  let announcedScenario;
-  pi.events.on(SCENARIO_CHANNEL, (data) => void (announcedScenario = data.name));
-  const scenarioPreset = (name) => {
+  const registry2 = options.registry ?? REGISTRY;
+  const roleOf = (name) => {
     if (name === void 0) return void 0;
     try {
-      return lookupScenario(name).subagentDepth;
+      return registry2.getRole(name);
+    } catch {
+      return void 0;
+    }
+  };
+  let depth = topLevelDepth({ flag: void 0, lastEntry: void 0, profilePreset: void 0 });
+  const spawnDepth = () => middle ? middle.depth().value : depth.value;
+  let announcedScenario;
+  if (!middle) pi.events.on(SCENARIO_CHANNEL, (data) => void (announcedScenario = data.name));
+  const scenarioOf = (name) => {
+    if (name === void 0) return void 0;
+    try {
+      return registry2.getScenario(name);
     } catch {
       return void 0;
     }
@@ -2784,7 +2918,7 @@ function registerLeader(pi, options, middle) {
   };
   const waitingViews = () => inbox.flatMap((i) => "result" in i ? [i.result] : []).map((r) => ({
     id: r.agentId,
-    scenario: scenarioLabel(r.scenario),
+    role: roleLabel(recordedRole(r)),
     state: "waiting",
     task: r.task,
     startedAt: r.startedAt,
@@ -2840,7 +2974,7 @@ function registerLeader(pi, options, middle) {
   };
   const manager = new SubagentManager({
     startChild: (start) => startChild(start, ctx),
-    prompt: (start) => taskPrompt(agentId(start.id), start.task, scenarioOf(start.scenario)),
+    prompt: (start) => taskPrompt(agentId(start.id), start.task, roleOf(recordedRole(start))),
     onResult: (result) => {
       inbox.push({ result, wake: result.envelope.body.status !== "killed" });
       flush();
@@ -2858,7 +2992,7 @@ function registerLeader(pi, options, middle) {
   });
   const index = (c) => indexBranch(c.sessionManager.getBranch());
   const residentIndex = (c) => indexResidents(c.sessionManager.getBranch(), leaderSessionId(c));
-  const known = /* @__PURE__ */ new Map();
+  const known2 = /* @__PURE__ */ new Map();
   let loadedAt = 0;
   const subagentsDir = (c) => {
     const leaderFile = c?.sessionManager.getSessionFile();
@@ -2869,13 +3003,13 @@ function registerLeader(pi, options, middle) {
     agentId: agentId(start.id),
     messageId: residentMessageId(start.id, n),
     n,
-    ...start.scenario !== void 0 && { scenario: start.scenario },
+    ...withRole(recordedRole(start)),
     ...start.label !== void 0 && { label: start.label },
     ts: now()
   });
   const nextN = (start) => {
-    let k = known.get(start.id);
-    if (!k) known.set(start.id, k = { start, n: 1, seq: 1 });
+    let k = known2.get(start.id);
+    if (!k) known2.set(start.id, k = { start, n: 1, seq: 1 });
     return k.n++;
   };
   const residents = new ResidentManager({
@@ -2912,14 +3046,14 @@ function registerLeader(pi, options, middle) {
     const start = {
       id,
       kind: "resident",
-      ...spec.scenario !== void 0 && { scenario: spec.scenario },
+      ...withRole(spec.role),
       ...spec.label !== void 0 && { label: spec.label },
       ...spec.project && { project: spec.project },
       ...model && { model },
       ...thinking && { thinking },
       startedAt: now(),
-      // Fixed at spawn: a revive runs at this depth whatever /depth says by then.
-      depth: depthForChild(depth.value),
+      // Fixed at spawn: a revive runs at this depth whatever /depth says by then. A general child never spawns.
+      depth: spec.role === void 0 ? 0 : depthForChild(depth.value),
       childSessionId: newSessionId(now()),
       leaderSessionId: leaderSessionId(c),
       cwd: spec.cwd ?? defaultChildCwd(c)
@@ -2927,7 +3061,7 @@ function registerLeader(pi, options, middle) {
     pi.appendEntry(RESIDENT_ENTRY.start, start);
     const send = { id, seq: 1, text: spec.task, deliver: "prompt", woke: false, ts: now() };
     pi.appendEntry(RESIDENT_ENTRY.send, send);
-    known.set(id, { start, n: 1, seq: 2 });
+    known2.set(id, { start, n: 1, seq: 2 });
     residents.spawn(start, spec.task);
     return id;
   };
@@ -2968,7 +3102,7 @@ function registerLeader(pi, options, middle) {
       {
         id: agentId(n),
         ...s.label !== void 0 && { label: s.label },
-        ...s.scenario !== void 0 && { scenario: s.scenario },
+        ...withRole(recordedRole(s)),
         state: residentStateText(n, r),
         ...s.model !== void 0 && { model: s.model },
         ...s.thinking !== void 0 && { thinking: s.thinking },
@@ -3006,7 +3140,7 @@ function registerLeader(pi, options, middle) {
     const thinking = spec.thinking ?? c.thinkingLevel;
     const start = {
       id,
-      ...spec.scenario !== void 0 && { scenario: spec.scenario },
+      ...withRole(spec.role),
       kind: "task",
       task: spec.task,
       ...spec.project && { project: spec.project },
@@ -3014,7 +3148,8 @@ function registerLeader(pi, options, middle) {
       ...model && { model },
       ...thinking && { thinking },
       startedAt: now(),
-      depth: depthForChild(spawnDepth()),
+      // A general child never spawns (it has no allowlist of its own), whatever this session's depth.
+      depth: spec.role === void 0 ? 0 : depthForChild(spawnDepth()),
       ...spec.restartOf !== void 0 && { restartOf: spec.restartOf },
       ...startedBy === "user" && { startedBy },
       taskMessageId: messageId(now()),
@@ -3025,7 +3160,7 @@ function registerLeader(pi, options, middle) {
     if (startedBy === "user") {
       const content = userStartContent({
         id: agentId(id),
-        ...start.scenario !== void 0 && { scenario: start.scenario },
+        ...withRole(recordedRole(start)),
         task: start.task,
         ...start.restartOf !== void 0 && { restartOf: agentId(start.restartOf) }
       });
@@ -3040,10 +3175,12 @@ function registerLeader(pi, options, middle) {
     const recorded = index(c).get(id);
     if (!recorded) throw new Error(`${agentId(id)}: no such subagent on this branch`);
     const s = recorded.start;
+    const role = recordedRole(s);
+    if (role !== void 0 && !registry2.roleNames().includes(role)) throw new Error(unknownRoleError(role, registry2.roleNames()));
     const next = spawn2(
       c,
       {
-        ...s.scenario !== void 0 && { scenario: s.scenario },
+        ...withRole(role),
         task: s.task,
         ...s.project && { project: s.project },
         ...s.cwd && { cwd: s.cwd },
@@ -3053,7 +3190,7 @@ function registerLeader(pi, options, middle) {
       },
       by
     );
-    return `Restarted ${agentId(id)} as ${agentId(next)} (${scenarioLabel(s.scenario)}).`;
+    return `Restarted ${agentId(id)} as ${agentId(next)} (${roleLabel(role)}).`;
   };
   const kill = async (id, by, c) => {
     if (residents.has(id)) {
@@ -3084,7 +3221,7 @@ function registerLeader(pi, options, middle) {
     }
     for (const result of ended) pi.appendEntry(ENTRY2.end, { result });
     for (const id of cut) {
-      const k = known.get(id);
+      const k = known2.get(id);
       if (!k) continue;
       const m = details(k.start, nextN(k.start), { kind: "interrupted", text: INTERRUPTED_LEADER_EXIT, reason });
       pi.appendEntry(RESIDENT_ENTRY.pending, { message: m });
@@ -3102,13 +3239,14 @@ function registerLeader(pi, options, middle) {
   };
   let unsubscribe;
   const startDepth = (reason, c) => {
-    const scenario = announcedScenario;
+    const scenario = scenarioOf(announcedScenario);
     announcedScenario = void 0;
+    setSpawnable(spawnableRoles({ ...scenario && { scenario }, subagent: false }, registry2.roleNames()));
     const raw = pi.getFlag(DEPTH_FLAG);
     const flag = (reason === "startup" || reason === "new") && typeof raw === "string" ? raw : void 0;
     const lastEntry = lastDepthEntry(c.sessionManager.getBranch());
     try {
-      depth = topLevelDepth({ flag, lastEntry, scenarioPreset: scenarioPreset(scenario) });
+      depth = topLevelDepth({ flag, lastEntry, profilePreset: scenario?.depth });
     } catch (err) {
       const message2 = err.message;
       stderr(`[pi-agent] ${message2}`);
@@ -3121,7 +3259,8 @@ function registerLeader(pi, options, middle) {
     return true;
   };
   pi.on("session_start", (event, c) => {
-    if (!middle && !startDepth(event.reason, c)) return;
+    if (middle) registerMiddleTools();
+    else if (!startDepth(event.reason, c)) return;
     ctx = c;
     closing = false;
     closed = void 0;
@@ -3152,10 +3291,10 @@ function registerLeader(pi, options, middle) {
     for (const m of reconciled) pi.sendMessage(residentMessage(m));
     const interrupted = [...new Set(reconciled.filter((m) => m.kind === "interrupted").map((m) => m.agentId))];
     if (interrupted.length && c.hasUI) c.ui.notify(`Residents interrupted at the last exit: ${interrupted.join(", ")}`, "info");
-    known.clear();
-    for (const [id, r] of idx) known.set(id, { start: r.start, n: nextMessageN(r), seq: nextSendSeq(r) });
+    known2.clear();
+    for (const [id, r] of idx) known2.set(id, { start: r.start, n: nextMessageN(r), seq: nextSendSeq(r) });
     for (const m of reconciled) {
-      const k = known.get(parseAgentId(m.agentId));
+      const k = known2.get(parseAgentId(m.agentId));
       if (k) k.n = Math.max(k.n, m.n + 1);
     }
     loadedAt = now();
@@ -3197,232 +3336,264 @@ function registerLeader(pi, options, middle) {
       throw new Error(`running-task cap reached (${MAX_RUNNING_TASKS_SUBAGENT}): wait for a result or kill a task`);
     }
   };
-  const names = scenarioNames();
-  const depthGuideline = `Every subagent you spawn gets your subagent depth \u2212 1 (your current depth is in <${DEPTH_SECTION}>); a subagent at depth 0 cannot spawn subagents of its own.`;
-  const spawnFields = {
-    scenario: Type7.Optional(
-      Type7.Unsafe({ type: "string", enum: names, description: "Scenario the subagent runs; leave out for a general pi agent" })
-    ),
-    task: Type7.String({ description: middle ? "The complete task: goal, context, constraints, what to report" : "The complete task: goal, context, constraints, what to report (a resident's first message)" }),
-    project: Type7.Optional(Type7.String({ description: "Project (--project) for the subagent: a folder, or <repo-url>@<tag>[:<path>] for a repository pinned to a tag" })),
-    cwd: Type7.Optional(
-      Type7.String({
-        description: "Folder the subagent runs in (absolute, ~, or relative to your entered worktree, else your working directory), e.g. a worktree from worktree_add; default: your entered worktree, else your working directory"
-      })
-    ),
-    model: Type7.Optional(
-      Type7.String({ description: "Exact provider/id of the model to run on, e.g. anthropic/claude-sonnet-4-5; default: your own model" })
-    ),
-    thinking: Type7.Optional(
-      Type7.Unsafe({
-        type: "string",
-        enum: [...THINKING_LEVELS],
-        description: "Thinking level (default: your own); clamped to what the model supports"
-      })
-    )
+  let spawnable = middle ? [] : spawnableRoles({ subagent: false }, registry2.roleNames());
+  let spawnRegistered = false;
+  const setSpawnable = (list) => {
+    if (list.length === spawnable.length && list.every((r, i) => r === spawnable[i])) return;
+    spawnable = list;
+    if (spawnRegistered) registerSpawnTool();
   };
-  const spawnText = `Start a subagent: a separate pi agent that runs one task in the background, with a scenario's prompt and tools, or without a scenario as a general pi agent (pi's own prompt, tools and docs). Returns its ID (a3) at once; its result arrives later as a \`[subagent a3]\` message that starts a new turn. Scenarios: ${names.join(", ")}. Runs on your model and thinking level unless \`model\` (exact provider/id) or \`thinking\` is given.`;
-  pi.registerTool({
-    name: TOOL.spawn,
-    label: "Subagent: spawn",
-    description: middle ? `${spawnText} You run at most ${MAX_RUNNING_TASKS_SUBAGENT} at once, and end with ${SEND_TO_LEADER} only once all have ended.` : `${spawnText} \`kind: "resident"\` starts a long-lived subagent instead: \`task\` is its first message, it stays alive for more messages (subagent_send) and its replies arrive as \`[subagent a3.N]\` messages.`,
-    promptGuidelines: middle ? [
-      `Use \`${TOOL.spawn}\` to delegate self-contained parts of your task that can run in parallel. Give each everything it needs: the subagent cannot ask you questions.`,
-      `Subagent results arrive by themselves as \`[subagent aN]\` messages and start your next turn; do not poll: end your turn to wait. Call \`${SEND_TO_LEADER}\` only after all your subagents ended (or kill them with \`${TOOL.kill}\`).`,
-      depthGuideline
-    ] : [
-      `Use \`${TOOL.spawn}\` to delegate self-contained tasks that can run in parallel with your own work. Give the task everything it needs: the subagent cannot ask you questions.`,
-      `Subagent results arrive by themselves as \`[subagent aN]\` messages; do not poll or wait for them. Look results up again with \`${TOOL.get}\` / \`${TOOL.grep}\`.`,
-      `Spawn a resident (\`kind: "resident"\`) for an ongoing role that needs its context across several tasks (e.g. a reviewer you will ask again); use a task (the default) for one-off work.`,
-      `A resident's messages arrive as \`[subagent aN.M]\`; answer a \`question\` with \`${TOOL.send}\`. Kill residents you no longer need with \`${TOOL.kill}\`; \`${TOOL.list}\` lists them.`,
-      depthGuideline
-    ],
-    // A middle agent spawns tasks only: no kind, no label.
-    parameters: middle ? Type7.Object(spawnFields) : Type7.Object({
-      kind: Type7.Optional(
-        Type7.Unsafe({
-          type: "string",
-          enum: ["task", "resident"],
-          description: "task (default): one task, one result. resident: stays alive for more messages"
+  const depthGuideline = `Every subagent you spawn gets your subagent depth \u2212 1 (your current depth is in <${DEPTH_SECTION}>); a subagent at depth 0 cannot spawn subagents of its own.`;
+  const registerSpawnTool = () => {
+    spawnRegistered = true;
+    const allowed = [...spawnable];
+    const spawnFields = {
+      ...allowed.length > 0 && {
+        role: Type7.Optional(
+          Type7.Unsafe({ type: "string", enum: allowed, description: "Role the subagent runs (see the list in the description); leave out for a general pi agent" })
+        )
+      },
+      task: Type7.String({ description: middle ? "The complete task: goal, context, constraints, what to report" : "The complete task: goal, context, constraints, what to report (a resident's first message)" }),
+      project: Type7.Optional(Type7.String({ description: "Project (--project) for the subagent: a folder, or <repo-url>@<tag>[:<path>] for a repository pinned to a tag" })),
+      cwd: Type7.Optional(
+        Type7.String({
+          description: "Folder the subagent runs in (absolute, ~, or relative to your entered worktree, else your working directory), e.g. a worktree from worktree_add; default: your entered worktree, else your working directory"
         })
       ),
-      label: Type7.Optional(Type7.String({ description: `Residents only: a short name to tell it apart (at most ${LABEL_MAX} characters)` })),
-      ...spawnFields
-    }),
-    async execute(_id, params, _signal, _update, c) {
-      checkCanSpawn();
-      const resident = params.kind === "resident";
-      if (params.kind !== void 0 && params.kind !== "task" && !resident) throw new Error(`Unknown kind "${params.kind}". Kinds: task, resident`);
-      if (middle && resident) throw new Error("only tasks can be spawned below the top level");
-      if (!resident && params.label !== void 0) throw new Error("label is only for residents");
-      if (resident && !c.sessionManager.getSessionFile()) throw new Error("residents need a leader session file");
-      const label = resident ? checkLabel(params.label) : void 0;
-      if (params.scenario !== void 0 && !names.includes(params.scenario)) throw new Error(`Unknown scenario "${params.scenario}". Scenarios: ${names.join(", ")}`);
-      if (params.thinking !== void 0 && !THINKING_LEVELS.includes(params.thinking)) {
-        throw new Error(`Unknown thinking level "${params.thinking}". Levels: ${THINKING_LEVELS.join(", ")}`);
-      }
-      if (params.model !== void 0) checkModel(params.model, [...c.model ? [c.model] : [], ...c.modelRegistry.getAvailable()]);
-      if (params.cwd !== void 0) params = { ...params, cwd: resolveChildCwd(params.cwd, defaultChildCwd(c)) };
-      if (resident) {
-        if (residents.count() >= MAX_RESIDENTS) throw new Error(`resident cap reached (${MAX_RESIDENTS}): kill a resident first`);
-        const { kind: _kind2, label: _label2, ...spec2 } = params;
-        const id2 = spawnResident(c, { ...spec2, ...label !== void 0 && { label } });
-        return text(residentStartedText(agentId(id2), label, params.scenario));
-      }
-      const { kind: _kind, label: _label, ...spec } = params;
-      const id = spawn2(c, spec, "model");
-      return text(
-        `Started subagent ${agentId(id)} (${scenarioLabel(params.scenario)}${params.model ? `, ${params.model}` : ""}${params.thinking ? `, thinking ${params.thinking}` : ""}). Its result arrives later as a [subagent ${agentId(id)}] message and starts a new turn; do not wait or poll: continue with other work or end your turn.`
-      );
-    }
-  });
-  pi.registerTool({
-    name: TOOL.kill,
-    label: "Subagent: kill",
-    description: middle ? "Kill a running subagent and everything it started. It ends with a `killed` result." : "Kill a running subagent. It ends with a `killed` result. A resident ends for good (hibernated ones too).",
-    parameters: Type7.Object({ id: ID }),
-    async execute(_id, params, _signal, _update, c) {
-      const n = parseAgentId(params.id);
-      if (n === void 0) throw new Error(`Not an agent ID: ${params.id}`);
-      return text(await kill(n, "leader", c));
-    }
-  });
-  top?.registerTool({
-    name: TOOL.restart,
-    label: "Subagent: restart",
-    description: "Start a finished subagent's task again in a fresh subagent (same scenario, task, project and cwd; new ID). Tasks only.",
-    parameters: Type7.Object({ id: ID }),
-    async execute(_id, params, _signal, _update, c) {
-      checkCanSpawn();
-      const n = parseAgentId(params.id);
-      if (n === void 0) throw new Error(`Not an agent ID: ${params.id}`);
-      return text(restart(c, n, "model"));
-    }
-  });
-  pi.registerTool({
-    name: TOOL.get,
-    label: "Subagent: get",
-    description: "Show subagent results by ID: task, summary and structured detail, with numbered lines. A running subagent shows its state. " + (middle ? "" : "A resident (a4) shows its conversation; a resident message (a4.3) shows that message with its full detail. ") + "Use `lines` for a range and `maxChars` to see more.",
-    parameters: Type7.Object({
-      ids: Type7.Array(Type7.String({ description: "Agent ID (a3) or resident message ID (a4.3)" }), { minItems: 1, maxItems: MAX_IDS, description: `IDs (at most ${MAX_IDS})` }),
-      lines: Type7.Optional(
-        Type7.Array(Type7.Integer(), { minItems: 2, maxItems: 2, description: "Line range, 1-based and inclusive; negative counts from the end" })
+      model: Type7.Optional(
+        Type7.String({ description: "Exact provider/id of the model to run on, e.g. anthropic/claude-sonnet-4-5; default: your own model" })
       ),
-      maxChars: Type7.Optional(Type7.Integer({ minimum: 100, description: `Characters per result (default ${DEFAULT_MAX_CHARS})` }))
-    }),
-    annotations: { readOnlyHint: true },
-    async execute(_id, params, _signal, _update, c) {
-      const idx = index(c);
-      const ridx = residentIndex(c);
-      const out = params.ids.map((raw) => {
-        const ref = parseMessageRef(raw);
-        if (ref === void 0) return `${raw}: not an agent or message ID`;
-        const n = ref.id;
-        const resident = ridx.get(n);
-        if (resident) return getResident(n, ref.n, resident, params);
-        if (ref.n !== void 0) return `${raw}: ${agentId(n)} is not a resident`;
-        const live = manager.view(n);
-        if (live) return `${liveHeader(live, now())} (no result yet)`;
-        const r = idx.get(n);
-        if (!r) return `${agentId(n)}: no such subagent on this branch`;
-        const result = resultOf(n, r);
-        if (!result) return `${agentId(n)} (${scenarioLabel(r.start.scenario)}): no result recorded`;
-        const text2 = formatGet(result, params);
-        return r.result || r.end ? text2 : `${text2}
-(not delivered yet: it also arrives as a [subagent ${agentId(n)}] message when you are idle)`;
-      });
-      return text(out.join("\n\n"));
-    }
-  });
-  pi.registerTool({
-    name: TOOL.grep,
-    label: "Subagent: grep",
-    description: (middle ? "Find subagent results by regex over their task, summary and detail, newest first, with line numbers for subagent_get. " : "Find subagent results by regex over their task, summary and detail, and resident messages by their text and detail, newest first, with line numbers for subagent_get. ") + 'Case-insensitive unless the pattern has an uppercase letter. `pattern: "."` lists the results.',
-    parameters: Type7.Object({
-      pattern: Type7.String({ description: "JavaScript regex, matched line by line" }),
-      ids: Type7.Optional(Type7.Array(ID, { minItems: 1, maxItems: MAX_IDS, description: "Search only these agents" })),
-      context: Type7.Optional(Type7.Integer({ minimum: 0, maximum: 20, description: "Lines of context around each match (default 0)" }))
-    }),
-    annotations: { readOnlyHint: true },
-    async execute(_id, params, _signal, _update, c) {
-      let re;
-      try {
-        re = compilePattern(params.pattern);
-      } catch (err) {
-        throw new Error(`Invalid pattern: ${err.message}`);
-      }
-      const only = params.ids && new Set(params.ids.map((raw) => parseMessageRef(raw)?.id).filter((n) => n !== void 0));
-      return text(formatGrep(grepDocs(searchDocs(c, only), re, params.context ?? 0)));
-    }
-  });
-  top?.registerTool({
-    name: TOOL.send,
-    label: "Subagent: send",
-    description: "Send a message to a resident subagent. Idle or hibernated: it starts its next turn (a hibernated one is woken first). Busy: `deliver` steer (default; reaches it before its next model call) or followUp (after its current turn). Its answer arrives later as a [subagent aN.M] message; do not poll.",
-    parameters: Type7.Object({
-      id: Type7.String({ description: "Resident ID, e.g. a4" }),
-      message: Type7.String({ description: "The message" }),
-      deliver: Type7.Optional(
-        Type7.Unsafe({ type: "string", enum: ["steer", "followUp"], description: "When the resident is busy: steer (default) or followUp" })
+      thinking: Type7.Optional(
+        Type7.Unsafe({
+          type: "string",
+          enum: [...THINKING_LEVELS],
+          description: "Thinking level (default: your own); clamped to what the model supports"
+        })
       )
-    }),
-    async execute(_id, params, _signal, _update, c) {
-      ctx = c;
-      const n = residentId(params.id, c, TOOL.send);
-      const deliver = params.deliver ?? "steer";
-      if (deliver !== "steer" && deliver !== "followUp") throw new Error(`Unknown deliver "${String(deliver)}": steer or followUp`);
-      const outcome = await residents.send(n, params.message, deliver);
-      const k = known.get(n);
-      const seq2 = k ? k.seq++ : 1;
-      const send = { id: n, seq: seq2, text: params.message, deliver: outcome.deliver, woke: outcome.woke, ts: now() };
-      pi.appendEntry(RESIDENT_ENTRY.send, send);
-      return text(sentText(agentId(n), outcome));
-    }
-  });
-  top?.registerTool({
-    name: TOOL.abort,
-    label: "Subagent: abort",
-    description: "Stop a resident subagent's current turn; the resident stays (kill it with subagent_kill to end it).",
-    parameters: Type7.Object({ id: Type7.String({ description: "Resident ID, e.g. a4" }) }),
-    async execute(_id, params, _signal, _update, c) {
-      const n = residentId(params.id, c, TOOL.abort);
-      return text(await residents.abort(n) ? `Aborted ${agentId(n)}'s turn.` : `${agentId(n)} is not busy.`);
-    }
-  });
-  pi.registerTool({
-    name: TOOL.list,
-    label: "Subagent: list",
-    description: middle ? "List your running subagents: ID, scenario, state." : "List the alive resident subagents and the running tasks: ID, label, scenario, state, messages, cost.",
-    parameters: Type7.Object({}),
-    annotations: { readOnlyHint: true },
-    async execute(_id, _params, _signal, _update, c) {
-      const ridx = residentIndex(c);
-      const rows = [];
-      for (const v of residents.views()) {
-        const n = parseAgentId(v.id);
-        const r = ridx.get(n);
-        const shown = r ? shownMessages(r) : [];
-        const cost = lastCost(shown);
-        rows.push([n, {
-          kind: "resident",
-          id: v.id,
-          ...v.label !== void 0 && { label: v.label },
-          scenario: v.scenario,
-          state: v.state,
-          since: stateSince(v, r),
-          messages: shown.length,
-          ...cost !== void 0 && { costUsd: cost },
-          ...v.report && { report: v.report }
-        }]);
+    };
+    const roleLines = allowed.map((name) => {
+      const role = roleOf(name);
+      return `- ${name}${role ? `: ${role.description}` : ""}`;
+    });
+    const spawnText = "Start a subagent: a separate pi agent that runs one task in the background, with a role's prompt, tools and result format, or without `role` as a general pi agent (pi's own prompt, tools and docs). Returns its ID (a3) at once; its result arrives later as a `[subagent a3]` message that starts a new turn. " + (allowed.length ? `Roles you may spawn:
+${roleLines.join("\n")}
+Leave \`role\` out to start a general pi agent. ` : "You may spawn no role: leave `role` out to start a general pi agent. ") + "Runs on your model and thinking level unless `model` (exact provider/id) or `thinking` is given.";
+    pi.registerTool({
+      name: TOOL.spawn,
+      label: "Subagent: spawn",
+      description: middle ? `${spawnText} You run at most ${MAX_RUNNING_TASKS_SUBAGENT} at once, and end with ${SEND_TO_LEADER} only once all have ended.` : `${spawnText} \`kind: "resident"\` starts a long-lived subagent instead: \`task\` is its first message, it stays alive for more messages (subagent_send) and its replies arrive as \`[subagent a3.N]\` messages.`,
+      promptGuidelines: middle ? [
+        `Use \`${TOOL.spawn}\` to delegate self-contained parts of your task that can run in parallel. Give each everything it needs: the subagent cannot ask you questions.`,
+        `Subagent results arrive by themselves as \`[subagent aN]\` messages and start your next turn; do not poll: end your turn to wait. Call \`${SEND_TO_LEADER}\` only after all your subagents ended (or kill them with \`${TOOL.kill}\`).`,
+        depthGuideline
+      ] : [
+        `Use \`${TOOL.spawn}\` to delegate self-contained tasks that can run in parallel with your own work. Give the task everything it needs: the subagent cannot ask you questions.`,
+        `Subagent results arrive by themselves as \`[subagent aN]\` messages; do not poll or wait for them. Look results up again with \`${TOOL.get}\` / \`${TOOL.grep}\`.`,
+        `Spawn a resident (\`kind: "resident"\`) for an ongoing role that needs its context across several tasks (e.g. a reviewer you will ask again); use a task (the default) for one-off work.`,
+        `A resident's messages arrive as \`[subagent aN.M]\`; answer a \`question\` with \`${TOOL.send}\`. Kill residents you no longer need with \`${TOOL.kill}\`; \`${TOOL.list}\` lists them.`,
+        depthGuideline
+      ],
+      // A middle agent spawns tasks only: no kind, no label.
+      parameters: middle ? Type7.Object(spawnFields) : Type7.Object({
+        kind: Type7.Optional(
+          Type7.Unsafe({
+            type: "string",
+            enum: ["task", "resident"],
+            description: "task (default): one task, one result. resident: stays alive for more messages"
+          })
+        ),
+        label: Type7.Optional(Type7.String({ description: `Residents only: a short name to tell it apart (at most ${LABEL_MAX} characters)` })),
+        ...spawnFields
+      }),
+      // Before pi's schema check, so the model gets these errors rather than a generic enum or extra-field one.
+      prepareArguments: (args) => checkSpawnArgs(args, allowed),
+      async execute(_id, params, _signal, _update, c) {
+        checkSpawnArgs(params, allowed);
+        checkCanSpawn();
+        const resident = params.kind === "resident";
+        if (params.kind !== void 0 && params.kind !== "task" && !resident) throw new Error(`Unknown kind "${params.kind}". Kinds: task, resident`);
+        if (middle && resident) throw new Error("only tasks can be spawned below the top level");
+        if (!resident && params.label !== void 0) throw new Error("label is only for residents");
+        if (resident && !c.sessionManager.getSessionFile()) throw new Error("residents need a leader session file");
+        const label = resident ? checkLabel(params.label) : void 0;
+        if (params.thinking !== void 0 && !THINKING_LEVELS.includes(params.thinking)) {
+          throw new Error(`Unknown thinking level "${params.thinking}". Levels: ${THINKING_LEVELS.join(", ")}`);
+        }
+        if (params.model !== void 0) checkModel(params.model, [...c.model ? [c.model] : [], ...c.modelRegistry.getAvailable()]);
+        if (params.cwd !== void 0) params = { ...params, cwd: resolveChildCwd(params.cwd, defaultChildCwd(c)) };
+        const { kind: _kind, label: _label, role, ...rest } = params;
+        const spec = { ...rest, ...withRole(role) };
+        if (resident) {
+          if (residents.count() >= MAX_RESIDENTS) throw new Error(`resident cap reached (${MAX_RESIDENTS}): kill a resident first`);
+          const id2 = spawnResident(c, { ...spec, ...label !== void 0 && { label } });
+          return text(residentStartedText(agentId(id2), label, role));
+        }
+        const id = spawn2(c, spec, "model");
+        return text(
+          `Started subagent ${agentId(id)} (${roleLabel(role)}${params.model ? `, ${params.model}` : ""}${params.thinking ? `, thinking ${params.thinking}` : ""}). Its result arrives later as a [subagent ${agentId(id)}] message and starts a new turn; do not wait or poll: continue with other work or end your turn.`
+        );
       }
-      for (const v of manager.views()) {
-        rows.push([parseAgentId(v.id), { kind: "task", id: v.id, scenario: v.scenario, state: v.state, since: v.startedAt, ...v.report && { report: v.report } }]);
+    });
+  };
+  let middleTools = false;
+  const registerMiddleTools = () => {
+    if (!middle || middleTools || !middle.canSpawn()) return;
+    middleTools = true;
+    const role = middle.role();
+    spawnable = spawnableRoles({ ...role && { role }, subagent: true });
+    registerTools();
+  };
+  function registerTools() {
+    registerSpawnTool();
+    pi.registerTool({
+      name: TOOL.kill,
+      label: "Subagent: kill",
+      description: middle ? "Kill a running subagent and everything it started. It ends with a `killed` result." : "Kill a running subagent. It ends with a `killed` result. A resident ends for good (hibernated ones too).",
+      parameters: Type7.Object({ id: ID }),
+      async execute(_id, params, _signal, _update, c) {
+        const n = parseAgentId(params.id);
+        if (n === void 0) throw new Error(`Not an agent ID: ${params.id}`);
+        return text(await kill(n, "leader", c));
       }
-      rows.sort(([a], [b]) => a - b);
-      const listed = listText(rows.map(([, item]) => item), residents.count(), MAX_RESIDENTS, now());
-      return text(middle ? tasksOnlyList(listed) : listed);
-    }
-  });
+    });
+    top?.registerTool({
+      name: TOOL.restart,
+      label: "Subagent: restart",
+      description: "Start a finished subagent's task again in a fresh subagent (same role, task, project and cwd; new ID). Tasks only.",
+      parameters: Type7.Object({ id: ID }),
+      async execute(_id, params, _signal, _update, c) {
+        checkCanSpawn();
+        const n = parseAgentId(params.id);
+        if (n === void 0) throw new Error(`Not an agent ID: ${params.id}`);
+        return text(restart(c, n, "model"));
+      }
+    });
+    pi.registerTool({
+      name: TOOL.get,
+      label: "Subagent: get",
+      description: "Show subagent results by ID: task, summary and structured detail, with numbered lines. A running subagent shows its state. " + (middle ? "" : "A resident (a4) shows its conversation; a resident message (a4.3) shows that message with its full detail. ") + "Use `lines` for a range and `maxChars` to see more.",
+      parameters: Type7.Object({
+        ids: Type7.Array(Type7.String({ description: "Agent ID (a3) or resident message ID (a4.3)" }), { minItems: 1, maxItems: MAX_IDS, description: `IDs (at most ${MAX_IDS})` }),
+        lines: Type7.Optional(
+          Type7.Array(Type7.Integer(), { minItems: 2, maxItems: 2, description: "Line range, 1-based and inclusive; negative counts from the end" })
+        ),
+        maxChars: Type7.Optional(Type7.Integer({ minimum: 100, description: `Characters per result (default ${DEFAULT_MAX_CHARS})` }))
+      }),
+      annotations: { readOnlyHint: true },
+      async execute(_id, params, _signal, _update, c) {
+        const idx = index(c);
+        const ridx = residentIndex(c);
+        const out = params.ids.map((raw) => {
+          const ref = parseMessageRef(raw);
+          if (ref === void 0) return `${raw}: not an agent or message ID`;
+          const n = ref.id;
+          const resident = ridx.get(n);
+          if (resident) return getResident(n, ref.n, resident, params);
+          if (ref.n !== void 0) return `${raw}: ${agentId(n)} is not a resident`;
+          const live = manager.view(n);
+          if (live) return `${liveHeader(live, now())} (no result yet)`;
+          const r = idx.get(n);
+          if (!r) return `${agentId(n)}: no such subagent on this branch`;
+          const result = resultOf(n, r);
+          if (!result) return `${agentId(n)} (${roleLabel(recordedRole(r.start))}): no result recorded`;
+          const text2 = formatGet(result, params);
+          return r.result || r.end ? text2 : `${text2}
+(not delivered yet: it also arrives as a [subagent ${agentId(n)}] message when you are idle)`;
+        });
+        return text(out.join("\n\n"));
+      }
+    });
+    pi.registerTool({
+      name: TOOL.grep,
+      label: "Subagent: grep",
+      description: (middle ? "Find subagent results by regex over their task, summary and detail, newest first, with line numbers for subagent_get. " : "Find subagent results by regex over their task, summary and detail, and resident messages by their text and detail, newest first, with line numbers for subagent_get. ") + 'Case-insensitive unless the pattern has an uppercase letter. `pattern: "."` lists the results.',
+      parameters: Type7.Object({
+        pattern: Type7.String({ description: "JavaScript regex, matched line by line" }),
+        ids: Type7.Optional(Type7.Array(ID, { minItems: 1, maxItems: MAX_IDS, description: "Search only these agents" })),
+        context: Type7.Optional(Type7.Integer({ minimum: 0, maximum: 20, description: "Lines of context around each match (default 0)" }))
+      }),
+      annotations: { readOnlyHint: true },
+      async execute(_id, params, _signal, _update, c) {
+        let re;
+        try {
+          re = compilePattern(params.pattern);
+        } catch (err) {
+          throw new Error(`Invalid pattern: ${err.message}`);
+        }
+        const only = params.ids && new Set(params.ids.map((raw) => parseMessageRef(raw)?.id).filter((n) => n !== void 0));
+        return text(formatGrep(grepDocs(searchDocs(c, only), re, params.context ?? 0)));
+      }
+    });
+    top?.registerTool({
+      name: TOOL.send,
+      label: "Subagent: send",
+      description: "Send a message to a resident subagent. Idle or hibernated: it starts its next turn (a hibernated one is woken first). Busy: `deliver` steer (default; reaches it before its next model call) or followUp (after its current turn). Its answer arrives later as a [subagent aN.M] message; do not poll.",
+      parameters: Type7.Object({
+        id: Type7.String({ description: "Resident ID, e.g. a4" }),
+        message: Type7.String({ description: "The message" }),
+        deliver: Type7.Optional(
+          Type7.Unsafe({ type: "string", enum: ["steer", "followUp"], description: "When the resident is busy: steer (default) or followUp" })
+        )
+      }),
+      async execute(_id, params, _signal, _update, c) {
+        ctx = c;
+        const n = residentId(params.id, c, TOOL.send);
+        const deliver = params.deliver ?? "steer";
+        if (deliver !== "steer" && deliver !== "followUp") throw new Error(`Unknown deliver "${String(deliver)}": steer or followUp`);
+        const outcome = await residents.send(n, params.message, deliver);
+        const k = known2.get(n);
+        const seq2 = k ? k.seq++ : 1;
+        const send = { id: n, seq: seq2, text: params.message, deliver: outcome.deliver, woke: outcome.woke, ts: now() };
+        pi.appendEntry(RESIDENT_ENTRY.send, send);
+        return text(sentText(agentId(n), outcome));
+      }
+    });
+    top?.registerTool({
+      name: TOOL.abort,
+      label: "Subagent: abort",
+      description: "Stop a resident subagent's current turn; the resident stays (kill it with subagent_kill to end it).",
+      parameters: Type7.Object({ id: Type7.String({ description: "Resident ID, e.g. a4" }) }),
+      async execute(_id, params, _signal, _update, c) {
+        const n = residentId(params.id, c, TOOL.abort);
+        return text(await residents.abort(n) ? `Aborted ${agentId(n)}'s turn.` : `${agentId(n)} is not busy.`);
+      }
+    });
+    pi.registerTool({
+      name: TOOL.list,
+      label: "Subagent: list",
+      description: middle ? "List your running subagents: ID, role, state." : "List the alive resident subagents and the running tasks: ID, label, role, state, messages, cost.",
+      parameters: Type7.Object({}),
+      annotations: { readOnlyHint: true },
+      async execute(_id, _params, _signal, _update, c) {
+        const ridx = residentIndex(c);
+        const rows = [];
+        for (const v of residents.views()) {
+          const n = parseAgentId(v.id);
+          const r = ridx.get(n);
+          const shown = r ? shownMessages(r) : [];
+          const cost = lastCost(shown);
+          rows.push([n, {
+            kind: "resident",
+            id: v.id,
+            ...v.label !== void 0 && { label: v.label },
+            role: v.role,
+            state: v.state,
+            since: stateSince(v, r),
+            messages: shown.length,
+            ...cost !== void 0 && { costUsd: cost },
+            ...v.report && { report: v.report }
+          }]);
+        }
+        for (const v of manager.views()) {
+          rows.push([parseAgentId(v.id), { kind: "task", id: v.id, role: v.role, state: v.state, since: v.startedAt, ...v.report && { report: v.report } }]);
+        }
+        rows.sort(([a], [b]) => a - b);
+        const listed = listText(rows.map(([, item]) => item), residents.count(), MAX_RESIDENTS, now());
+        return text(middle ? tasksOnlyList(listed) : listed);
+      }
+    });
+  }
+  if (!middle) registerTools();
   top?.on("before_agent_start", (event) => {
     event.systemPromptOptions.sections[DEPTH_SECTION] = depthSection(depth.value, "top");
   });
@@ -3461,7 +3632,7 @@ function registerLeader(pi, options, middle) {
       const title = r?.result || r?.end ? resultHeader(result) : `${resultHeader(result)} \xB7 not delivered yet`;
       return { title, ...resultPage(result), live: false };
     }
-    if (r) return { title: `${agentId(id)} \xB7 ${scenarioLabel(r.start.scenario)}`, ...noResultPage(r.start.task), live: false };
+    if (r) return { title: `${agentId(id)} \xB7 ${roleLabel(recordedRole(r.start))}`, ...noResultPage(r.start.task), live: false };
     return { title: agentId(id), lines: ["no such subagent on this branch"], live: false };
   };
   const panelTitle = (title) => `${title} \xB7 ${agentDepthText(depth)}`;
@@ -3563,18 +3734,23 @@ function registerLeader(pi, options, middle) {
 export {
   DEPTH_ZERO_SUBAGENT_ERROR,
   DEPTH_ZERO_TOP_ERROR,
+  SCENARIO_PARAM_ERROR,
   addUsage,
   checkLabel,
   checkModel,
+  checkSpawnArgs,
   childArgs,
   childCommand,
   subagent as default,
   middleGraceMs,
+  notSpawnableError,
   reportedUsage,
   residentChildArgs,
   residentChildEnv,
   resolveChildCwd,
+  spawnableRoles,
   taskChildEnv,
-  tasksOnlyList
+  tasksOnlyList,
+  unknownRoleError
 };
 //# sourceMappingURL=subagent.js.map

@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { makeSession, type TestSessionOptions } from "../tool-ref/test-harness.ts";
-import { SCENARIO_CHANNEL } from "../shared/protocol.ts";
-import { getScenario } from "../shared/scenarios/index.ts";
-import subagent, { DEPTH_ZERO_SUBAGENT_ERROR, middleGraceMs, type SubagentOptions } from "./index.ts";
+import { ROLE_CHANNEL } from "../shared/protocol.ts";
+import { createRegistry, defineRole, getRole, getScenario, type Registry, roleNames, scenarioNames } from "../shared/profiles/index.ts";
+import subagent, { middleGraceMs, type SubagentOptions } from "./index.ts";
 import { ENTRY, MAX_RUNNING_TASKS_SUBAGENT, type StartRecord, SUBTREE_STATUS_KEY } from "./protocol.ts";
 import { FakeChild } from "./test-child.ts";
 
@@ -17,11 +17,13 @@ import { FakeChild } from "./test-child.ts";
 
 const TASK_TOOLS = ["subagent_spawn", "subagent_kill", "subagent_get", "subagent_grep", "subagent_list"];
 
-/** Records what an extension registers. */
+/** Records what an extension registers; `start(role)` announces a role (or none) and runs session_start, as pi and the scenario profile extension do. */
 function fakePi() {
   const tools = new Map<string, any>();
   const commands: string[] = [];
   const renderers: string[] = [];
+  const handlers = new Map<string, Array<(event: any, ctx?: any) => unknown>>();
+  const listeners = new Map<string, Array<(data: unknown) => void>>();
   const pi = {
     registerTool: (t: any) => void tools.set(t.name, t),
     registerCommand: (name: string) => void commands.push(name),
@@ -30,11 +32,22 @@ function fakePi() {
     registerMessageRenderer: (name: string) => void renderers.push(name),
     getActiveTools: () => [],
     getAllTools: () => [],
-    on: () => {},
-    events: { on: () => () => {} },
+    appendEntry: () => {},
+    sendMessage: () => {},
+    on: (event: string, fn: (event: any, ctx?: any) => unknown) => void handlers.set(event, [...(handlers.get(event) ?? []), fn]),
+    events: { on: (channel: string, fn: (data: unknown) => void) => (listeners.set(channel, [...(listeners.get(channel) ?? []), fn]), () => {}) },
   } as unknown as ExtensionAPI;
-  return { pi, tools, commands, renderers };
+  const ctx = { sessionManager: { getEntries: () => [], getBranch: () => [], getSessionFile: () => undefined, getHeader: () => undefined, getSessionId: () => "s" }, hasUI: false, ui: {} };
+  const start = (role?: string) => {
+    if (role !== undefined) for (const fn of listeners.get(ROLE_CHANNEL) ?? []) fn({ name: role });
+    for (const fn of handlers.get("session_start") ?? []) fn({ type: "session_start", reason: "startup" }, ctx);
+  };
+  return { pi, tools, commands, renderers, start };
 }
+
+/** The registered profiles plus "lead-writer", a role that spawns code-writer tasks. */
+const LEAD_WRITER = defineRole({ ...getRole("code-writer"), name: "lead-writer", roles: ["code-writer"] });
+const REGISTRY: Registry = createRegistry(scenarioNames().map(getScenario), [...roleNames().map(getRole), LEAD_WRITER]);
 
 /** A UI that records every setStatus, setWidget and setFooter call. */
 function recordingUi() {
@@ -56,7 +69,8 @@ async function middleSession(
   opts: { depth?: string; env?: NodeJS.ProcessEnv; mode?: "rpc" | "tui"; before?: ExtensionFactory[] } & Partial<TestSessionOptions> = {},
   subagentOptions: SubagentOptions = {},
 ) {
-  const { depth = "1", env = {}, mode = "rpc", before = [], ...rest } = opts;
+  // A role that may spawn (debugger lists itself) unless the test announces another.
+  const { depth = "1", env = {}, mode = "rpc", before = [announce("debugger")], ...rest } = opts;
   const children = new Map<number, FakeChild>();
   const starts: StartRecord[] = [];
   const r = recordingUi();
@@ -84,8 +98,8 @@ async function middleSession(
   return { ...made, children, starts, ui: r };
 }
 
-/** Announces a scenario at session start, as the scenario profile extension (loaded before subagent) does. */
-const announce = (name: string): ExtensionFactory => (pi) => void pi.on("session_start", () => pi.events.emit(SCENARIO_CHANNEL, { name }));
+/** Announces the child's role at session start, as the scenario profile extension (loaded before subagent) does. */
+const announce = (name: string): ExtensionFactory => (pi) => void pi.on("session_start", () => pi.events.emit(ROLE_CHANNEL, { name }));
 
 const call = (name: string, args: object, id: string) =>
   fauxAssistantMessage([fauxToolCall(name, args as Parameters<typeof fauxToolCall>[1], { id })], { stopReason: "toolUse" });
@@ -105,9 +119,10 @@ async function until(check: () => boolean, ms = 2000) {
 // ── who is a middle agent ──
 
 for (const [kind, env] of [["task", {}], ["resident", { PI_AGENT_SUBAGENT_KIND: "resident", PI_AGENT_SUBAGENT_ID: "a4" }]] as const) {
-  test(`a depth-1 ${kind} registers the task tools next to send_to_leader: no send, abort, restart, commands or renderers`, () => {
+  test(`a depth-1 ${kind} whose role lists roles registers the task tools next to send_to_leader: no send, abort, restart, commands or renderers`, () => {
     const f = fakePi();
     subagent(f.pi, { child: true, env: { PI_AGENT_DEPTH: "1", ...env } });
+    f.start("debugger");
     assert.deepEqual([...f.tools.keys()], ["codemode", "send_to_leader", ...TASK_TOOLS]);
     assert.deepEqual(f.commands, []);
     assert.deepEqual(f.renderers, []);
@@ -116,23 +131,62 @@ for (const [kind, env] of [["task", {}], ["resident", { PI_AGENT_SUBAGENT_KIND: 
   test(`a depth-0 ${kind} has exactly today's tool list`, () => {
     const f = fakePi();
     subagent(f.pi, { child: true, env: { PI_AGENT_DEPTH: "0", ...env } });
+    f.start("debugger");
     assert.deepEqual([...f.tools.keys()], ["codemode", "send_to_leader"]);
     assert.deepEqual(f.commands, []);
   });
+
+  test(`a depth-2 ${kind} whose role has roles: [] has no subagent_spawn (only send_to_leader)`, () => {
+    const f = fakePi();
+    subagent(f.pi, { child: true, env: { PI_AGENT_DEPTH: "2", ...env } });
+    f.start("code-writer");
+    assert.deepEqual([...f.tools.keys()], ["codemode", "send_to_leader"]);
+  });
+
+  test(`a general depth-2 ${kind} (no role) never spawns: only send_to_leader`, () => {
+    const f = fakePi();
+    subagent(f.pi, { child: true, env: { PI_AGENT_DEPTH: "2", ...env } });
+    f.start();
+    assert.deepEqual([...f.tools.keys()], ["codemode", "send_to_leader"]);
+  });
 }
+
+test("a role child at depth 2 with roles: [\"code-writer\"] may spawn code-writer tasks only: the enum lists just it", () => {
+  const f = fakePi();
+  subagent(f.pi, { child: true, env: { PI_AGENT_DEPTH: "2" }, registry: REGISTRY });
+  f.start("lead-writer");
+  const spawn = f.tools.get("subagent_spawn");
+  assert.deepEqual(spawn.parameters.properties.role.enum, ["code-writer"]);
+  assert.match(spawn.description, new RegExp(`- code-writer: ${getRole("code-writer").description.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+  assert.doesNotMatch(spawn.description, /- debugger/);
+});
+
+test("a debugger task at depth 1 can spawn debugger tasks only; another role fails with the allowlist error", async () => {
+  const s = await middleSession({ depth: "1" });
+  s.faux.setResponses([
+    call("subagent_spawn", { role: "code-writer", task: "write it" }, "s1"),
+    call("subagent_spawn", { role: "debugger", task: "scan the logs" }, "s2"),
+    fauxAssistantMessage(fauxText("waiting")),
+  ]);
+  await s.session.prompt("go");
+  assert.deepEqual(toolResults(s.session)[0], ['Role "code-writer" is not spawnable here. Spawnable: debugger (or leave role out for a general agent)', true]);
+  assert.deepEqual(s.starts.map((st) => [st.role, st.depth]), [["debugger", 0]]);
+  s.session.dispose();
+});
 
 test("a middle agent's subagent_spawn takes no kind and no label, and speaks of tasks only", () => {
   const f = fakePi();
   subagent(f.pi, { child: true, env: { PI_AGENT_DEPTH: "2" } });
+  f.start("debugger");
   const spawn = f.tools.get("subagent_spawn");
-  assert.deepEqual(Object.keys(spawn.parameters.properties), ["scenario", "task", "project", "cwd", "model", "thinking"]);
+  assert.deepEqual(Object.keys(spawn.parameters.properties), ["role", "task", "project", "cwd", "model", "thinking"]);
   assert.doesNotMatch(spawn.description + spawn.promptGuidelines.join("\n"), /resident/);
   for (const name of ["subagent_kill", "subagent_get", "subagent_grep", "subagent_list"]) assert.doesNotMatch(f.tools.get(name).description, /resident/, name);
 });
 
 test("a middle agent's task: depth − 1 in its start record, recorded in the middle agent's own session", async () => {
   const s = await middleSession({ depth: "2" });
-  s.faux.setResponses([call("subagent_spawn", { task: "part one" }, "s1"), fauxAssistantMessage(fauxText("waiting"))]);
+  s.faux.setResponses([call("subagent_spawn", { role: "debugger", task: "part one" }, "s1"), fauxAssistantMessage(fauxText("waiting"))]);
   await s.session.prompt("Task from your leader: do it");
   assert.equal(s.starts.length, 1);
   assert.equal(s.starts[0]!.depth, 1);
@@ -230,13 +284,12 @@ test("a subagent at the cap spawns again once a task ended", async () => {
 
 // ── depth at call time ──
 
-test("a middle agent whose scenario lowers its depth to 0 keeps the tools, but subagent_spawn fails", async () => {
-  const s = await middleSession({ before: [announce("code-writer")] }, { scenario: (name) => ({ ...getScenario(name), subagentDepth: 0 }) });
-  s.faux.setResponses([call("subagent_spawn", { task: "one" }, "s1"), fauxAssistantMessage(fauxText("alone"))]);
-  await s.session.prompt("go");
-  assert.deepEqual(toolResults(s.session), [[DEPTH_ZERO_SUBAGENT_ERROR, true]]);
-  assert.equal(s.starts.length, 0);
-  s.session.dispose();
+test("a role child whose maxDepth lowers its depth to 0 gets no task tools", () => {
+  const f = fakePi();
+  const registry: Registry = { ...REGISTRY, getRole: (name) => ({ ...getRole(name), maxDepth: 0 }) };
+  subagent(f.pi, { child: true, env: { PI_AGENT_DEPTH: "3" }, registry });
+  f.start("debugger");
+  assert.deepEqual([...f.tools.keys()], ["codemode", "send_to_leader"]);
 });
 
 // ── reports ──

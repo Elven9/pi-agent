@@ -1,25 +1,35 @@
 # Scenarios
 
-A scenario is a fixed agent role. It sets the system prompt, the built-in tools, the rules and
-the skills. Run one with `--scenario <name>`. Without `--scenario`, pi behaves as usual.
+A scenario is a fixed setup for a top-level session: the system prompt, the tools, the rules,
+the skills and the roles it may spawn. Run one with `--scenario <name>`. Without `--scenario`,
+pi behaves as usual.
+
+Scenarios run only at the top level (the TUI, `-p`, an agent-core job). Roles (code-writer,
+the-sculptor, debugger) run only as subagents, spawned by a leader: see
+`pi --pi-agent-docs subagent`. `--scenario` with a role name is refused.
 
 ## Pick a scenario
 
-- `code-writer`: write or change code and tests in the cwd. Use it for implementation tasks.
-- `the-sculptor`: design partner for any area (system design, interfaces, data, infra,
-  process). It frames the problem, weighs options and records what is settled; it does not
-  change code. Its skills are started by you only (`/skill:design-docs` for design docs and module
-  plans named by codename); it suggests one when it fits, e.g. when the cwd already has design docs.
+- `sculptor-lead`: design lead. Works with you on designs and on goals that span several
+  projects; keeps a `the-sculptor` resident per project and spawns `debugger` tasks; it does not
+  implement. Its skills are started by you only (`/skill:design-docs` for design docs and module
+  plans named by codename, kept in `plans/` of the project folder); it suggests one when it fits.
   In the terminal it asks module- and detail-level questions with `ask_user`, a dialog where you
   pick an option with the arrow keys, add a note to it or type your own answer.
-- `debugger`: investigate a bug: gather facts, or propose its potential root cause when asked.
-  Reads the code, never changes it.
+- `code-lead`: implements a finalized design (a design folder or an issue URL) by leading
+  `code-writer` tasks on a feature branch, then reviews, tests and merges it, or opens a pull
+  request when asked (`pr`). It has no `ask_user` and reports obstacles instead, so it also runs
+  unattended.
+
+Both follow the shared `goal-folder` skill when the work is a goal (`goals/` of the
+`--project` folder): sculptor-lead sets a project's row to `ready` when its design is; you then run
+`code-lead` on that design.
 
 ## Run
 
 ```sh
-pi -p --scenario the-sculptor "How should scenarios share common rules?"
-pi -p --scenario code-writer --project ./my-project "Fix the failing test in src/foo"
+pi --scenario sculptor-lead --project ~/myplan
+pi -p --scenario code-lead --project ./my-project "Implement the design in plans/2027-01-north-kestrel, open a pr"
 ```
 
 - An unknown name stops pi and lists the known names.
@@ -29,12 +39,11 @@ pi -p --scenario code-writer --project ./my-project "Fix the failing test in src
   package are left out unless the scenario includes them. A project's `skills.include` adds
   its skills on top.
 - Combine it with `--project` to add project rules and commands on top.
-- `code-writer` in a Go module (`go.mod`/`go.work` in the cwd or a parent) registers the gopls
+- `code-lead` in a Go module (`go.mod`/`go.work` in the cwd or a parent) registers the gopls
   MCP server for codemode scripts (`mcp__gopls__go_*`) when `gopls` is installed; without it you
   get a warning and the session continues. Needs pi's MCP support (not `--no-mcp`).
 
 ## Results
 
-In a session, a scenario only shapes the agent: there is no result tool. A subagent started with
-a scenario reports with `send_to_leader`; its optional `detail` must match the scenario's
-schema and is tagged with the scenario's `detailKind`.
+A scenario only shapes the agent: there is no result tool. It talks to you, or writes its output
+(e.g. into a goal's `results/`). Result contracts (`detail`, `detailKind`) belong to roles.

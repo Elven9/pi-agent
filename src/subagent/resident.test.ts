@@ -40,7 +40,7 @@ function setup(opts: Options = {}) {
   const start = (id: number, extra: Partial<ResidentStartRecord> = {}): ResidentStartRecord => ({
     id,
     kind: "resident",
-    scenario: "review",
+    role: "review",
     startedAt: 1_000_000,
     childSessionId: `c${id}`,
     leaderSessionId: "L",

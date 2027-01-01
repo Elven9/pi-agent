@@ -65,6 +65,77 @@ func TestMetadataReadsFileWideValuesAndTheBranchsModelsAndErrors(t *testing.T) {
 	}
 }
 
+func TestMetadataReadsTheRoleOfASubagentSessionWithoutAScenario(t *testing.T) {
+	s, err := ParseFile("testdata/role-child.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := s.Metadata()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Role == nil || *m.Role != "code-writer" {
+		t.Errorf("Role = %v, want code-writer", m.Role)
+	}
+	if m.Scenario != nil {
+		t.Errorf("Scenario = %q, want nil", *m.Scenario)
+	}
+	if m.Parent == nil || m.Parent.AgentID != "a3" {
+		t.Errorf("Parent = %+v, want the leader's a3", m.Parent)
+	}
+}
+
+func TestMetadataReportsAnOldSubagentSessionsScenarioAsStoredWithoutARole(t *testing.T) {
+	// testdata/metadata.jsonl is a subagent's session (pi-agent.parent) from before pi-agent.role.
+	s, err := ParseFile("testdata/metadata.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := s.Metadata()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Parent == nil || m.Scenario == nil || *m.Scenario != "code-writer" || m.Role != nil {
+		t.Errorf("Parent = %+v, Scenario = %v, Role = %v; want a parent, code-writer and nil", m.Parent, m.Scenario, m.Role)
+	}
+}
+
+func TestMetadataRoleIsTheLastRoleEntry(t *testing.T) {
+	m, err := parseLines(t,
+		`{"type":"custom","customType":"pi-agent.role","id":"a","parentId":null,"timestamp":"2026-11-16T06:46:36Z","data":{"version":1,"name":"debugger"}}`,
+		`{"type":"custom","customType":"pi-agent.role","id":"b","parentId":"a","timestamp":"2026-11-16T06:46:36Z","data":{"version":1,"name":"code-writer"}}`,
+	).Metadata()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Role == nil || *m.Role != "code-writer" {
+		t.Errorf("Role = %v, want code-writer", m.Role)
+	}
+}
+
+func TestMetadataHasNoRoleAfterAnEntryThatRecordsNone(t *testing.T) {
+	m, err := parseLines(t,
+		`{"type":"custom","customType":"pi-agent.role","id":"a","parentId":null,"timestamp":"2026-11-16T06:46:36Z","data":{"version":1,"name":"debugger"}}`,
+		`{"type":"custom","customType":"pi-agent.role","id":"b","parentId":"a","timestamp":"2026-11-16T06:46:36Z","data":{"version":1,"name":null}}`,
+	).Metadata()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Role != nil {
+		t.Errorf("Role = %q, want nil", *m.Role)
+	}
+}
+
+func TestMetadataFailsOnAnUnsupportedRoleVersion(t *testing.T) {
+	_, err := parseLines(t,
+		`{"type":"custom","customType":"pi-agent.role","id":"a","parentId":null,"timestamp":"2026-11-16T06:46:36Z","data":{"version":2,"name":"x"}}`,
+	).Metadata()
+	var ve *UnsupportedVersionError
+	if !errors.As(err, &ve) || ve.CustomType != CustomTypeRole || ve.Version != 2 {
+		t.Errorf("err = %v, want UnsupportedVersionError for pi-agent.role version 2", err)
+	}
+}
+
 func TestMetadataReadsARemoteProject(t *testing.T) {
 	m, err := parseLines(t,
 		`{"type":"custom","customType":"pi-agent.project","id":"a","parentId":null,"timestamp":"2026-11-16T06:46:36Z","data":{"version":1,"name":"p","source":{"kind":"remote","provider":"github","repo":"o/r","path":"proj","tag":"v1","commit":"abc"}}}`,
@@ -99,7 +170,7 @@ func TestMetadataLeavesWhatTheFileDoesNotHaveNil(t *testing.T) {
 		t.Fatal(err)
 	}
 	if m.ParentSession != nil || m.AgentVersion != nil || m.Tags != nil || m.Name != nil || m.Models != nil || m.Errors != nil ||
-		m.Scenario != nil || m.Project != nil || m.Parent != nil {
+		m.Scenario != nil || m.Role != nil || m.Project != nil || m.Parent != nil {
 		t.Errorf("Metadata = %+v, want only header fields", m)
 	}
 }
@@ -194,6 +265,8 @@ func TestMetadataFailsOnAnInvalidEntry(t *testing.T) {
 		"name not a string":    `{"type":"session_info","id":"a","parentId":null,"timestamp":"2026-11-16T06:46:36Z","name":1}`,
 		"scenario no version":  custom(CustomTypeScenario, `{"name":"x"}`),
 		"scenario empty name":  custom(CustomTypeScenario, `{"version":1,"name":""}`),
+		"role no version":      custom(CustomTypeRole, `{"name":"x"}`),
+		"role empty name":      custom(CustomTypeRole, `{"version":1,"name":""}`),
 		"project no source":    custom(CustomTypeProject, `{"version":1,"name":"p"}`),
 		"project bad kind":     custom(CustomTypeProject, `{"version":1,"name":"p","source":{"kind":"ftp"}}`),
 		"local without dir":    custom(CustomTypeProject, `{"version":1,"name":"p","source":{"kind":"local"}}`),

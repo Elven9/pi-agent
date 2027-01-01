@@ -1,6 +1,6 @@
 import { inputSummary, oneLine, scriptIntent } from "../tool-ref/format.ts";
-import type { Scenario } from "../shared/scenarios/index.ts";
-import { type Deliver, type MessageDetails, RESIDENT_IDLE_MS, type ResidentSendRecord, type ResultDetails, SEND_TO_LEADER, type SubtreeReport, TOOL } from "./protocol.ts";
+import type { Role } from "../shared/profiles/index.ts";
+import { type Deliver, type MessageDetails, recordedRole, RESIDENT_IDLE_MS, type ResidentSendRecord, type ResultDetails, SEND_TO_LEADER, type SubtreeReport, TOOL } from "./protocol.ts";
 import { formatCost } from "./cost.ts";
 import type { ResidentState, ResidentView } from "./resident.ts";
 import type { ResidentRecorded } from "./resident-records.ts";
@@ -36,18 +36,18 @@ export function statusLabel(d: ResultDetails): string {
 
 export const isAbnormal = (d: ResultDetails): boolean => !["ok", "error"].includes(d.envelope.body.status);
 
-/** Label of a subagent without a scenario (pi's own prompt and tools). */
+/** Label of a subagent without a role (pi's own prompt and tools). */
 export const GENERAL = "general";
 
-/** The scenario's name, or GENERAL for a subagent without one. */
-export const scenarioLabel = (scenario: string | undefined): string => scenario ?? GENERAL;
+/** The role's name, or GENERAL for a subagent without one. */
+export const roleLabel = (role: string | undefined): string => role ?? GENERAL;
 
 /** ` · $0.06` when the result records its cost, else empty. */
 export const costPart = (d: Pick<ResultDetails, "costUsd">): string => (d.costUsd !== undefined ? ` · ${formatCost(d.costUsd)}` : "");
 
 /** `a3 · review · ok · 2m14s · $0.06` */
 export function resultHeader(d: ResultDetails): string {
-  return `${d.resultId} · ${scenarioLabel(d.scenario)} · ${statusLabel(d)} · ${formatDuration(d.endedAt - d.startedAt)}${costPart(d)}`;
+  return `${d.resultId} · ${roleLabel(recordedRole(d))} · ${statusLabel(d)} · ${formatDuration(d.endedAt - d.startedAt)}${costPart(d)}`;
 }
 
 /**
@@ -56,10 +56,10 @@ export function resultHeader(d: ResultDetails): string {
  */
 export function resultContent(d: ResultDetails): string {
   const body = d.envelope.body;
-  const lines = [`[subagent ${d.resultId}] ${scenarioLabel(d.scenario)} · ${statusLabel(d)} · ${formatDuration(d.endedAt - d.startedAt)}${costPart(d)}${provenance(d)}`, body.summary];
+  const lines = [`[subagent ${d.resultId}] ${roleLabel(recordedRole(d))} · ${statusLabel(d)} · ${formatDuration(d.endedAt - d.startedAt)}${costPart(d)}${provenance(d)}`, body.summary];
   if (body.detail !== undefined) lines.push(`(structured detail: ${TOOL.get} ${d.resultId})`);
   if (isAbnormal(d)) {
-    lines.push("", `Task (${scenarioLabel(d.scenario)}${d.project ? `, project ${d.project}` : ""}):`, d.task, "", `Restart it with ${TOOL.restart} if it is still needed.`);
+    lines.push("", `Task (${roleLabel(recordedRole(d))}${d.project ? `, project ${d.project}` : ""}):`, d.task, "", `Restart it with ${TOOL.restart} if it is still needed.`);
   }
   return lines.join("\n");
 }
@@ -73,40 +73,40 @@ export function provenance(d: Pick<ResultDetails, "restartOf" | "startedBy">): s
  * The in-context notice for a subagent the user started (the model saw no tool call for it), so a
  * later result, or the agent in subagent_get, is not a surprise.
  */
-export function userStartContent(start: { id: string; scenario?: string; task: string; restartOf?: string }): string {
+export function userStartContent(start: { id: string; role?: string; task: string; restartOf?: string }): string {
   return [
-    `[subagent ${start.id}] started by user${start.restartOf ? `: restart of ${start.restartOf}` : ""} (${scenarioLabel(start.scenario)})`,
+    `[subagent ${start.id}] started by user${start.restartOf ? `: restart of ${start.restartOf}` : ""} (${roleLabel(recordedRole(start))})`,
     `Task: ${start.task}`,
     "Its result arrives later as a message like the subagents you start.",
   ].join("\n");
 }
 
 /**
- * How to fill `send_to_leader`'s `detail`: with a scenario its JSON Schema, else any object. Shared
+ * How to fill `send_to_leader`'s `detail`: with a role its JSON Schema, else any object. Shared
  * by the task prompt and the resident system prompt section, so both show the schema the same way.
  */
-export function detailLines(scenario: Scenario | undefined): string[] {
-  if (!scenario) return ["- detail: optional structured result (an object)"];
+export function detailLines(role: Role | undefined): string[] {
+  if (!role) return ["- detail: optional structured result (an object)"];
   return [
-    `- detail: optional structured result; when given it must match this JSON Schema (${scenario.detailKind}):`,
+    `- detail: optional structured result; when given it must match this JSON Schema (${role.detailKind}):`,
     "",
     "```json",
-    JSON.stringify(scenario.detailSchema, null, 2),
+    JSON.stringify(role.detailSchema, null, 2),
     "```",
   ];
 }
 
 /** The prompt a child gets: the task, then how to report back. */
-export function taskPrompt(agent: string, task: string, scenario: Scenario | undefined): string {
+export function taskPrompt(agent: string, task: string, role: Role | undefined): string {
   const lines = [
-    `Task from your leader (you are subagent ${agent}${scenario ? `, scenario ${scenario.name}` : ""}):`,
+    `Task from your leader (you are subagent ${agent}${role ? `, role ${role.name}` : ""}):`,
     "",
     task,
     "",
     `When you are done, call the ${SEND_TO_LEADER} tool exactly once:`,
     '- status: "ok" when the task is done, "error" when you could not do it',
     "- summary: the outcome in a few sentences; it is what the leader reads first",
-    ...detailLines(scenario),
+    ...detailLines(role),
   ];
   lines.push("", "You cannot ask the leader questions: decide yourself and state your assumptions in the summary.");
   return lines.join("\n");
@@ -179,8 +179,8 @@ export function noResultPage(task: string): SectionedText {
 /** A child that is still running, as the lookup tools and the panel show it. */
 export interface LiveView {
   id: string;
-  /** The scenario's name, or GENERAL. */
-  scenario: string;
+  /** The role's name, or GENERAL. */
+  role: string;
   state: string;
   task: string;
   startedAt: number;
@@ -220,7 +220,7 @@ const belowPart = (report: SubtreeReport | undefined, sep: string): string => {
 
 /** `a3 · review · waiting · running 2m14s · +5 below` */
 export function liveHeader(c: LiveView, now: number): string {
-  return `${c.id} · ${c.scenario} · ${c.state} · running ${formatDuration(now - c.startedAt)}${belowPart(c.report, " · ")}`;
+  return `${c.id} · ${c.role} · ${c.state} · running ${formatDuration(now - c.startedAt)}${belowPart(c.report, " · ")}`;
 }
 
 /** Widget rows, one per live child (and per result waiting for delivery, state `waiting`), capped at WIDGET_ROWS with a `+k more` row. */
@@ -366,8 +366,8 @@ function addResidentCounts(counts: Map<string, number>, residents: readonly Resi
   }
 }
 
-/** A resident's name in rows: its label, else `(scenario)` so the two cannot be confused. */
-export const residentRowName = (r: Pick<ResidentView, "label" | "scenario">): string => r.label ?? `(${r.scenario})`;
+/** A resident's name in rows: its label, else `(role)` so the two cannot be confused. */
+export const residentRowName = (r: Pick<ResidentView, "label" | "role">): string => r.label ?? `(${r.role})`;
 
 /** `5m`, `2m`: whole minutes for coarse countdowns, seconds below one minute. */
 function roughDuration(ms: number): string {
@@ -388,7 +388,7 @@ interface WidgetRow {
 
 function taskRow(c: LiveView, now: number): WidgetRow {
   const mark = taskMark(c);
-  return { mark, id: c.id, name: c.scenario, state: c.state, time: formatDuration(now - c.startedAt), line: c.line, below: belowText(c.report) };
+  return { mark, id: c.id, name: c.role, state: c.state, time: formatDuration(now - c.startedAt), line: c.line, below: belowText(c.report) };
 }
 
 /**
@@ -468,7 +468,7 @@ export function residentHeader(r: ResidentRecorded, live: ResidentView | undefin
   return [
     `a${r.start.id}`,
     ...(r.start.label ? [r.start.label] : []),
-    scenarioLabel(r.start.scenario),
+    roleLabel(recordedRole(r.start)),
     residentStatePart(r, live, now),
     ...(model ? [model] : []),
     ...(cost !== undefined ? [formatCost(cost)] : []),
@@ -508,8 +508,8 @@ export function residentPage(r: ResidentRecorded, live: ResidentView | undefined
 
 // --- Residents: leader tools ---
 
-/** Who a resident message is from: its label, else its scenario label. */
-export const residentName = (d: { label?: string; scenario?: string }): string => d.label ?? scenarioLabel(d.scenario);
+/** Who a resident message is from: its label, else its role label. */
+export const residentName = (d: { label?: string; role?: string; scenario?: string }): string => d.label ?? roleLabel(recordedRole(d));
 
 /** First line of a reason: a crash reason carries the child's stderr tail after it. */
 const firstLine = (s: string): string => s.split("\n")[0]!;
@@ -561,9 +561,9 @@ export function residentMessageContent(d: MessageDetails): string {
 }
 
 /** `subagent_spawn` result for a resident. */
-export function residentStartedText(id: string, label: string | undefined, scenario: string | undefined): string {
+export function residentStartedText(id: string, label: string | undefined, role: string | undefined): string {
   return (
-    `Started resident ${id} (${label ? `${label}, ` : ""}${scenarioLabel(scenario)}). It stays alive; its replies arrive as [subagent ${id}.N] messages. ` +
+    `Started resident ${id} (${label ? `${label}, ` : ""}${roleLabel(role)}). It stays alive; its replies arrive as [subagent ${id}.N] messages. ` +
     `Message it with ${TOOL.send}; do not poll.`
   );
 }
@@ -586,8 +586,8 @@ export function shortDuration(ms: number): string {
 
 /** One `subagent_list` row; `report`: the agent's last subtree report (its row ends with belowText). */
 export type ListItem =
-  | { kind: "resident"; id: string; label?: string; scenario: string; state: string; since: number; messages: number; costUsd?: number; report?: SubtreeReport }
-  | { kind: "task"; id: string; scenario: string; state: string; since: number; report?: SubtreeReport };
+  | { kind: "resident"; id: string; label?: string; role: string; state: string; since: number; messages: number; costUsd?: number; report?: SubtreeReport }
+  | { kind: "task"; id: string; role: string; state: string; since: number; report?: SubtreeReport };
 
 /**
  * `subagent_list` text: one row per alive resident and running task (in the given order), then
@@ -596,10 +596,10 @@ export type ListItem =
 export function listText(items: readonly ListItem[], residents: number, cap: number, now: number): string {
   const rows = items.map((i) => {
     const below = belowPart(i.report, " · ");
-    if (i.kind === "task") return `${i.id} task (${i.scenario}) · ${i.state} ${shortDuration(now - i.since)}${below}`;
+    if (i.kind === "task") return `${i.id} task (${i.role}) · ${i.state} ${shortDuration(now - i.since)}${below}`;
     const cost = i.costUsd !== undefined ? ` · ${formatCost(i.costUsd)}` : "";
     const plural = i.messages === 1 ? "message" : "messages";
-    return `${i.id} resident ${i.label ? `${i.label} ` : ""}(${i.scenario}) · ${i.state} ${shortDuration(now - i.since)} · ${i.messages} ${plural}${cost}${below}`;
+    return `${i.id} resident ${i.label ? `${i.label} ` : ""}(${i.role}) · ${i.state} ${shortDuration(now - i.since)} · ${i.messages} ${plural}${cost}${below}`;
   });
   return [...(rows.length ? rows : ["No residents or running tasks."]), `residents: ${residents}/${cap}`].join("\n");
 }
@@ -641,7 +641,7 @@ export const messageHeader = (d: MessageDetails): string => `${d.messageId} · $
 export interface ResidentSummary {
   id: string;
   label?: string;
-  scenario?: string;
+  role?: string;
   /** e.g. `idle 2m`, `hibernated`, `killed`. */
   state: string;
   model?: string;
@@ -650,7 +650,7 @@ export interface ResidentSummary {
 }
 
 /**
- * `subagent_get a4`: a header (ID, label, scenario, state, model, thinking, cost), then the
+ * `subagent_get a4`: a header (ID, label, role, state, model, thinking, cost), then the
  * conversation oldest first: leader sends (`→ #2 (steer) …`) and agent messages (`← a4.3 reply …`
  * with their detail), numbered, with `lines`/`maxChars` as for task results.
  */
@@ -676,7 +676,7 @@ export function formatResidentGet(
   const header = [
     r.id,
     ...(r.label ? [r.label] : []),
-    scenarioLabel(r.scenario),
+    roleLabel(r.role),
     r.state,
     ...modelParts(r),
     ...(r.costUsd !== undefined ? [formatCost(r.costUsd)] : []),

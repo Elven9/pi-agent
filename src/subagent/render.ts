@@ -1,8 +1,8 @@
 import { DynamicBorder, type MessageRenderer, type Theme } from "@earendil-works/pi-coding-agent";
 import { Container, Text, type TuiMouseEvent } from "@earendil-works/pi-tui";
-import { formatDuration, isAbnormal, kindLabel, scenarioLabel, statusLabel } from "./format.ts";
+import { formatDuration, isAbnormal, kindLabel, roleLabel, statusLabel } from "./format.ts";
 import { formatCost } from "./cost.ts";
-import type { AgentMessageKind, MessageDetails, ResultDetails } from "./protocol.ts";
+import { type AgentMessageKind, type MessageDetails, recordedRole, type ResultDetails } from "./protocol.ts";
 
 type Styler = Pick<Theme, "fg" | "bold">;
 
@@ -14,7 +14,7 @@ export function headerLine(d: ResultDetails, th: Styler): string {
     th.fg("accent", th.bold("[subagent]")),
     th.bold(d.resultId),
     th.fg("muted", "·"),
-    scenarioLabel(d.scenario),
+    roleLabel(recordedRole(d)),
     th.fg("muted", "·"),
     th.fg(color, status),
     th.fg("muted", "·"),
@@ -67,10 +67,10 @@ class ResultRow extends Container {
 
 /** The user-start notice: one grey line (`[subagent] a5 started by user · ↻ a2 · code-writer`); the model gets the full text. */
 export const userStartRenderer: MessageRenderer = (message, options, theme) => {
-  const d = message.details as { agentId?: string; start?: { scenario?: string; restartOf?: number } } | undefined;
+  const d = message.details as { agentId?: string; start?: { role?: string; scenario?: string; restartOf?: number } } | undefined;
   if (!d?.agentId || !d.start) return new Text(theme.fg("dim", String(message.content)), options.outputPad, 0);
   const restart = d.start.restartOf !== undefined ? ` · ↻ a${d.start.restartOf}` : "";
-  return new Text(`${theme.fg("accent", theme.bold("[subagent]"))} ${theme.fg("dim", `${d.agentId} started by user${restart} · ${scenarioLabel(d.start.scenario)}`)}`, options.outputPad, 0);
+  return new Text(`${theme.fg("accent", theme.bold("[subagent]"))} ${theme.fg("dim", `${d.agentId} started by user${restart} · ${roleLabel(recordedRole(d.start))}`)}`, options.outputPad, 0);
 };
 
 /**
@@ -83,13 +83,13 @@ export function messageKindColor(kind: AgentMessageKind): "success" | "warning" 
   return "error";
 }
 
-/** Header of a resident message row: `[subagent] a4.3 · auth-reviewer · reply` (the label, else the scenario). */
+/** Header of a resident message row: `[subagent] a4.3 · auth-reviewer · reply` (the label, else the role). */
 export function messageHeaderLine(d: MessageDetails, th: Styler): string {
   return [
     th.fg("accent", th.bold("[subagent]")),
     th.bold(d.messageId),
     th.fg("muted", "·"),
-    d.label ?? scenarioLabel(d.scenario),
+    d.label ?? roleLabel(recordedRole(d)),
     th.fg("muted", "·"),
     th.fg(messageKindColor(d.kind), kindLabel(d.kind)),
   ].join(" ");

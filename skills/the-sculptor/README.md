@@ -1,15 +1,15 @@
 # the-sculptor skills
 
-Skills for the `the-sculptor` scenario (`src/shared/scenarios/the-sculptor.ts`). This is a
-**scenario folder**: sessions with another `--scenario` leave these skills out.
+Skills for the `the-sculptor` role (`src/shared/profiles/roles/the-sculptor.ts`). This is a
+**role folder**: only subagents running this role load these skills; other scenarios and roles
+leave them out.
 
 ```
 skills/the-sculptor/<skill>/SKILL.md     name: <skill>
 ```
 
-- Every skill here sets `disable-model-invocation: true`: the user starts it with
-  `/skill:<name>`, the model never loads one on its own.
-- The model can't see such skills, so the scenario prompt lists each one with when to suggest
-  it (`src/shared/scenarios/prompts/the-sculptor.md`, "Skills"). Add a line there for a new
-  skill; a test checks that every skill here is listed and is manual-only.
+- A role has no user to start a skill, so a role folder holds only model-invoked skills: never
+  set `disable-model-invocation: true` here. Manual skills for design work belong to the
+  `sculptor-lead` scenario (`skills/sculptor-lead/`).
+- Say in `description` when a skill applies, so the model loads it only for matching tasks.
 - Keep the directory name equal to the skill's `name`, unique across all skills.
