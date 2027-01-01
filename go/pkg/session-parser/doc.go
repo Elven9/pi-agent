@@ -14,8 +14,8 @@
 // read in groups, each on its own:
 //
 //   - [Session.Metadata]: header fields, last activity, pi-agent version, tags, name, labels,
-//     scenario, project, the leader of a subagent's session ([Metadata.Parent]), models,
-//     thinking levels, errors.
+//     scenario, role (a subagent's session), project, the leader of a subagent's session
+//     ([Metadata.Parent]), models, thinking levels, errors.
 //   - [Session.Messages]: the conversation, every message role (user, assistant, toolResult,
 //     system, bashExecution, custom) and the branch and compaction summaries.
 //   - [Session.UsageRecords]: model usage the messages do not carry (usage entries).
@@ -25,7 +25,8 @@
 //     with their script, its intent and the calls it made ([ToolCall.Codemode]).
 //   - [Session.Metrics]: the pi-agent.metrics totals and samples (timings, tools, turns,
 //     compactions, context peak, cache misses; tokens and cost only in version 1 entries).
-//   - [Session.Subagents]: subagents started, their session IDs and their results.
+//   - [Session.Subagents]: subagents started, their roles ([Subagent.Role]), session IDs and
+//     results.
 //   - [Session.Skills]: skills the prompt offers and the ones loaded (/skill:name, or a read of
 //     SKILL.md, also from codemode): from "pi-agent.skill-load" custom entries when the branch
 //     has them, else from the transcript.

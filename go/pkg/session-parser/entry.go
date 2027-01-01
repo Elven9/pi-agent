@@ -38,6 +38,8 @@ const (
 	CustomTypeTags = "pi-agent.tags"
 	// CustomTypeScenario: the scenario the session runs with; the last one in the file wins.
 	CustomTypeScenario = "pi-agent.scenario"
+	// CustomTypeRole: the role a subagent's session runs with; the last one in the file wins.
+	CustomTypeRole = "pi-agent.role"
 	// CustomTypeProject: the project the session runs with; the last one in the file wins.
 	CustomTypeProject = "pi-agent.project"
 	// CustomTypeError: an extension could not run and pi shut down.
