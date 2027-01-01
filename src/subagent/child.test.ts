@@ -114,6 +114,24 @@ test("send_to_leader: detail is checked against the scenario's schema and tagged
   assert.deepEqual(noDetail.details.body, { status: "error", summary: "could not" });
 });
 
+test("send_to_leader of a code-writer task: a detail missing filesChanged is rejected; a complete one is tagged code-writer/v2", async () => {
+  const f = fakePi();
+  subagent(f.pi, { child: true, env: {} });
+  f.announce(ROLE_CHANNEL, { name: "code-writer" });
+  const tool = f.tools.get("send_to_leader");
+  await assert.rejects(tool.execute("c1", { status: "ok", summary: "s", detail: { commits: ["abc1234"], assumptions: [] } }), /Invalid detail:[\s\S]*filesChanged/);
+  const detail = { filesChanged: ["a.ts"], commits: ["abc1234"], assumptions: [] };
+  const ok = await tool.execute("c2", { status: "ok", summary: "s", detail });
+  assert.deepEqual(ok.details.body, { status: "ok", summary: "s", detail, detailKind: getRole("code-writer").detailKind });
+});
+
+test("send_to_leader of a general task: detail is not checked and has no detailKind", async () => {
+  const f = fakePi();
+  subagent(f.pi, { child: true, env: {} });
+  const r = await f.tools.get("send_to_leader").execute("c1", { status: "ok", summary: "s", detail: { anything: 1 } });
+  assert.deepEqual(r.details.body, { status: "ok", summary: "s", detail: { anything: 1 } });
+});
+
 // ── residents ──
 
 const RESIDENT = { PI_AGENT_SUBAGENT_KIND: "resident", PI_AGENT_SUBAGENT_ID: "a4" };
