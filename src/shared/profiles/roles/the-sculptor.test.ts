@@ -1,8 +1,5 @@
 import assert from "node:assert/strict";
-import { readdir, readFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
 import { detailErrors } from "../detail.ts";
 import { getRole, roleNames } from "../index.ts";
 import { theSculptor } from "./the-sculptor.ts";
@@ -29,17 +26,6 @@ test("the-sculptor is registered as a role without edit or ask_user", () => {
   assert.equal(theSculptor.rules?.split("\n").length, 4);
   assert.match(theSculptor.rules ?? "", /committing design records/);
   assert.doesNotMatch(theSculptor.systemPrompt, /## Rules/);
-});
-
-test("the-sculptor's skills are manual-only and listed in its prompt", async () => {
-  const dir = resolve(dirname(fileURLToPath(import.meta.url)), "../../../../skills/the-sculptor");
-  const skills = (await readdir(dir, { withFileTypes: true })).filter((e) => e.isDirectory()).map((e) => e.name);
-  assert.ok(skills.includes("design-docs"));
-  for (const name of skills) {
-    const skill = await readFile(join(dir, name, "SKILL.md"), "utf8");
-    assert.match(skill, /^disable-model-invocation: true$/m, `${name} must be manual-only`);
-    assert.ok(theSculptor.systemPrompt.includes(`- \`${name}\`:`), `${name} must be listed in the prompt`);
-  }
 });
 
 test("the-sculptor validates detail", () => {

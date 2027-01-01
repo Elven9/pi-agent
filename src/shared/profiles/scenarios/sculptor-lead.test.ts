@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
+import { readdir, readFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 import test from "node:test";
-import { getScenario, scenarioNames } from "../index.ts";
+import { fileURLToPath } from "node:url";
+import { resolveSkills } from "../../../scenario-profile/skill-layout.ts";
+import { getScenario, profileNames, roleNames, scenarioNames } from "../index.ts";
 import { sculptorLead } from "./sculptor-lead.ts";
 
 test("sculptor-lead is registered with ask_user, depth 2 and roles the-sculptor, debugger", () => {
@@ -30,4 +34,23 @@ test("sculptor-lead's rules are the-sculptor's four, allowing design records and
   assert.equal(rules.split("\n").length, 4);
   assert.match(rules, /^- Never write, edit or generate source code/);
   assert.match(rules, /Exceptions: design records and goal files, committed in the repo that holds them, and issue comments that hold a design\./);
+});
+
+const SKILLS = resolve(dirname(fileURLToPath(import.meta.url)), "../../../../skills");
+
+test("sculptor-lead's skills are manual-only and listed in its prompt", async () => {
+  const dir = join(SKILLS, "sculptor-lead");
+  const skills = (await readdir(dir, { withFileTypes: true })).filter((e) => e.isDirectory()).map((e) => e.name);
+  assert.ok(skills.includes("design-docs"));
+  for (const name of skills) {
+    const skill = await readFile(join(dir, name, "SKILL.md"), "utf8");
+    assert.match(skill, /^disable-model-invocation: true$/m, `${name} must be manual-only`);
+    assert.ok(sculptorLead.systemPrompt.includes(`- \`${name}\`:`), `${name} must be listed in the prompt`);
+  }
+});
+
+test("sculptor-lead's skills include design-docs and the shared goal-folder", async () => {
+  const dirs = await resolveSkills(SKILLS, "sculptor-lead", profileNames(), undefined, { roles: roleNames() });
+  assert.ok(dirs.includes(join(SKILLS, "sculptor-lead", "design-docs")));
+  assert.ok(dirs.includes(join(SKILLS, "goal-folder")));
 });
