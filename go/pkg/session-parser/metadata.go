@@ -11,10 +11,11 @@ import (
 // TagsVersion is the pi-agent.tags payload version this package reads.
 const TagsVersion = 1
 
-// ScenarioVersion and ProjectVersion are the pi-agent.scenario and pi-agent.project payload
-// versions this package reads.
+// ScenarioVersion, RoleVersion and ProjectVersion are the pi-agent.scenario, pi-agent.role and
+// pi-agent.project payload versions this package reads.
 const (
 	ScenarioVersion = 1
+	RoleVersion     = 1
 	ProjectVersion  = 1
 )
 
@@ -51,8 +52,15 @@ type Metadata struct {
 	// Name is the session name of the last session_info entry in the file; nil when unnamed.
 	Name *string
 	// Scenario is the scenario of the last pi-agent.scenario entry in the file; nil without
-	// one, or when that entry records none.
+	// one, or when that entry records none. Top-level sessions record a scenario; subagent
+	// sessions written before pi-agent.role existed recorded their role here too. It is reported
+	// as stored, never inferred from Role: such an old subagent session has Scenario set and Role
+	// nil, and callers that need its role tell it is a subagent's by Parent != nil.
 	Scenario *string
+	// Role is the role of the last pi-agent.role entry in the file (written by subagent
+	// sessions); nil without one, or when that entry records none. It is reported as stored,
+	// never inferred from Scenario (see Scenario for old subagent sessions).
+	Role *string
 	// Project is the project of the last pi-agent.project entry in the file; nil without one,
 	// or when that entry records none.
 	Project *Project
@@ -162,6 +170,8 @@ func (s *Session) Metadata() (*Metadata, error) {
 			err = m.readName(e)
 		case e.isCustom(CustomTypeScenario):
 			err = m.readScenario(e)
+		case e.isCustom(CustomTypeRole):
+			err = m.readRole(e)
 		case e.isCustom(CustomTypeProject):
 			err = m.readProject(e)
 		case e.isCustom(CustomTypeParent):
@@ -259,6 +269,24 @@ func (m *Metadata) readScenario(e Entry) error {
 		return missing("data.name")
 	}
 	m.Scenario = d.Name // null: the session runs without one from here on
+	return nil
+}
+
+func (m *Metadata) readRole(e Entry) error {
+	var d struct {
+		Version *int    `json:"version"`
+		Name    *string `json:"name"`
+	}
+	if err := e.decodeField("data", &d); err != nil {
+		return err
+	}
+	if err := checkVersion(CustomTypeRole, d.Version, RoleVersion); err != nil {
+		return err
+	}
+	if d.Name != nil && *d.Name == "" {
+		return missing("data.name")
+	}
+	m.Role = d.Name // null: the session runs without one from here on
 	return nil
 }
 

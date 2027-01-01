@@ -14,8 +14,8 @@
 // read in groups, each on its own:
 //
 //   - [Session.Metadata]: header fields, last activity, pi-agent version, tags, name, labels,
-//     scenario, project, the leader of a subagent's session ([Metadata.Parent]), models,
-//     thinking levels, errors.
+//     scenario, role (a subagent's session), project, the leader of a subagent's session
+//     ([Metadata.Parent]), models, thinking levels, errors.
 //   - [Session.Messages]: the conversation, every message role (user, assistant, toolResult,
 //     system, bashExecution, custom) and the branch and compaction summaries.
 //   - [Session.UsageRecords]: model usage the messages do not carry (usage entries).
