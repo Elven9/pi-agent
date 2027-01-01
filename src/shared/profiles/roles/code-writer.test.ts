@@ -21,14 +21,32 @@ const DECISION_RULE =
 test("code-writer is registered", () => {
   assert.ok(roleNames().includes("code-writer"));
   assert.equal(getRole("code-writer"), codeWriter);
-  assert.equal(codeWriter.detailKind, "code-writer/v1");
+  assert.equal(codeWriter.detailKind, "code-writer/v2");
   assert.deepEqual(codeWriter.tools, ["codemode", "read", "bash", "edit", "write"]);
+  assert.deepEqual(codeWriter.mcpServers, ["gopls"]);
+  assert.equal(codeWriter.roles, undefined);
+  assert.equal(codeWriter.maxDepth, undefined);
 });
 
-test("code-writer validates detail", () => {
-  assert.deepEqual(detailErrors(codeWriter, { filesChanged: ["src/a.ts"] }), []);
+const valid = { filesChanged: ["src/a.ts"], commits: ["abc1234"], assumptions: ["kept the old flag name"] };
+
+test("code-writer detail with filesChanged, commits [\"abc1234\"] and assumptions passes", () => {
+  assert.deepEqual(detailErrors(codeWriter, valid), []);
+  assert.deepEqual(detailErrors(codeWriter, { filesChanged: [], commits: [], assumptions: [] }), []);
+});
+
+test("code-writer detail without commits is rejected", () => {
+  const { commits: _, ...missing } = valid;
+  assert.notDeepEqual(detailErrors(codeWriter, missing), []);
+});
+
+test("code-writer detail is rejected without assumptions, with a commit that is not a sha, or with extra fields", () => {
+  const { assumptions: _, ...missing } = valid;
+  assert.notDeepEqual(detailErrors(codeWriter, missing), []);
   assert.notDeepEqual(detailErrors(codeWriter, {}), []);
-  assert.notDeepEqual(detailErrors(codeWriter, { filesChanged: [], extra: 1 }), []);
+  assert.notDeepEqual(detailErrors(codeWriter, { ...valid, commits: ["HEAD"] }), []);
+  assert.notDeepEqual(detailErrors(codeWriter, { ...valid, commits: ["ABC1234"] }), []);
+  assert.notDeepEqual(detailErrors(codeWriter, { ...valid, extra: 1 }), []);
 });
 
 test("code-writer prompt opens as a subagent with the decision rule and never addresses a user", () => {

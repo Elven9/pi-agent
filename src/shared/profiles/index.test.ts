@@ -24,8 +24,8 @@ test("registered: no scenarios yet; roles code-writer, the-sculptor and debugger
 test("getRole(\"code-writer\") has today's detailKind and schema; getScenario(\"code-writer\") throws with the role hint", () => {
   const writer = getRole("code-writer");
   assert.equal(writer, codeWriter);
-  assert.equal(writer.detailKind, "code-writer/v1");
-  assert.deepEqual(Object.keys(writer.detailSchema.properties), ["filesChanged"]);
+  assert.equal(writer.detailKind, "code-writer/v2");
+  assert.deepEqual(Object.keys(writer.detailSchema.properties), ["filesChanged", "commits", "assumptions"]);
   assert.throws(() => getScenario("code-writer"), {
     message: 'Unknown scenario "code-writer" (known: none). code-writer is a role: spawn it with subagent_spawn role: "code-writer"',
   });

@@ -169,8 +169,9 @@ test("resident send_to_leader question: kind question with a valid detail tagged
   const f = fakePi();
   subagent(f.pi, { child: true, env: RESIDENT });
   f.announce(SCENARIO_CHANNEL, { name: "code-writer" });
-  const r = await f.tools.get("send_to_leader").execute("c1", { kind: "question", text: "which file?", detail: { filesChanged: ["a.ts"] } });
-  assert.deepEqual(r.details.body, { kind: "question", text: "which file?", detail: { filesChanged: ["a.ts"] }, detailKind: getRole("code-writer").detailKind });
+  const detail = { filesChanged: ["a.ts"], commits: [], assumptions: [] };
+  const r = await f.tools.get("send_to_leader").execute("c1", { kind: "question", text: "which file?", detail });
+  assert.deepEqual(r.details.body, { kind: "question", text: "which file?", detail, detailKind: getRole("code-writer").detailKind });
   assert.equal(r.terminate, true);
 });
 

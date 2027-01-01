@@ -9,10 +9,12 @@ import { defineRole } from "../types.ts";
 export const debuggerRole = defineRole({
   name: "debugger",
   description: "Gathers evidence on a bug or system from logs, state, code and history; proposes a root cause if asked; changes nothing.",
-  detailKind: "debugger/v2",
+  detailKind: "debugger/v3",
   systemPrompt,
   // No edit or write: the role does not change code. bash is for inspecting (logs, tests, git).
   tools: ["codemode", "read", "bash"],
+  // Long read-only scans run in background debugger tasks, when its depth allows spawning.
+  roles: ["debugger"],
   detailSchema: Type.Object(
     {
       findings: Type.Array(Type.String({ minLength: 1 }), {
@@ -20,8 +22,11 @@ export const debuggerRole = defineRole({
         description: "Facts you gathered, each with its source: code locations, logs, command output",
       }),
       rootCause: Type.Optional(
-        Type.String({ minLength: 1, description: "The potential root cause, only when the user asked for one" }),
+        Type.String({ minLength: 1, description: "The potential root cause, only when the task asked why something goes wrong" }),
       ),
+      followUps: Type.Array(Type.String({ minLength: 1 }), {
+        description: "Odd findings off the current question, for the leader to route; [] if none",
+      }),
     },
     { additionalProperties: false },
   ),

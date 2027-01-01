@@ -27,15 +27,16 @@ const valid = {
   assumptions: [],
   openQuestions: [],
   documentsWritten: [],
-  suggestedSkills: ["design-docs"],
 };
 
 test("the-sculptor is registered as a role without edit or ask_user", () => {
   assert.ok(roleNames().includes("the-sculptor"));
   assert.equal(getRole("the-sculptor"), theSculptor);
-  assert.equal(theSculptor.detailKind, "the-sculptor/v2");
+  assert.equal(theSculptor.detailKind, "the-sculptor/v3");
   assert.deepEqual(theSculptor.tools, ["codemode", "read", "bash", "write"]);
   assert.equal(theSculptor.externalSkills, undefined);
+  assert.equal(theSculptor.roles, undefined);
+  assert.equal(theSculptor.maxDepth, undefined);
   assert.match(theSculptor.rules ?? "", /^- Never write, edit or generate source code/);
   assert.equal(theSculptor.rules?.split("\n").length, 4);
   assert.match(theSculptor.rules ?? "", /committing design records/);
@@ -45,11 +46,15 @@ test("the-sculptor is registered as a role without edit or ask_user", () => {
 test("the-sculptor validates detail", () => {
   assert.deepEqual(detailErrors(theSculptor, valid), []);
   // Framing only: no options yet.
-  assert.deepEqual(detailErrors(theSculptor, { ...valid, options: [], recommended: undefined, suggestedSkills: undefined }), []);
+  assert.deepEqual(detailErrors(theSculptor, { ...valid, options: [], recommended: undefined }), []);
   assert.notDeepEqual(detailErrors(theSculptor, { ...valid, decisions: [{ decision: "x" }] }), []);
   const { constraints: _, ...missing } = valid;
   assert.notDeepEqual(detailErrors(theSculptor, missing), []);
   assert.notDeepEqual(detailErrors(theSculptor, { ...valid, extra: 1 }), []);
+});
+
+test("the-sculptor detail with suggestedSkills is rejected", () => {
+  assert.notDeepEqual(detailErrors(theSculptor, { ...valid, suggestedSkills: ["design-docs"] }), []);
 });
 
 test("the-sculptor prompt opens as a design subagent with the decision rule and never addresses a user", () => {

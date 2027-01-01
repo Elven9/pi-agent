@@ -21,17 +21,30 @@ const DECISION_RULE =
 test("debugger is registered", () => {
   assert.ok(roleNames().includes("debugger"));
   assert.equal(getRole("debugger"), debuggerRole);
-  assert.equal(debuggerRole.detailKind, "debugger/v2");
+  assert.equal(debuggerRole.detailKind, "debugger/v3");
   assert.deepEqual(debuggerRole.tools, ["codemode", "read", "bash"]);
+  assert.equal(debuggerRole.maxDepth, undefined);
 });
 
-test("debugger validates detail: findings required, root cause optional", () => {
-  assert.deepEqual(detailErrors(debuggerRole, { findings: ["src/a.ts:12 reads the port from env"] }), []);
-  assert.deepEqual(detailErrors(debuggerRole, { findings: ["src/a.ts:4 uses >"], rootCause: "off-by-one" }), []);
-  assert.notDeepEqual(detailErrors(debuggerRole, {}), []);
-  assert.notDeepEqual(detailErrors(debuggerRole, { findings: [] }), []);
-  assert.notDeepEqual(detailErrors(debuggerRole, { findings: ["x"], rootCause: "" }), []);
-  assert.notDeepEqual(detailErrors(debuggerRole, { findings: ["x"], extra: 1 }), []);
+test("debugger may spawn only debugger roles", () => {
+  assert.deepEqual(debuggerRole.roles, ["debugger"]);
+});
+
+test("debugger detail: findings and followUps required, root cause optional", () => {
+  assert.deepEqual(detailErrors(debuggerRole, { findings: ["src/a.ts:12 reads the port from env"], followUps: [] }), []);
+  assert.deepEqual(
+    detailErrors(debuggerRole, { findings: ["src/a.ts:4 uses >"], rootCause: "off-by-one", followUps: ["cron runs twice at 02:00"] }),
+    [],
+  );
+  assert.notDeepEqual(detailErrors(debuggerRole, { findings: ["x"] }), []);
+  assert.notDeepEqual(detailErrors(debuggerRole, { findings: ["x"], followUps: [""] }), []);
+  assert.notDeepEqual(detailErrors(debuggerRole, { findings: ["x"], followUps: [], rootCause: "" }), []);
+  assert.notDeepEqual(detailErrors(debuggerRole, { findings: ["x"], followUps: [], extra: 1 }), []);
+});
+
+test("debugger detail without findings or with empty findings is rejected", () => {
+  assert.notDeepEqual(detailErrors(debuggerRole, { followUps: [] }), []);
+  assert.notDeepEqual(detailErrors(debuggerRole, { findings: [], followUps: [] }), []);
 });
 
 test("debugger prompt opens as a subagent with the decision rule and never addresses a user", () => {
