@@ -82,31 +82,31 @@ export function userStartContent(start: { id: string; role?: string; task: strin
 }
 
 /**
- * How to fill `send_to_leader`'s `detail`: with a scenario its JSON Schema, else any object. Shared
+ * How to fill `send_to_leader`'s `detail`: with a role its JSON Schema, else any object. Shared
  * by the task prompt and the resident system prompt section, so both show the schema the same way.
  */
-export function detailLines(scenario: Role | undefined): string[] {
-  if (!scenario) return ["- detail: optional structured result (an object)"];
+export function detailLines(role: Role | undefined): string[] {
+  if (!role) return ["- detail: optional structured result (an object)"];
   return [
-    `- detail: optional structured result; when given it must match this JSON Schema (${scenario.detailKind}):`,
+    `- detail: optional structured result; when given it must match this JSON Schema (${role.detailKind}):`,
     "",
     "```json",
-    JSON.stringify(scenario.detailSchema, null, 2),
+    JSON.stringify(role.detailSchema, null, 2),
     "```",
   ];
 }
 
 /** The prompt a child gets: the task, then how to report back. */
-export function taskPrompt(agent: string, task: string, scenario: Role | undefined): string {
+export function taskPrompt(agent: string, task: string, role: Role | undefined): string {
   const lines = [
-    `Task from your leader (you are subagent ${agent}${scenario ? `, scenario ${scenario.name}` : ""}):`,
+    `Task from your leader (you are subagent ${agent}${role ? `, role ${role.name}` : ""}):`,
     "",
     task,
     "",
     `When you are done, call the ${SEND_TO_LEADER} tool exactly once:`,
     '- status: "ok" when the task is done, "error" when you could not do it',
     "- summary: the outcome in a few sentences; it is what the leader reads first",
-    ...detailLines(scenario),
+    ...detailLines(role),
   ];
   lines.push("", "You cannot ask the leader questions: decide yourself and state your assumptions in the summary.");
   return lines.join("\n");

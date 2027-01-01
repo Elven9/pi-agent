@@ -1341,7 +1341,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
     top?.registerTool({
       name: TOOL.restart,
       label: "Subagent: restart",
-      description: "Start a finished subagent's task again in a fresh subagent (same scenario, task, project and cwd; new ID). Tasks only.",
+      description: "Start a finished subagent's task again in a fresh subagent (same role, task, project and cwd; new ID). Tasks only.",
       parameters: Type.Object({ id: ID }),
       async execute(_id, params: { id: string }, _signal, _update, c) {
         checkCanSpawn();
@@ -1460,8 +1460,8 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
       name: TOOL.list,
       label: "Subagent: list",
       description: middle
-        ? "List your running subagents: ID, scenario, state."
-        : "List the alive resident subagents and the running tasks: ID, label, scenario, state, messages, cost.",
+        ? "List your running subagents: ID, role, state."
+        : "List the alive resident subagents and the running tasks: ID, label, role, state, messages, cost.",
       parameters: Type.Object({}),
       annotations: { readOnlyHint: true },
       async execute(_id, _params, _signal, _update, c) {

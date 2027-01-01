@@ -100,12 +100,12 @@ test("provenance: restart and user starts in the model's result header", () => {
   );
 });
 
-test("taskPrompt: the task, how to report, and the scenario's detail schema", () => {
-  const scenario = getRole("code-writer");
-  const p = taskPrompt("a3", "fix it", scenario);
-  assert.match(p, /^Task from your leader \(you are subagent a3, scenario code-writer\):\n\nfix it\n\nWhen you are done, call the send_to_leader tool exactly once:/);
-  assert.ok(p.includes(`(${scenario.detailKind})`));
-  assert.ok(p.includes(JSON.stringify(scenario.detailSchema, null, 2)));
+test("taskPrompt: the task, how to report, and the role's detail schema", () => {
+  const role = getRole("code-writer");
+  const p = taskPrompt("a3", "fix it", role);
+  assert.match(p, /^Task from your leader \(you are subagent a3, role code-writer\):\n\nfix it\n\nWhen you are done, call the send_to_leader tool exactly once:/);
+  assert.ok(p.includes(`(${role.detailKind})`));
+  assert.ok(p.includes(JSON.stringify(role.detailSchema, null, 2)));
   assert.match(taskPrompt("a1", "x", undefined), /- detail: optional structured result \(an object\)/);
 });
 

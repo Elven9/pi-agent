@@ -89,7 +89,7 @@ test("spawn → start record; the child's result becomes a custom message in con
   const recorded = sessionManager.getEntries().find((e: any) => e.customType === "subagent-start") as any;
   assert.equal(recorded.data.childSessionId, starts[0]!.childSessionId);
   const child = children.get(1)!;
-  assert.match(String(child.requests[0]!.fields!.message), /^Task from your leader \(you are subagent a1, scenario code-writer\):\n\ncount the files/);
+  assert.match(String(child.requests[0]!.fields!.message), /^Task from your leader \(you are subagent a1, role code-writer\):\n\ncount the files/);
   const toolResult = sessionManager.getBranch().find((e: any) => e.type === "message" && e.message.role === "toolResult") as any;
   assert.match(toolResult.message.content[0].text, /Started subagent a1 \(code-writer\)/);
 
