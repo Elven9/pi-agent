@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { scenarioNames } from "../shared/scenarios/index.ts";
+import { profileNames } from "../shared/profiles/index.ts";
 import { resolveSkills } from "./skill-layout.ts";
 
 /** Creates `files` (paths relative to a new temp dir) and returns the dir. */
@@ -124,5 +124,5 @@ test("resolveSkills rejects a scenario skill named like a shared one", async () 
 
 test("the repo's skills folder is valid for every scenario", async () => {
   const skillsDir = resolve(dirname(fileURLToPath(import.meta.url)), "../../skills");
-  for (const name of scenarioNames()) await resolveSkills(skillsDir, name, scenarioNames());
+  for (const name of profileNames()) await resolveSkills(skillsDir, name, profileNames());
 });

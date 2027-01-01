@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { getScenario } from "./index.ts";
+import { getRole } from "./index.ts";
 import { detailErrors } from "./detail.ts";
 
-const writer = getScenario("code-writer");
+const writer = getRole("code-writer");
 
 test("detailErrors reports paths under /detail", () => {
   assert.deepEqual(detailErrors(writer, { filesChanged: ["src/a.ts"] }), []);
@@ -11,6 +11,6 @@ test("detailErrors reports paths under /detail", () => {
   assert.ok(errors.length > 0 && errors.every((e) => e.startsWith("/detail")), errors.join("\n"));
 });
 
-test("getScenario rejects unknown names", () => {
-  assert.throws(() => getScenario("nope"), /Unknown scenario "nope" \(known: code-writer, the-sculptor, debugger\)/);
+test("getRole rejects unknown names", () => {
+  assert.throws(() => getRole("nope"), /Unknown role "nope" \(known: code-writer, the-sculptor, debugger\)/);
 });

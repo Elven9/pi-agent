@@ -26,7 +26,7 @@ import {
 } from "./format.ts";
 import type { ResidentState, ResidentView } from "./resident.ts";
 import type { ResidentRecorded } from "./resident-records.ts";
-import { getScenario } from "../shared/scenarios/index.ts";
+import { getRole } from "../shared/profiles/index.ts";
 import type { ResultBody, ResultDetails } from "./protocol.ts";
 
 const result = (id: number, body: Partial<ResultBody> = {}, extra: Partial<ResultDetails> = {}): ResultDetails => ({
@@ -95,7 +95,7 @@ test("provenance: restart and user starts in the model's result header", () => {
 });
 
 test("taskPrompt: the task, how to report, and the scenario's detail schema", () => {
-  const scenario = getScenario("code-writer");
+  const scenario = getRole("code-writer");
   const p = taskPrompt("a3", "fix it", scenario);
   assert.match(p, /^Task from your leader \(you are subagent a3, scenario code-writer\):\n\nfix it\n\nWhen you are done, call the send_to_leader tool exactly once:/);
   assert.ok(p.includes(`(${scenario.detailKind})`));

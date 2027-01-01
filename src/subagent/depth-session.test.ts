@@ -6,7 +6,7 @@ import { fauxAssistantMessage, fauxText, fauxToolCall, getCurrentSystemPrompt, t
 import { type ExtensionAPI, type ExtensionFactory, SessionManager } from "@earendil-works/pi-coding-agent";
 import { makeSession as makeHarnessSession, type TestSessionOptions } from "../tool-ref/test-harness.ts";
 import { SCENARIO_CHANNEL } from "../shared/protocol.ts";
-import { getScenario, type Scenario } from "../shared/scenarios/index.ts";
+import { getRole, lookupProfile, type Role, type Scenario } from "../shared/profiles/index.ts";
 import { registerChild } from "./child.ts";
 import { DEPTH_ENTRY, depthSection } from "./depth.ts";
 import subagent, { residentChildEnv, type SubagentOptions, taskChildEnv } from "./index.ts";
@@ -15,9 +15,11 @@ import { FakeChild } from "./test-child.ts";
 
 const TOOLS = ["subagent_spawn", "subagent_kill", "subagent_restart", "subagent_get", "subagent_grep", "subagent_send", "subagent_abort", "subagent_list"];
 
-/** "preset" scenario: code-writer with subagentDepth 2. */
-const PRESET: Scenario = { ...getScenario("code-writer"), name: "preset", subagentDepth: 2 };
-const lookup = (name: string): Scenario => (name === PRESET.name ? PRESET : getScenario(name));
+/** "preset": a scenario with depth 2 at the top level, a role (code-writer) with maxDepth 2 in a child. */
+const PRESET: Scenario = { name: "preset", systemPrompt: "p", tools: [], depth: 2 };
+const PRESET_ROLE: Role = { ...getRole("code-writer"), name: "preset", maxDepth: 2 };
+const lookup = (name: string): Scenario | Role => (name === PRESET.name ? PRESET : lookupProfile(name));
+const lookupRole = (name: string): Role => (name === PRESET_ROLE.name ? PRESET_ROLE : getRole(name));
 
 /** Announces a scenario at session start, as the scenario profile extension (loaded before subagent) does. */
 const announce = (name: string): ExtensionFactory => (pi) => void pi.on("session_start", () => pi.events.emit(SCENARIO_CHANNEL, { name }));
@@ -172,7 +174,7 @@ test("resume with the same --depth as the last entry records nothing new", async
   next.session.dispose();
 });
 
-test("a scenario with subagentDepth 2: the top level starts at 2 (scenario)", async () => {
+test("a scenario with depth 2: the top level starts at 2 (scenario)", async () => {
   const s = await leader({ before: [announce("preset")] });
   assert.equal(await s.shown(), "depth 2 (scenario)");
   assert.equal((await spawnTask(s)).depth, 1);
@@ -394,10 +396,10 @@ test("a subagent with PI_AGENT_DEPTH missing, -1, 1.5 or abc has depth 0", () =>
   }
 });
 
-test("a subagent running a scenario with subagentDepth 2: env 5 → 2, env 1 → 1", () => {
+test("a subagent running a role with maxDepth 2: env 5 → 2, env 1 → 1", () => {
   for (const [env, expected] of [["5", 2], ["1", 1]] as const) {
     const f = fakePi();
-    const child = registerChild(f.pi, { PI_AGENT_DEPTH: env }, { scenario: lookup });
+    const child = registerChild(f.pi, { PI_AGENT_DEPTH: env }, { scenario: lookupRole });
     f.announce(SCENARIO_CHANNEL, { name: "preset" });
     assert.equal(child.depth().value, expected, env);
   }
@@ -439,7 +441,7 @@ test("a subagent at depth ≥ 1 states its depth in its system prompt; one at de
   registerChild(zero.pi, { PI_AGENT_DEPTH: "0" });
   assert.equal(sectionAfterRun(zero), undefined);
   const clamped = fakePi();
-  registerChild(clamped.pi, { PI_AGENT_DEPTH: "3" }, { scenario: (name) => ({ ...lookup(name), subagentDepth: 0 }) });
+  registerChild(clamped.pi, { PI_AGENT_DEPTH: "3" }, { scenario: (name) => ({ ...lookupRole(name), maxDepth: 0 }) });
   clamped.announce(SCENARIO_CHANNEL, { name: "code-writer" });
   assert.equal(sectionAfterRun(clamped), undefined);
 });

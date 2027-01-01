@@ -2,8 +2,8 @@ import { createCodemodeExtension, type ExtensionAPI, type ToolDefinition } from 
 import { Type, type TSchema } from "typebox";
 import { parentLinkFromEnv, sessionParentLink } from "../shared/parent-link.ts";
 import { ENTRY, SCENARIO_CHANNEL, type ScenarioSelected } from "../shared/protocol.ts";
-import { detailErrors } from "../shared/scenarios/detail.ts";
-import { getScenario, type Scenario } from "../shared/scenarios/index.ts";
+import { detailErrors } from "../shared/profiles/detail.ts";
+import { isRole, lookupProfile, type Role, type Scenario } from "../shared/profiles/index.ts";
 import { childDepth, type Depth, DEPTH_ENV, DEPTH_FLAG, DEPTH_SECTION, depthSection, parseDepth } from "./depth.ts";
 import { detailLines } from "./format.ts";
 import { type ResultBody, SEND_TO_LEADER, SUBAGENT_ID_ENV, SUBAGENT_KIND_ENV, SUBAGENT_LABEL_ENV } from "./protocol.ts";
@@ -56,7 +56,7 @@ export const RESIDENT_SECTION = "pi-agent-resident";
 export interface ResidentIdentity {
   id?: string;
   label?: string;
-  scenario?: Scenario;
+  scenario?: Role;
 }
 
 /**
@@ -80,7 +80,7 @@ export function residentSection(who: ResidentIdentity): string {
 }
 
 /** Throws when `detail` does not match the scenario's schema, so the model fixes it and calls again. */
-function checkDetail(scenario: Scenario | undefined, detail: unknown): void {
+function checkDetail(scenario: Role | undefined, detail: unknown): void {
   if (detail === undefined || !scenario) return;
   const errors = detailErrors(scenario, detail);
   if (errors.length) {
@@ -89,7 +89,7 @@ function checkDetail(scenario: Scenario | undefined, detail: unknown): void {
 }
 
 /** `detail` (tagged with the scenario's detailKind when known) for a body, or nothing. */
-const detailPart = (scenario: Scenario | undefined, detail: unknown) =>
+const detailPart = (scenario: Role | undefined, detail: unknown) =>
   detail !== undefined ? { detail, ...(scenario && { detailKind: scenario.detailKind }) } : {};
 
 const sent = <B>(body: B) => ({
@@ -121,7 +121,7 @@ const sent = <B>(body: B) => ({
  * leader) as a `pi-agent.parent` entry, once (shared/parent-link.ts); a revived resident's session
  * file already has it.
  *
- * Depth (design 2026-12-ember-wren): DEPTH_ENV from the parent, clamped by the scenario's preset
+ * Depth (design 2026-12-ember-wren): DEPTH_ENV from the parent, clamped by the role's maxDepth
  * (childDepth; missing or invalid: 0). Only the parent sets it: `--depth` is registered (pi fails
  * on unknown flags, and a `pi` an agent starts must still run) but ignored with one stderr line,
  * and `/depth` is not registered. A child with depth ≥ 1 gets a DEPTH_SECTION in its system
@@ -132,17 +132,18 @@ export function registerChild(
   pi: ExtensionAPI,
   env: NodeJS.ProcessEnv = process.env,
   deps: {
-    scenario?: (name: string) => Scenario;
+    /** Looks up the profile announced on SCENARIO_CHANNEL (tests inject; default: the registry). */
+    scenario?: (name: string) => Scenario | Role;
     stderr?: (line: string) => void;
     /** A middle agent's own tasks without a result (`a2`): a task's send_to_leader is refused while any run. */
     running?: () => string[];
   } = {},
 ): { depth: () => Depth } {
-  const lookup = deps.scenario ?? getScenario;
+  const lookup = deps.scenario ?? lookupProfile;
   const stderr = deps.stderr ?? ((line: string) => console.error(line));
   createCodemodeExtension({ mode: "only" })(pi);
-  let scenario: Scenario | undefined;
-  const depth = (): Depth => childDepth(env[DEPTH_ENV], scenario?.subagentDepth);
+  let scenario: Role | undefined;
+  const depth = (): Depth => childDepth(env[DEPTH_ENV], scenario?.maxDepth);
   const link = parentLinkFromEnv(env);
   let warned = false;
   pi.on("session_start", (_event, ctx) => {
@@ -154,7 +155,9 @@ export function registerChild(
   });
   pi.events.on(SCENARIO_CHANNEL, (data) => {
     try {
-      scenario = lookup((data as ScenarioSelected).name);
+      // A child runs a role (its detail contract and maxDepth); a scenario name gives neither.
+      const profile = lookup((data as ScenarioSelected).name);
+      scenario = isRole(profile) ? profile : undefined;
     } catch {
       scenario = undefined;
     }
@@ -190,7 +193,7 @@ export function stillRunningError(ids: readonly string[]): string {
  * while its own tasks run (their results would be lost); the error is the tool result, so no
  * result reaches the parent and the model waits or kills them first.
  */
-function registerTask(pi: ExtensionAPI, scenario: () => Scenario | undefined, running: () => string[]): void {
+function registerTask(pi: ExtensionAPI, scenario: () => Role | undefined, running: () => string[]): void {
   pi.registerTool({
     name: SEND_TO_LEADER,
     label: "Send to leader",
@@ -217,7 +220,7 @@ function registerTask(pi: ExtensionAPI, scenario: () => Scenario | undefined, ru
  * The protocol lives in a system prompt section set on every run, not in the first prompt:
  * compaction cannot drop it, and pi patches only that section when it changes.
  */
-function registerResident(pi: ExtensionAPI, env: NodeJS.ProcessEnv, scenario: () => Scenario | undefined): void {
+function registerResident(pi: ExtensionAPI, env: NodeJS.ProcessEnv, scenario: () => Role | undefined): void {
   pi.on("before_agent_start", (event) => {
     event.systemPromptOptions.sections[RESIDENT_SECTION] = residentSection({
       id: env[SUBAGENT_ID_ENV] || undefined,

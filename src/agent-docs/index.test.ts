@@ -4,7 +4,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import agentDocs, { DOCS_FLAG, docsRequest, renderDocs, TOPIC_NAMES } from "./index.ts";
 import scenarioDoc from "./docs/scenario.md";
 import overviewDoc from "./docs/overview.md";
-import { scenarioNames } from "../shared/scenarios/index.ts";
+import { roleNames } from "../shared/profiles/index.ts";
 
 function run(argv: string[]) {
   const flags: Array<{ name: string; description?: string }> = [];
@@ -50,7 +50,7 @@ test("unknown topic: error on stderr, exit 2", () => {
 test("scenario docs: every registered scenario is described and listed in the generated table", () => {
   const docs = renderDocs("scenario");
   assert.ok("text" in docs);
-  for (const name of scenarioNames()) {
+  for (const name of roleNames()) {
     assert.match(scenarioDoc, new RegExp(`^- \`${name}\`:`, "m"), `describe ${name} in docs/scenario.md`);
     assert.match(docs.text, new RegExp(`^\\| \`${name}\` \\|`, "m"));
   }

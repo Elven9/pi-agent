@@ -1,5 +1,5 @@
 import { inputSummary, oneLine, scriptIntent } from "../tool-ref/format.ts";
-import type { Scenario } from "../shared/scenarios/index.ts";
+import type { Role } from "../shared/profiles/index.ts";
 import { type Deliver, type MessageDetails, RESIDENT_IDLE_MS, type ResidentSendRecord, type ResultDetails, SEND_TO_LEADER, type SubtreeReport, TOOL } from "./protocol.ts";
 import { formatCost } from "./cost.ts";
 import type { ResidentState, ResidentView } from "./resident.ts";
@@ -85,7 +85,7 @@ export function userStartContent(start: { id: string; scenario?: string; task: s
  * How to fill `send_to_leader`'s `detail`: with a scenario its JSON Schema, else any object. Shared
  * by the task prompt and the resident system prompt section, so both show the schema the same way.
  */
-export function detailLines(scenario: Scenario | undefined): string[] {
+export function detailLines(scenario: Role | undefined): string[] {
   if (!scenario) return ["- detail: optional structured result (an object)"];
   return [
     `- detail: optional structured result; when given it must match this JSON Schema (${scenario.detailKind}):`,
@@ -97,7 +97,7 @@ export function detailLines(scenario: Scenario | undefined): string[] {
 }
 
 /** The prompt a child gets: the task, then how to report back. */
-export function taskPrompt(agent: string, task: string, scenario: Scenario | undefined): string {
+export function taskPrompt(agent: string, task: string, scenario: Role | undefined): string {
   const lines = [
     `Task from your leader (you are subagent ${agent}${scenario ? `, scenario ${scenario.name}` : ""}):`,
     "",

@@ -3,8 +3,8 @@ import { readdir, readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { detailErrors } from "./detail.ts";
-import { getScenario, scenarioNames } from "./index.ts";
+import { detailErrors } from "../detail.ts";
+import { getRole, roleNames } from "../index.ts";
 import { theSculptor } from "./the-sculptor.ts";
 
 const valid = {
@@ -19,11 +19,11 @@ const valid = {
   suggestedSkills: ["design-docs"],
 };
 
-test("the-sculptor is registered without edit, with ask_user", () => {
-  assert.ok(scenarioNames().includes("the-sculptor"));
-  assert.equal(getScenario("the-sculptor"), theSculptor);
+test("the-sculptor is registered as a role without edit or ask_user", () => {
+  assert.ok(roleNames().includes("the-sculptor"));
+  assert.equal(getRole("the-sculptor"), theSculptor);
   assert.equal(theSculptor.detailKind, "the-sculptor/v2");
-  assert.deepEqual(theSculptor.tools, ["codemode", "read", "bash", "write", "ask_user"]);
+  assert.deepEqual(theSculptor.tools, ["codemode", "read", "bash", "write"]);
   assert.equal(theSculptor.externalSkills, undefined);
   assert.match(theSculptor.rules ?? "", /^- Never write, edit or generate source code/);
   assert.equal(theSculptor.rules?.split("\n").length, 4);
@@ -32,7 +32,7 @@ test("the-sculptor is registered without edit, with ask_user", () => {
 });
 
 test("the-sculptor's skills are manual-only and listed in its prompt", async () => {
-  const dir = resolve(dirname(fileURLToPath(import.meta.url)), "../../../skills/the-sculptor");
+  const dir = resolve(dirname(fileURLToPath(import.meta.url)), "../../../../skills/the-sculptor");
   const skills = (await readdir(dir, { withFileTypes: true })).filter((e) => e.isDirectory()).map((e) => e.name);
   assert.ok(skills.includes("design-docs"));
   for (const name of skills) {

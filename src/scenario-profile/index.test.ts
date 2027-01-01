@@ -8,8 +8,7 @@ import scenarioProfile from "./index.ts";
 import { keepSkill, scenarioActiveTools, scenarioRules, skillActive } from "./profile.ts";
 import { GLOBAL_RULES, GLOBAL_RULES_PRECEDENCE, globalRulesSection } from "./global-rules.ts";
 import { ENTRY, PROJECT_CHANNEL, SCENARIO_CHANNEL, SKILLS_CHANNEL } from "../shared/protocol.ts";
-import { defineScenario, getScenario } from "../shared/scenarios/index.ts";
-import { Type } from "typebox";
+import { defineScenario, getRole } from "../shared/profiles/index.ts";
 import { chmod } from "node:fs/promises";
 import type { McpEnv } from "../shared/mcp-servers.ts";
 
@@ -196,7 +195,7 @@ test("applies the scenario's prompt, tools and skills", () => {
   for (let i = 0; i < 2; i++) {
     const options = promptOptions();
     pi.emit("before_agent_start", { systemPromptOptions: options });
-    assert.equal(options.customPrompt, getScenario("debugger").systemPrompt);
+    assert.equal(options.customPrompt, getRole("debugger").systemPrompt);
     assert.deepEqual(
       options.skills.map((s) => s.name),
       // "personal" is an external skill the scenario does not include.
@@ -213,7 +212,7 @@ test("externalSkills: only included external skills stay; installed missing ones
     await mkdir(join(root, name));
     await writeFile(join(root, name, "SKILL.md"), `---\nname: ${name}\ndescription: The ${name} skill\n---\n`);
   }
-  const writer = getScenario("code-writer");
+  const writer = getRole("code-writer");
   const saved = writer.externalSkills;
   writer.externalSkills = { include: ["agent-browser", "not-installed", "extra", "shared"] };
   try {
@@ -312,7 +311,7 @@ test("scenarioRules: the scenario's own rules come first, as is (trimmed)", () =
 });
 
 test("defineScenario trims rules and rejects empty ones", () => {
-  const base = { name: "t", detailKind: "t/v1", systemPrompt: "p", tools: [], detailSchema: Type.Object({}) };
+  const base = { name: "t", systemPrompt: "p", tools: [] };
   assert.equal(defineScenario({ ...base, rules: "\n- a\n- b\n" }).rules, "- a\n- b");
   assert.equal(defineScenario(base).rules, undefined);
   assert.throws(() => defineScenario({ ...base, rules: " \n " }), /rules must not be empty/);
@@ -323,7 +322,7 @@ test("the scenario's rules open its <rules> section", () => {
   pi.emit("session_start");
   const options = promptOptions();
   pi.emit("before_agent_start", { systemPromptOptions: options });
-  assert.equal(options.sections.rules, `${getScenario("the-sculptor").rules}\n- Use my_tool for X`);
+  assert.equal(options.sections.rules, `${getRole("the-sculptor").rules}\n- Use my_tool for X`);
 });
 
 test("scenarioRules: codemode's guidelines stay; hidden tools' are left out (they are in codemode's description)", () => {
