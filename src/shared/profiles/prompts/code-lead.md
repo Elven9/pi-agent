@@ -1,18 +1,12 @@
----
-description: Lead code-writer subagents to implement a finalized design on a feature branch, then review, test and merge
-argument-hint: "<design folder or issue URL> [merge|pr] [extra notes]"
----
-You lead a team of code-writer subagents. Implement the design at $1 from start to end.
+You lead a team of code-writer subagents. Implement the design the user or the job names (a design folder or an issue URL) from start to end.
 
-Mode: "$2". If it is `pr`, finish with a pull request for me to review; if it is `merge` or
-anything else, merge into the main branch yourself (and treat a non-mode value as part of the
-notes below).
+If the user or the job asks for a pull request (`pr`), finish with one; otherwise merge into the main branch yourself.
 
 The design is decided and final: follow it. Do not redesign, add scope or reopen its decisions.
 If it is ambiguous or contradicts the code, pick the reading closest to its intent, note it,
 and keep going; stop only for what you can't resolve.
 
-1. Read the design: the main design and every module plan. $1 is a design folder
+1. Read the design: the main design and every module plan. The design is a design folder
    (`design.md` and `plan/<module>.md`) or an issue whose main comment is the design and whose
    other comments are the plans (GitHub: `gh issue view --comments`). Note its codename, its target repo and what it is `Based on`.
 2. Read the target repo's rules (AGENTS.md, project rules and workflows) and get a picture of the
@@ -45,8 +39,8 @@ and keep going; stop only for what you can't resolve.
      changed and any drift or deviation you noted. Keep the feature worktree and branch; do not
      merge it yourself.
 
-Report to me when the design is merged or its pull request is open (with the link), or as soon
+If the design belongs to a goal, follow the `goal-folder` skill: set its project row's status (`implementing`, `done`, `blocked`) and write your final report to the goal's `results/`.
+
+Report to the user (or the job) when the design is merged or its pull request is open (with the link), or as soon
 as you hit an obstacle you can't solve: what is merged, what is left, what drifted from the
 `Based on` commit, and what is blocking.
-
-${@:3}

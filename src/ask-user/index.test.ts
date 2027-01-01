@@ -85,9 +85,9 @@ test("a scenario that lists the opt-in tool gets it; other scenarios and non-TUI
       defaultActive: false,
       execute: async () => ({ content: [], details: undefined }),
     });
-  // sculptor-lead lists ask_user; code-writer does not.
+  // sculptor-lead lists ask_user; code-lead does not.
   assert.ok((await declared([(pi) => scenarioProfile(pi), standIn], "sculptor-lead")).includes(ASK_USER));
-  assert.ok(!(await declared([(pi) => scenarioProfile(pi), standIn], "code-writer")).includes(ASK_USER));
+  assert.ok(!(await declared([(pi) => scenarioProfile(pi), standIn], "code-lead")).includes(ASK_USER));
   // The SDK session has no terminal UI: the real extension withdraws the tool, in either load order.
   assert.ok(!(await declared([(pi) => scenarioProfile(pi), askUser], "sculptor-lead")).includes(ASK_USER));
   assert.ok(!(await declared([askUser, (pi) => scenarioProfile(pi)], "sculptor-lead")).includes(ASK_USER));
