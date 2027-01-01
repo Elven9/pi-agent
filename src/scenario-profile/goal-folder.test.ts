@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { scenarioNames } from "../shared/scenarios/index.ts";
+import { profileNames } from "../shared/profiles/index.ts";
 import { resolveSkills } from "./skill-layout.ts";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -26,9 +26,9 @@ function frontMatter(text: string): Map<string, string> {
   return fields;
 }
 
-test("goal-folder is a shared skill loaded for every scenario", async () => {
-  const names = scenarioNames();
-  for (const name of [...names, "no-such-scenario"]) {
+test("goal-folder is a shared skill loaded for every profile", async () => {
+  const names = profileNames();
+  for (const name of [...names, "no-such-profile"]) {
     const skills = await resolveSkills(skillsDir, name, names);
     assert.ok(skills.includes(skillDir), `goal-folder missing for ${name}`);
   }
