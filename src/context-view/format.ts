@@ -13,6 +13,8 @@ export interface PromptSection {
 export interface ContextView {
   /** Scenario announced by the scenario profile extension. */
   scenario?: string;
+  /** A subagent's role announced by the scenario profile extension (shown instead of the scenario). */
+  role?: string;
   /** `--project` manifest announced by the project extension. */
   project?: { name: string; dir: string };
   /** Active tools in order, with whether pi provides them. */
@@ -51,13 +53,13 @@ export function blockBStart(v: ContextView): number {
   return v.built && v.blockB ? v.systemPrompt.indexOf(SEPARATOR + v.blockB) : -1;
 }
 
-/** The setup lines: scenario, project, tools and the prompt size. */
+/** The setup lines: scenario (a subagent's role), project, tools and the prompt size. */
 export function contextHeader(v: ContextView): string[] {
   const tools = (builtin: boolean) => v.tools.filter((t) => t.builtin === builtin).map((t) => t.name);
   const blocks = blockSizes(v);
   const size = `system prompt: ~${tokens(v.systemPrompt)} tokens` + (blocks ? ` (block A ~${blocks.a}, block B ~${blocks.b})` : "");
   return [
-    `scenario: ${v.scenario ?? "(none, pi's default prompt)"}`,
+    v.role !== undefined ? `role:     ${v.role}` : `scenario: ${v.scenario ?? "(none, pi's default prompt)"}`,
     `project:  ${v.project ? `${v.project.name} (${v.project.dir})` : "(none)"}`,
     `tools (${v.tools.length}): built-in [${tools(true).join(", ")}] · extensions [${tools(false).join(", ")}]`,
     size,
