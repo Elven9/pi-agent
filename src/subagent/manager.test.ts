@@ -27,7 +27,7 @@ function setup(sessionUsage?: (file: string, fallbackModel?: string) => SessionU
   });
   const start = (id: number, extra: Partial<StartRecord> = {}): StartRecord => ({
     id,
-    scenario: "review",
+    role: "review",
     kind: "task",
     task: `task ${id}`,
     startedAt: 1_000_000,

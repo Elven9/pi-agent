@@ -123,7 +123,7 @@ async function spawnAndReply(s: Awaited<ReturnType<typeof makeSession>>, reply =
 const RESIDENT: ResidentStartRecord = {
   id: 4,
   kind: "resident",
-  scenario: "code-writer",
+  role: "code-writer",
   label: "auth-reviewer",
   project: "/p",
   model: "anthropic/claude-x",
@@ -149,7 +149,7 @@ test("a revived resident child opens its session file instead of a session folde
 });
 
 test("a general resident without label gets codemode tools, the general name and the leader's model", () => {
-  const { scenario: _s, label: _l, project: _p, model: _m, thinking: _t, ...general } = RESIDENT;
+  const { role: _s, label: _l, project: _p, model: _m, thinking: _t, ...general } = RESIDENT;
   assert.deepEqual(residentChildArgs(general, { model: { provider: "openai", id: "gpt-x" }, thinking: "low" }, "/d"), [
     "--mode", "rpc", "--tools", "+codemode", "--name", "subagent a4 (general)", "--model", "openai/gpt-x", "--thinking", "low",
     "--session-dir", "/d", "--session-id", "c-4",
@@ -463,7 +463,7 @@ function fiftyMessages() {
   const start: ResidentStartRecord = {
     id: 1,
     kind: "resident",
-    scenario: "code-writer",
+    role: "code-writer",
     label: "reviewer",
     startedAt: 1_000,
     childSessionId: "c-1",
@@ -479,7 +479,7 @@ function fiftyMessages() {
       n: i,
       kind: "reply",
       text: `answer ${i} with a few more words to fill the line`,
-      scenario: "code-writer",
+      role: "code-writer",
       label: "reviewer",
       ts: 1_005 + i * 10,
       ...(i === 3 && { detail: { files: ["auth.ts"] }, detailKind: "code-writer/v1" }),
@@ -866,7 +866,7 @@ test("the widget does not refresh while residents only sleep", async () => {
   s.session.dispose();
 });
 
-const residentMessage = (kind: MessageDetails["kind"], text: string): MessageDetails => ({ agentId: "a4", messageId: "a4.3", n: 3, kind, text, scenario: "code-writer", ts: 0 });
+const residentMessage = (kind: MessageDetails["kind"], text: string): MessageDetails => ({ agentId: "a4", messageId: "a4.3", n: 3, kind, text, role: "code-writer", ts: 0 });
 
 const renderRow = (s: Awaited<ReturnType<typeof makeSession>>, d: MessageDetails) => {
   const th = { fg: (c: string, t: string) => `<${c}>${t}`, bold: (t: string) => t };

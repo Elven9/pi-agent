@@ -83,7 +83,7 @@ test("spawn → start record; the child's result becomes a custom message in con
   await session.prompt("delegate it");
   assert.equal(starts.length, 1);
   assert.equal(starts[0]!.id, 1);
-  assert.equal(starts[0]!.scenario, "code-writer");
+  assert.equal(starts[0]!.role, "code-writer");
   // The child's session ID is chosen and recorded at spawn (the leader has a session file).
   assert.match(starts[0]!.childSessionId ?? "", /^[0-9a-f]{8}-[0-9a-f]{4}-7/);
   const recorded = sessionManager.getEntries().find((e: any) => e.customType === "subagent-start") as any;
@@ -121,11 +121,12 @@ test("the top level has no running-task cap: it spawns 11 tasks without error", 
   session.dispose();
 });
 
-test("spawn without a scenario: a general subagent, no scenario in the start record or the prompt", async () => {
+test("spawn without a role: a general subagent, no role in the start record or the prompt", async () => {
   const { session, faux, sessionManager, children, starts } = await makeSession();
   faux.setResponses([call("subagent_spawn", { task: "read your docs" }, "s1"), fauxAssistantMessage(fauxText("waiting"))]);
   await session.prompt("delegate it");
   assert.equal(starts.length, 1);
+  assert.equal("role" in starts[0]!, false);
   assert.equal("scenario" in starts[0]!, false);
   assert.match(String(children.get(1)!.requests[0]!.fields!.message), /^Task from your leader \(you are subagent a1\):\n\nread your docs/);
   const toolResult = sessionManager.getBranch().find((e: any) => e.type === "message" && e.message.role === "toolResult") as any;
@@ -418,7 +419,7 @@ test("childCommand and childArgs", () => {
   assert.deepEqual(childCommand({ [SUBAGENT_COMMAND_ENV]: '["node","/x/cli.js"]' }, ["node", "/pi/cli.js"]), ["node", "/x/cli.js"]);
   assert.deepEqual(childCommand({}, ["node", "/pi/cli.js"]), [process.execPath, "/pi/cli.js"]);
   assert.throws(() => childCommand({ [SUBAGENT_COMMAND_ENV]: '"pi"' }), /JSON array/);
-  const start: StartRecord = { id: 3, scenario: "debugger", kind: "task", task: "t", project: "/p", startedAt: 0, taskMessageId: "m" };
+  const start: StartRecord = { id: 3, role: "debugger", kind: "task", task: "t", project: "/p", startedAt: 0, taskMessageId: "m" };
   assert.deepEqual(childArgs(start, { model: { provider: "anthropic", id: "claude-x" }, thinking: "low" }, "/sessions/x/leader.jsonl"), [
     "--mode", "rpc", "--role", "debugger", "--name", "subagent a3 (debugger)",
     "--project", "/p", "--model", "anthropic/claude-x", "--thinking", "low", "--session-dir", "/sessions/x/subagents",
@@ -434,7 +435,7 @@ test("childCommand and childArgs", () => {
   ]);
   assert.deepEqual(childArgs({ ...start, project: undefined }, {}, undefined).slice(-1), ["--no-session"]);
   // Without a role: no --role, a general pi agent.
-  assert.deepEqual(childArgs({ ...start, scenario: undefined, project: undefined }, {}, undefined), [
+  assert.deepEqual(childArgs({ ...start, role: undefined, project: undefined }, {}, undefined), [
     "--mode", "rpc", "--tools", "+codemode", "--name", "subagent a3 (general)", "--no-session",
   ]);
 });

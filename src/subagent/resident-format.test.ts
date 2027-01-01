@@ -21,7 +21,7 @@ const msg = (over: Partial<MessageDetails>): MessageDetails => ({
   n: 3,
   kind: "reply",
   text: "all good",
-  scenario: "code-writer",
+  role: "code-writer",
   label: "auth-reviewer",
   ts: 0,
   ...over,
@@ -32,10 +32,10 @@ test("a reply names the message, the label and the kind; detail adds the lookup 
   assert.equal(residentMessageContent(msg({ detail: { a: 1 } })), "[subagent a4.3] auth-reviewer · reply\nall good\n(detail: subagent_get a4.3)");
 });
 
-test("without a label a message names the scenario, or general", () => {
+test("without a label a message names the role, or general", () => {
   const { label: _l, ...noLabel } = msg({});
   assert.match(residentMessageContent(noLabel), /^\[subagent a4\.3\] code-writer · reply/);
-  const { scenario: _s, ...general } = noLabel;
+  const { role: _s, ...general } = noLabel;
   assert.match(residentMessageContent(general), /^\[subagent a4\.3\] general · reply/);
 });
 
@@ -96,9 +96,9 @@ test("listText: resident and task rows, then the resident count", () => {
   assert.equal(
     listText(
       [
-        { kind: "resident", id: "a4", label: "auth-reviewer", scenario: "code-writer", state: "idle", since: now - 120_000, messages: 6, costUsd: 0.42 },
-        { kind: "resident", id: "a5", scenario: "general", state: "hibernated", since: now - 3 * 3_600_000, messages: 2 },
-        { kind: "task", id: "a7", scenario: "debugger", state: "busy", since: now - 80_000 },
+        { kind: "resident", id: "a4", label: "auth-reviewer", role: "code-writer", state: "idle", since: now - 120_000, messages: 6, costUsd: 0.42 },
+        { kind: "resident", id: "a5", role: "general", state: "hibernated", since: now - 3 * 3_600_000, messages: 2 },
+        { kind: "task", id: "a7", role: "debugger", state: "busy", since: now - 80_000 },
       ],
       12,
       30,
@@ -120,10 +120,10 @@ test("listText: a task or resident row with report {running: 2, below: 5} ends w
   assert.equal(
     listText(
       [
-        { kind: "resident", id: "a4", scenario: "code-writer", state: "busy", since: now - 120_000, messages: 1, report },
-        { kind: "task", id: "a7", scenario: "debugger", state: "waiting", since: now - 80_000, report },
-        { kind: "task", id: "a8", scenario: "debugger", state: "busy", since: now - 80_000, report: zero },
-        { kind: "task", id: "a9", scenario: "debugger", state: "busy", since: now - 80_000 },
+        { kind: "resident", id: "a4", role: "code-writer", state: "busy", since: now - 120_000, messages: 1, report },
+        { kind: "task", id: "a7", role: "debugger", state: "waiting", since: now - 80_000, report },
+        { kind: "task", id: "a8", role: "debugger", state: "busy", since: now - 80_000, report: zero },
+        { kind: "task", id: "a9", role: "debugger", state: "busy", since: now - 80_000 },
       ],
       1,
       30,
@@ -141,7 +141,7 @@ test("listText: a task or resident row with report {running: 2, below: 5} ends w
 
 test("formatResidentGet interleaves sends and messages by time, oldest first", () => {
   const text = formatResidentGet(
-    { id: "a4", label: "auth-reviewer", scenario: "code-writer", state: "idle 2m", model: "a/m", thinking: "high", costUsd: 0.42 },
+    { id: "a4", label: "auth-reviewer", role: "code-writer", state: "idle 2m", model: "a/m", thinking: "high", costUsd: 0.42 },
     [
       { id: 4, seq: 1, text: "review auth", deliver: "prompt", woke: false, ts: 1 },
       { id: 4, seq: 2, text: "and logging", deliver: "steer", woke: false, ts: 3 },

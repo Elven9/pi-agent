@@ -1,8 +1,8 @@
 import { exitText, type ChildExit, type ChildHandle, type RpcRecord } from "./rpc.ts";
-import { PROGRESS_KEEP, type LiveView, progressLine, scenarioLabel } from "./format.ts";
+import { PROGRESS_KEEP, type LiveView, progressLine, roleLabel } from "./format.ts";
 import { abortedResult, baseDetails } from "./records.ts";
 import { type ModelUsage, type SessionUsage, sessionUsage } from "./cost.ts";
-import { agentId, messageId, type ResultBody, type ResultDetails, SEND_TO_LEADER, type StartRecord, type SubtreeReport, subtreeReportOf } from "./protocol.ts";
+import { agentId, messageId, recordedRole, type ResultBody, type ResultDetails, SEND_TO_LEADER, type StartRecord, type SubtreeReport, subtreeReportOf } from "./protocol.ts";
 
 /**
  * States of a live child (design: "States"). Finished children leave the manager. `waiting`: the
@@ -33,7 +33,7 @@ interface Live {
 }
 
 export interface ManagerDeps {
-  /** Starts the child process for `start` (scenario, project). */
+  /** Starts the child process for `start` (role, project). */
   startChild(start: StartRecord): ChildHandle;
   /** The prompt sent to the child. */
   prompt(start: StartRecord): string;
@@ -83,7 +83,7 @@ export class SubagentManager {
   views(): LiveView[] {
     return [...this.live.values()].map((l) => ({
       id: agentId(l.start.id),
-      scenario: scenarioLabel(l.start.scenario),
+      role: roleLabel(recordedRole(l.start)),
       state: l.state,
       task: l.start.task,
       startedAt: l.start.startedAt,
@@ -118,7 +118,7 @@ export class SubagentManager {
   /** Starts the child and sends it the task. Returns at once; the result comes through `onResult`. */
   spawn(start: StartRecord): void {
     const child = this.deps.startChild(start);
-    const live: Live = { start, state: "spawning", line: `starting ${scenarioLabel(start.scenario)}…`, progress: [], child, exited: false };
+    const live: Live = { start, state: "spawning", line: `starting ${roleLabel(recordedRole(start))}…`, progress: [], child, exited: false };
     this.live.set(start.id, live);
     child.onEvent((event) => this.event(live, event));
     child.onUiRequest((req) => this.uiRequest(live, req));
