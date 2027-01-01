@@ -7,7 +7,7 @@ import { loadSkillsFromDir } from "@earendil-works/pi-coding-agent";
 import { externalSkillRoots, findExternalSkills as find, validateExternalSkills } from "./external-skills.ts";
 
 const findExternalSkills = (names: string[], roots: string[]) => find(names, roots, (root) => loadSkillsFromDir({ dir: root, source: "user" }).skills);
-import { getScenario, scenarioNames } from "./scenarios/index.ts";
+import { getRole, getScenario, roleNames, scenarioNames } from "./profiles/index.ts";
 
 const skillMd = (name: string | undefined, description = "Does things") =>
   `---\n${name ? `name: ${name}\n` : ""}description: ${description}\n---\n# body\n`;
@@ -67,6 +67,7 @@ test("validateExternalSkills rejects duplicates and empty names", () => {
   assert.throws(() => validateExternalSkills("s", { include: [" "] }), /empty external skill name in include/);
 });
 
-test("every registered scenario has a valid externalSkills config", () => {
+test("every registered profile has a valid externalSkills config", () => {
   for (const name of scenarioNames()) validateExternalSkills(name, getScenario(name).externalSkills);
+  for (const name of roleNames()) validateExternalSkills(name, getRole(name).externalSkills);
 });

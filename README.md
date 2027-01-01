@@ -85,11 +85,13 @@ Custom entries pi-agent writes (never model context), for readers such as the Go
 Subagent usage is also added to the leader as `usage` entries: when summing sessions, count a
 leader and not its children.
 
-## Adding a scenario
+## Adding a scenario or role
 
-1. Write the prompt in `src/shared/scenarios/prompts/<name>.md`.
-2. Create `src/shared/scenarios/<name>.ts` with `defineScenario({...})` and register it in
-   `src/shared/scenarios/index.ts`.
+1. Write the prompt in `src/shared/profiles/prompts/<name>.md` (and optional rules in
+   `rules/<name>.md`); only this profile's definition may import them.
+2. Create `src/shared/profiles/scenarios/<name>.ts` with `defineScenario({...})` (a top-level
+   session) or `src/shared/profiles/roles/<name>.ts` with `defineRole({...})` (a subagent with a
+   result contract), and register it in `src/shared/profiles/index.ts`.
 3. Put its skills in `skills/<name>/`, describe it in `src/agent-docs/docs/scenario.md`, and
    run `npm run build`.
 

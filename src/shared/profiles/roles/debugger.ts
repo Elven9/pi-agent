@@ -1,16 +1,17 @@
 import { Type } from "typebox";
-import systemPrompt from "./prompts/debugger.md";
-import { defineScenario } from "./types.ts";
+import systemPrompt from "../prompts/debugger.md";
+import { defineRole } from "../types.ts";
 
 /**
  * Forensic investigation of bugs and systems: gathers evidence (logs, system state, code, history)
  * and, when asked why something goes wrong, proposes the potential root cause. Never changes anything.
  */
-export const debuggerScenario = defineScenario({
+export const debuggerRole = defineRole({
   name: "debugger",
+  description: "Gathers evidence on a bug or system from logs, state, code and history; proposes a root cause if asked; changes nothing.",
   detailKind: "debugger/v2",
   systemPrompt,
-  // No edit or write: the scenario does not change code. bash is for inspecting (logs, tests, git).
+  // No edit or write: the role does not change code. bash is for inspecting (logs, tests, git).
   tools: ["codemode", "read", "bash"],
   detailSchema: Type.Object(
     {

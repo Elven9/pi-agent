@@ -1,6 +1,6 @@
 import { writeSync } from "node:fs";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { getScenario, scenarioNames } from "../shared/scenarios/index.ts";
+import { getRole, roleNames } from "../shared/profiles/index.ts";
 import overview from "./docs/overview.md";
 import project from "./docs/project.md";
 import scenario from "./docs/scenario.md";
@@ -20,8 +20,9 @@ export const TOPIC_NAMES = Object.keys(TOPICS);
 
 /** Generated from the registry, so names, tools and detail kinds never drift from the code. */
 export function scenarioTable(): string {
-  const rows = scenarioNames().map((name) => {
-    const s = getScenario(name);
+  // Roles for now (still started with --scenario); the leaders task of 2027-01-north-kestrel rewrites this table.
+  const rows = roleNames().map((name) => {
+    const s = getRole(name);
     return `| \`${name}\` | ${s.tools.join(", ")} | \`${s.detailKind}\` |`;
   });
   return ["## Registered scenarios", "", "| Name | Built-in tools | detailKind |", "|---|---|---|", ...rows, ""].join("\n");

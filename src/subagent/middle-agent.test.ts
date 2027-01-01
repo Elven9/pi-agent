@@ -4,7 +4,7 @@ import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi
 import type { ExtensionAPI, ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { makeSession, type TestSessionOptions } from "../tool-ref/test-harness.ts";
 import { SCENARIO_CHANNEL } from "../shared/protocol.ts";
-import { getScenario } from "../shared/scenarios/index.ts";
+import { getRole } from "../shared/profiles/index.ts";
 import subagent, { DEPTH_ZERO_SUBAGENT_ERROR, middleGraceMs, type SubagentOptions } from "./index.ts";
 import { ENTRY, MAX_RUNNING_TASKS_SUBAGENT, type StartRecord, SUBTREE_STATUS_KEY } from "./protocol.ts";
 import { FakeChild } from "./test-child.ts";
@@ -231,7 +231,7 @@ test("a subagent at the cap spawns again once a task ended", async () => {
 // ── depth at call time ──
 
 test("a middle agent whose scenario lowers its depth to 0 keeps the tools, but subagent_spawn fails", async () => {
-  const s = await middleSession({ before: [announce("code-writer")] }, { scenario: (name) => ({ ...getScenario(name), subagentDepth: 0 }) });
+  const s = await middleSession({ before: [announce("code-writer")] }, { scenario: (name) => ({ ...getRole(name), maxDepth: 0 }) });
   s.faux.setResponses([call("subagent_spawn", { task: "one" }, "s1"), fauxAssistantMessage(fauxText("alone"))]);
   await s.session.prompt("go");
   assert.deepEqual(toolResults(s.session), [[DEPTH_ZERO_SUBAGENT_ERROR, true]]);

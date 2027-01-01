@@ -1,6 +1,6 @@
 # code-writer skills
 
-Skills loaded only for the `code-writer` scenario (`src/shared/scenarios/code-writer.ts`).
+Skills loaded only for the `code-writer` scenario (`src/shared/profiles/roles/code-writer.ts`).
 This is a **scenario folder**: sessions with another `--scenario` leave these skills out.
 
 ```

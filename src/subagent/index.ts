@@ -8,7 +8,7 @@ import { expandHome } from "../shared/worktree.ts";
 import { abortSession } from "../shared/abort.ts";
 import { SCENARIO_CHANNEL, type ScenarioSelected, SUBAGENT_SESSIONS_CHANNEL, type SubagentSession, type SubagentSessionsRequest } from "../shared/protocol.ts";
 import { newSessionId, PARENT_AGENT_ENV, PARENT_SESSION_ENV, parentLinkEnv } from "../shared/parent-link.ts";
-import { getScenario, scenarioNames, type Scenario } from "../shared/scenarios/index.ts";
+import { isRole, lookupProfile, roleNames, type Role, type Scenario } from "../shared/profiles/index.ts";
 import { isMiddleAgent, registerChild } from "./child.ts";
 import {
   type Depth,
@@ -173,8 +173,8 @@ export interface SubagentOptions {
   residentIdleMs?: number;
   /** Longest wait of a send for a starting, waking or stopping resident (default 30 s). */
   readyTimeoutMs?: number;
-  /** Looks up a scenario by name for its depth preset (tests inject; default: the registry). */
-  scenario?: (name: string) => Scenario;
+  /** Looks up a profile by name: a scenario's depth preset, a child's role (tests inject; default: the registry). */
+  scenario?: (name: string) => Scenario | Role;
   /** Writes one line to stderr (tests inject; default: console.error). */
   stderr?: (line: string) => void;
 }
@@ -428,10 +428,11 @@ function leaderSessionId(ctx: ExtensionContext): string {
 
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }], details: {} });
 
-function scenarioOf(name: string | undefined): Scenario | undefined {
+function scenarioOf(name: string | undefined): Role | undefined {
   if (name === undefined) return undefined;
   try {
-    return getScenario(name);
+    const profile = lookupProfile(name);
+    return isRole(profile) ? profile : undefined;
   } catch {
     return undefined;
   }
@@ -503,7 +504,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
   const now = options.now ?? (() => Date.now());
   const startChild = options.startChild ?? defaultStartChild;
   const stderr = options.stderr ?? ((line: string) => console.error(line));
-  const lookupScenario = options.scenario ?? getScenario;
+  const lookupScenario = options.scenario ?? lookupProfile;
 
   /**
    * This session's depth (design 2026-12-ember-wren), decided at session_start and changed by
@@ -522,7 +523,9 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
   const scenarioPreset = (name: string | undefined): number | undefined => {
     if (name === undefined) return undefined;
     try {
-      return lookupScenario(name).subagentDepth;
+      // A scenario's depth is the start value; a role (run at the top level for now) has none.
+      const profile = lookupScenario(name);
+      return isRole(profile) ? undefined : profile.depth;
     } catch {
       return undefined;
     }
@@ -1118,7 +1121,7 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
     }
   };
 
-  const names = scenarioNames();
+  const names = roleNames();
   const depthGuideline = `Every subagent you spawn gets your subagent depth − 1 (your current depth is in <${DEPTH_SECTION}>); a subagent at depth 0 cannot spawn subagents of its own.`;
   /** Fields of a spawn, task and resident alike. */
   const spawnFields = {

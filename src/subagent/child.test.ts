@@ -5,8 +5,8 @@ import { createCodemodeExtension, type ExtensionAPI } from "@earendil-works/pi-c
 import { makeSession } from "../tool-ref/test-harness.ts";
 import subagent from "./index.ts";
 import { SCENARIO_CHANNEL } from "../shared/protocol.ts";
-import { detailErrors } from "../shared/scenarios/detail.ts";
-import { getScenario } from "../shared/scenarios/index.ts";
+import { detailErrors } from "../shared/profiles/detail.ts";
+import { getRole } from "../shared/profiles/index.ts";
 import { RESIDENT_SECTION, residentSection } from "./child.ts";
 
 /** Records what an extension registers. `flags`: values as on the command line. */
@@ -106,7 +106,7 @@ test("send_to_leader: detail is checked against the scenario's schema and tagged
   const f = fakePi();
   subagent(f.pi, { child: true });
   f.announce(SCENARIO_CHANNEL, { name: "code-writer" });
-  const scenario = getScenario("code-writer");
+  const scenario = getRole("code-writer");
   const tool = f.tools.get("send_to_leader");
   assert.ok(detailErrors(scenario, {}).length > 0, "test premise: {} is not a valid code-writer detail");
   await assert.rejects(tool.execute("c1", { status: "ok", summary: "s", detail: {} }), /Invalid detail:[\s\S]*call send_to_leader again/);
@@ -170,7 +170,7 @@ test("resident send_to_leader question: kind question with a valid detail tagged
   subagent(f.pi, { child: true, env: RESIDENT });
   f.announce(SCENARIO_CHANNEL, { name: "code-writer" });
   const r = await f.tools.get("send_to_leader").execute("c1", { kind: "question", text: "which file?", detail: { filesChanged: ["a.ts"] } });
-  assert.deepEqual(r.details.body, { kind: "question", text: "which file?", detail: { filesChanged: ["a.ts"] }, detailKind: getScenario("code-writer").detailKind });
+  assert.deepEqual(r.details.body, { kind: "question", text: "which file?", detail: { filesChanged: ["a.ts"] }, detailKind: getRole("code-writer").detailKind });
   assert.equal(r.terminate, true);
 });
 
@@ -178,7 +178,7 @@ test("resident send_to_leader: an invalid detail throws so the model fixes it an
   const f = fakePi();
   subagent(f.pi, { child: true, env: RESIDENT });
   f.announce(SCENARIO_CHANNEL, { name: "code-writer" });
-  assert.ok(detailErrors(getScenario("code-writer"), {}).length > 0, "test premise: {} is not a valid code-writer detail");
+  assert.ok(detailErrors(getRole("code-writer"), {}).length > 0, "test premise: {} is not a valid code-writer detail");
   await assert.rejects(f.tools.get("send_to_leader").execute("c1", { kind: "reply", text: "t", detail: {} }), /Invalid detail:[\s\S]*call send_to_leader again/);
 });
 
@@ -186,7 +186,7 @@ test("resident section: ID, label and scenario from the environment and the scen
   const f = fakePi();
   subagent(f.pi, { child: true, env: { ...RESIDENT, PI_AGENT_SUBAGENT_LABEL: "auth-reviewer" } });
   f.announce(SCENARIO_CHANNEL, { name: "code-writer" });
-  const scenario = getScenario("code-writer");
+  const scenario = getRole("code-writer");
   const s = sectionAfterRun(f)!;
   assert.ok(s.startsWith("You are resident subagent a4 (auth-reviewer, scenario code-writer) working for a leader agent."), s);
   assert.ok(s.includes(`(${scenario.detailKind})`));
@@ -207,7 +207,7 @@ test("resident section: the protocol text", () => {
 });
 
 test("resident section: a missing label or scenario leaves no empty parentheses", () => {
-  const scenario = getScenario("code-writer");
+  const scenario = getRole("code-writer");
   const first = (who: Parameters<typeof residentSection>[0]) => residentSection(who).split("\n")[0]!;
   assert.match(first({ id: "a4", label: "auth-reviewer", scenario }), /^You are resident subagent a4 \(auth-reviewer, scenario code-writer\) working/);
   assert.match(first({ id: "a4", scenario }), /^You are resident subagent a4 \(scenario code-writer\) working/);

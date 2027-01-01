@@ -15,7 +15,7 @@ import {
   type SkillsAnnounced,
 } from "../shared/protocol.ts";
 import { decideMcpServers, mcpServerConfig, type McpEnv } from "../shared/mcp-servers.ts";
-import { getScenario, scenarioNames, type Scenario } from "../shared/scenarios/index.ts";
+import { lookupProfile, profileNames, type ProfileBase } from "../shared/profiles/index.ts";
 import {
   ALLOW_SETUP_CHANGE_CHANNEL,
   ALLOW_SETUP_CHANGE_DESCRIPTION,
@@ -65,7 +65,7 @@ function real(path: string): string {
  *   codemode's; hidden tools' rules too (with `codemode.mode: "only"` they are in codemode's
  *   description),
  * - tools: built-in tools are exactly the scenario's; tools from extensions stay,
- * - skills: other scenarios' skills (`skills/<other scenario>/`) are left out of the prompt.
+ * - skills: other profiles' skills (`skills/<other profile>/`) are left out of the prompt.
  *   External skills (not from this package, e.g. ~/.agents/skills or other pi packages) are left
  *   out unless the scenario includes them (`externalSkills.include`); included ones are added
  *   (after pi's, in include order) when installed and not already there, e.g. turned off in
@@ -127,7 +127,8 @@ export default function scenarioProfile(
   /** A startup error in the TUI, printed on shutdown (the TUI would paint over it now). */
   let startupError: string | undefined;
 
-  let scenario: Scenario | undefined;
+  /** The profile `--scenario` names (a scenario, or for now a role a leader started as a child). */
+  let scenario: ProfileBase | undefined;
   const root = real(skillsDir);
   /** Skill folder -> kept, for the current rules (cleared when they change). */
   const kept = new Map<string, boolean>();
@@ -154,7 +155,7 @@ export default function scenarioProfile(
 
   const rules = (): SkillRules => ({
     skillsDir: root,
-    ...(scenario && { scenario: { name: scenario.name, known: scenarioNames(), include: includedNames } }),
+    ...(scenario && { scenario: { name: scenario.name, known: profileNames(), include: includedNames } }),
     ...(projectInclude && { project: new Set(projectInclude) }),
   });
 
@@ -192,7 +193,7 @@ export default function scenarioProfile(
   };
 
   /** Register the scenario's MCP servers that apply here; warn about missing programs, never fail. */
-  const registerMcpServers = (s: Scenario, ctx: Pick<ExtensionContext, "cwd" | "hasUI" | "ui">) => {
+  const registerMcpServers = (s: ProfileBase, ctx: Pick<ExtensionContext, "cwd" | "hasUI" | "ui">) => {
     if (!s.mcpServers?.length) return;
     const warn = (message: string) => {
       if (ctx.hasUI) ctx.ui.notify(message, "warning");
@@ -265,7 +266,7 @@ export default function scenarioProfile(
       return;
     }
     try {
-      scenario = getScenario(name);
+      scenario = lookupProfile(name);
     } catch (err) {
       fail((err as Error).message);
       return;

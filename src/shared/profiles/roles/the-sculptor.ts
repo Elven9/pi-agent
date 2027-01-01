@@ -1,7 +1,7 @@
 import { Type } from "typebox";
-import systemPrompt from "./prompts/the-sculptor.md";
-import rules from "./rules/the-sculptor.md";
-import { defineScenario } from "./types.ts";
+import systemPrompt from "../prompts/the-sculptor.md";
+import rules from "../rules/the-sculptor.md";
+import { defineRole } from "../types.ts";
 
 const Option = Type.Object(
   {
@@ -24,13 +24,14 @@ const Decision = Type.Object(
 );
 
 /** Designs and refines solutions with the user in any area; reads and inspects, never writes code. */
-export const theSculptor = defineScenario({
+export const theSculptor = defineRole({
   name: "the-sculptor",
+  description: "Frames a design problem, weighs options against the facts and recommends one; writes design records only where told.",
   detailKind: "the-sculptor/v2",
   systemPrompt,
-  // write is for design records only; no edit, the scenario does not change code.
-  // ask_user: the user answers design questions in a dialog (opt-in extension tool).
-  tools: ["codemode", "read", "bash", "write", "ask_user"],
+  // write is for design records only; no edit, the role does not change code. No ask_user: a
+  // role has no user to ask.
+  tools: ["codemode", "read", "bash", "write"],
   rules,
   detailSchema: Type.Object(
     {
