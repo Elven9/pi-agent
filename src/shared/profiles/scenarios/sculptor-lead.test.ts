@@ -46,7 +46,7 @@ test("sculptor-lead creates goals and plans and changes state only through the s
   const p = sculptorLead.systemPrompt;
   assert.match(p, /Orient with `project_state`/);
   assert.match(p, /Start a goal with `goal_create` and each per-repo design with `plan_create`/);
-  assert.match(p, /Change milestones, statuses, decisions and a goal's repo rows with `project_update`\./);
+  assert.match(p, /Change milestones, statuses, decisions and a goal's repo rows with `project_update`; put\s+several changes in one call \(`updates\[\]`, one commit\)\./);
   assert.match(p, /check drift\s+with `project_check` and repair the mechanical part with `project_fix`/);
   assert.match(p, /commit your hand-written text \(Decisions prose, design bodies\) yourself/);
   assert.match(p, /when a design is `ready` \(set when the user says so\), tell\s+the user to run `code-lead` on it/);

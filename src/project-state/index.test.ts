@@ -243,6 +243,85 @@ test("project_update on a goal: milestone status, a decision under ## Decisions 
   await assert.rejects(s.call(TOOL.update, { target: { goal: "2027-01-g", milestone: "m9" }, status: "done" }), /has no milestone m9/);
 });
 
+const PLAN = "core/2027-01-a";
+const commitCount = (dir: string) => Number(git(dir, "rev-list", "--count", "HEAD"));
+
+test("project_update with updates applies module and design transitions in one commit, listing each item before the trailer", async () => {
+  const { dir, s } = await project();
+  const before = commitCount(dir);
+  const out = await s.call(TOOL.update, {
+    updates: [
+      { target: { plan: PLAN, module: "m" }, status: "implemented" },
+      { target: { plan: PLAN }, status: "implemented" },
+    ],
+  });
+  assert.equal(commitCount(dir), before + 1);
+  assert.deepEqual(lastCommit(dir), {
+    files: [GOAL, DESIGN, MODULE, "plans/README.md", "plans/core/README.md"].sort(),
+    message: "docs(2027-01-a): 2 state updates\n\n- module m: implementing → implemented\n- design: implementing → implemented\n\nAgent: pi sess-1",
+  });
+  assert.match(text(out), /^module m: implementing → implemented\ndesign: implementing → implemented\nCommitted [0-9a-f]{12} "docs\(2027-01-a\): 2 state updates":/);
+  assert.equal(out.details.commit, git(dir, "rev-parse", "HEAD"));
+  assert.deepEqual(out.details.items.map((i: { line: string }) => i.line), ["module m: implementing → implemented", "design: implementing → implemented"]);
+});
+
+test("project_update with updates validates each item against the state the items before it left", async () => {
+  const { dir, s } = await project();
+  await s.call(TOOL.update, {
+    updates: [
+      { target: { plan: PLAN, module: "m" }, status: "blocked" },
+      { target: { plan: PLAN, module: "m" }, status: "implementing" },
+      { target: { plan: PLAN, module: "m" }, status: "implemented" },
+    ],
+  });
+  const mod = await readFile(join(dir, MODULE), "utf8");
+  assert.match(mod, /status: implemented/);
+  assert.doesNotMatch(mod, /blocked_from/);
+  assert.match(lastCommit(dir).message, /^docs\(2027-01-a\): 3 state updates\n\n- module m: implementing → blocked\n- module m: blocked → implementing\n- module m: implementing → implemented\n\nAgent: pi sess-1$/);
+});
+
+test("project_update with updates is all or nothing: a failing item names its index and leaves every file and the history untouched", async () => {
+  const { dir, s } = await project();
+  const head = git(dir, "rev-parse", "HEAD");
+  const files = await Promise.all([GOAL, DESIGN, MODULE].map((p) => readFile(join(dir, p), "utf8")));
+  await assert.rejects(
+    s.call(TOOL.update, {
+      updates: [
+        { target: { goal: "2027-01-g", milestone: "m1" }, status: "done" },
+        { target: { plan: PLAN }, status: "implemented" },
+        { target: { plan: PLAN, module: "m" }, status: "implemented" },
+      ],
+    }),
+    /updates\[1\] \(design core\/2027-01-a\): the design can't be implemented: modules are not implemented or dropped/,
+  );
+  assert.deepEqual(await Promise.all([GOAL, DESIGN, MODULE].map((p) => readFile(join(dir, p), "utf8"))), files);
+  assert.equal(git(dir, "rev-parse", "HEAD"), head);
+  assert.equal(git(dir, "status", "--porcelain"), "");
+});
+
+test("project_update refuses the single form and updates together", async () => {
+  const { s } = await project();
+  await assert.rejects(
+    s.call(TOOL.update, { target: { goal: "2027-01-g" }, status: "done", updates: [{ target: { plan: PLAN, module: "m" }, status: "implemented" }] }),
+    /give either updates or the single form \(target, status, decision, repo\), not both/,
+  );
+});
+
+test("project_update with updates across a goal and a plan commits chore(project), each line naming its scope", async () => {
+  const { dir, s } = await project();
+  await s.call(TOOL.update, {
+    updates: [
+      { target: { goal: "2027-01-g", milestone: "m1" }, status: "done" },
+      { target: { plan: PLAN, module: "m" }, status: "implemented" },
+    ],
+  });
+  assert.equal(
+    lastCommit(dir).message,
+    "chore(project): 2 state updates\n\n- 2027-01-g milestone m1: active → done\n- 2027-01-a module m: implementing → implemented\n\nAgent: pi sess-1",
+  );
+  assert.deepEqual(lastCommit(dir).files, [GOAL, "goals/README.md", DESIGN, MODULE, "plans/core/README.md"].sort());
+});
+
 test("write tools refuse a project folder that is not in git", async () => {
   const { s } = await project({ git: false });
   await assert.rejects(s.call(TOOL.update, { target: { goal: "2027-01-g" }, status: "done" }), /is not in a git repository/);

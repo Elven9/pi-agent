@@ -12,7 +12,7 @@ folder to be in a git repository, because they commit each change.
 | `project_state` | `goal?`, `repo?` | goals (status, milestones, repo rows), plans per repo (status, branch, modules with role), repos (cloned, branch, ahead/behind, dirty) |
 | `project_check` | – | drift findings grouped by kind, fixable ones marked; changes nothing |
 | `project_fix` | – | fixes the fixable findings (merged plan branch → design and open modules `implemented`; generated blocks and index files regenerated); commits `chore(project): fix drift` |
-| `project_update` | `target`, `status?`, `decision?`, `repo?` | one validated state change; regenerates the blocks; commits `goal(<slug>): …` or `docs(<codename>): …` |
+| `project_update` | `target`, `status?`, `decision?`, `repo?`, or `updates[]` of those | validated state changes, one or a batch in one call; regenerates the blocks; one commit `goal(<slug>): …`, `docs(<codename>): …` or `chore(project): <n> state updates` |
 | `goal_create` | `slug`, `title`, `goal`, `done_when[]`, `repos?` | `goals/<YYYY-MM>-<slug>/GOAL.md` from the template, index row; commits |
 | `plan_create` | `repo`, `title`, `goal?`, `codename?`, `based_on?`, `modules[]` | `plans/<repo>/<codename>/design.md` and `plan/<module>.md` skeletons (status `draft`); commits |
 | `project_repo_add` | `remote`, `name?`, `branch?`, `path?` | `/project add` as a tool; commits `chore(project): add repo <name>` |
@@ -36,6 +36,18 @@ how it was seen:
 
 ### project_update
 
+- One change: `target` with `status`, `decision` and/or `repo`. Several changes: `updates`, a
+  list (1–50) of `{target, status?, decision?, repo?}`, instead of those fields (both is an
+  error). Put every change you have now in one call: it makes one commit.
+- The items apply in order, each checked against the state the items before it left:
+  `[module implementing, module implemented]` works, and so does a design `implemented` after its
+  modules in the same call. All or nothing: when an item fails nothing is written and the error
+  names it (`updates[<index>]`).
+- Commit subject: one item as before (`docs(<codename>): module m implemented`); several items in
+  one goal or plan `goal(<slug>): <n> state updates` / `docs(<codename>): <n> state updates`;
+  several scopes `chore(project): <n> state updates`. The body lists each item (`- module m:
+  ready → implementing`; with several scopes prefixed by the slug or codename), the `Agent:`
+  trailer stays last.
 - `target`: `{goal}`, `{goal, milestone}`, `{plan: "<repo>/<codename>"}` or `{plan, module}`.
 - `status` follows the status lists: plan `draft → ready → implementing → implemented`, `blocked`
   and back, `dropped`; milestone `planned → active → done`, `dropped`; goal `active → done |

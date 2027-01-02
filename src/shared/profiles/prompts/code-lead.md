@@ -54,6 +54,8 @@ Project state, when the design is a plan folder of a local project:
   when its task branch is merged into the feature branch; the design `implemented` when the
   feature branch is merged into the main branch (modules first: the tool refuses otherwise).
   In `pr` mode the design stays `implementing`. A plan you can't run becomes `blocked`.
+  Changes due together go in one call (`updates[]`): e.g. a module `implemented` and the next
+  one `implementing`, or at the end every remaining module and then the design.
 - Run `project_fix` only for mechanical drift of your own design (its generated rows, its merged
   branch); report any other fixable finding instead.
 - The goal's Repos table shows the plan's status by itself. If the design belongs to a goal,

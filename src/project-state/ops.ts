@@ -48,6 +48,8 @@ export interface WriteResult {
   message: string;
   /** What was done, one line each. */
   summary: string[];
+  /** Commit body lines (before the Agent trailer); none for a subject-only commit. */
+  body?: string[];
 }
 
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -256,9 +258,47 @@ function planOf(state: ProjectState, ref: string): PlanItem {
   return plan;
 }
 
-/** One validated state change (see the plan: project_update). Writes the files and regenerates the blocks. */
-export async function updateState(project: Project, req: UpdateRequest): Promise<WriteResult> {
+/** At most this many items in one project_update call. */
+export const MAX_UPDATES = 50;
+
+/** The tool's parameters: one change (target, status?, decision?, repo?) or a batch (updates). */
+export interface UpdateParams extends Partial<UpdateRequest> {
+  updates?: UpdateRequest[];
+}
+
+/** One applied item of a batch. */
+export interface UpdateItem {
+  /** Its index in updates (0 for the single form). */
+  index: number;
+  target: UpdateTarget;
+  /** The commit scope: goal(<slug>) or docs(<codename>). */
+  scope: { kind: "goal" | "docs"; name: string };
+  /** What changed, e.g. "module m: ready → implementing". */
+  line: string;
+  /** The single-item commit subject's part, e.g. "module m implementing". */
+  subject: string;
+}
+
+export interface UpdateResult extends WriteResult {
+  items: UpdateItem[];
+}
+
+/** A file the batch changes: its final front matter is the item's data; bodies edit the body in order. */
+interface Pending {
+  file: StateFile<unknown>;
+  bodies: Array<(body: string) => string>;
+}
+
+const touch = (pending: Map<string, Pending>, file: StateFile<unknown>, body?: (b: string) => string) => {
+  const entry = pending.get(file.path) ?? { file, bodies: [] };
+  pending.set(file.path, entry);
+  if (body) entry.bodies.push(body);
+};
+
+/** The request's shape, before looking at the state. */
+function checkRequest(req: UpdateRequest): void {
   const { target } = req;
+  if (target === undefined || target === null || typeof target !== "object") throw new Error("target is missing");
   if ((target.goal === undefined) === (target.plan === undefined)) throw new Error("target needs exactly one of goal or plan");
   if (target.milestone !== undefined && target.goal === undefined) throw new Error("target.milestone goes with target.goal");
   if (target.module !== undefined && target.plan === undefined) throw new Error("target.module goes with target.plan");
@@ -266,12 +306,31 @@ export async function updateState(project: Project, req: UpdateRequest): Promise
   if (target.plan !== undefined && (req.decision !== undefined || req.repo !== undefined)) {
     throw new Error("decision and repo change a goal: use target {goal}");
   }
+  if (target.plan !== undefined && req.status === undefined) throw new Error("a plan target needs status");
   if (req.decision !== undefined && req.decision.trim() === "") throw new Error("decision is empty");
-  const state = await loadProjectState(project.dir, project.repos);
-  const paths: string[] = [];
-  const summary: string[] = [];
-  let message: string;
+}
 
+/** The batch of the params: the single form is a batch of one; both forms, or neither, is an error. */
+function batchOf(params: UpdateParams): { reqs: UpdateRequest[]; indexed: boolean } {
+  const single = params.target !== undefined || params.status !== undefined || params.decision !== undefined || params.repo !== undefined;
+  if (params.updates !== undefined) {
+    if (single) throw new Error("give either updates or the single form (target, status, decision, repo), not both");
+    if (!Array.isArray(params.updates) || params.updates.length === 0) throw new Error("updates needs at least one item");
+    if (params.updates.length > MAX_UPDATES) throw new Error(`updates takes at most ${MAX_UPDATES} items, got ${params.updates.length}`);
+    return { reqs: params.updates, indexed: true };
+  }
+  if (params.target === undefined) throw new Error("give target (one change) or updates (several changes)");
+  const { target, status, decision, repo } = params;
+  return { reqs: [{ target, ...(status !== undefined && { status }), ...(decision !== undefined && { decision }), ...(repo !== undefined && { repo }) }], indexed: false };
+}
+
+/**
+ * Applies one request to the in-memory state (the items before it already applied): validates it,
+ * changes the items' data and records the files to write. Throws the reason when it is invalid.
+ */
+function applyUpdate(project: Project, state: ProjectState, req: UpdateRequest, pending: Map<string, Pending>): Omit<UpdateItem, "index" | "target"> {
+  const { target } = req;
+  const parts: Array<{ subject: string; line: string }> = [];
   if (target.goal !== undefined) {
     const goal = findGoal(state, target.goal);
     const data: GoalData = structuredClone(dataOf(goal));
@@ -281,8 +340,8 @@ export async function updateState(project: Project, req: UpdateRequest): Promise
         if (!m) throw new Error(`Goal ${goal.slug} has no milestone ${target.milestone} (milestones: ${data.milestones.map((x) => x.id).join(", ") || "none"})`);
         const error = checkTransition("milestone", m.status, req.status);
         if (error) throw new Error(`milestone ${m.id}: ${error}`);
+        parts.push({ subject: `milestone ${m.id} ${req.status}`, line: `milestone ${m.id}: ${m.status} → ${req.status}` });
         m.status = req.status as typeof m.status;
-        summary.push(`milestone ${m.id} ${req.status}`);
       } else {
         const error = checkTransition("goal", data.status, req.status);
         if (error) throw new Error(`goal ${goal.slug}: ${error}`);
@@ -290,8 +349,8 @@ export async function updateState(project: Project, req: UpdateRequest): Promise
           const open = data.milestones.filter((m) => !["done", "dropped"].includes(m.status));
           if (open.length) throw new Error(`goal ${goal.slug} can't be done: milestones are not done or dropped: ${open.map((m) => `${m.id} (${m.status})`).join(", ")} (set them first)`);
         }
+        parts.push({ subject: `goal ${req.status}`, line: `goal: ${data.status} → ${req.status}` });
         data.status = req.status as GoalData["status"];
-        summary.push(`goal ${req.status}`);
       }
     }
     if (req.repo !== undefined) {
@@ -305,53 +364,106 @@ export async function updateState(project: Project, req: UpdateRequest): Promise
         const pd = dataOf(p);
         if (pd.goal !== undefined && pd.goal !== goal.slug) throw new Error(`plan ${name}/${plan} belongs to goal ${pd.goal}, not ${goal.slug}`);
         if (pd.goal === undefined) {
-          await writeFrontMatter(project.dir, p, { ...pd, goal: goal.slug });
-          paths.push(p.path);
+          p.data = { ...pd, goal: goal.slug };
+          touch(pending, p);
         }
       }
       const entry = data.repos.find((e) => e.name === name && (plan === undefined || e.plan === undefined || e.plan === plan)) ?? data.repos.find((e) => e.name === name);
       if (entry) {
         if (need !== undefined) entry.need = need;
         if (plan !== undefined) entry.plan = plan;
-        summary.push(`repo ${name} updated`);
+        parts.push({ subject: `repo ${name} updated`, line: `repo ${name} updated` });
       } else {
         if (need === undefined || need.trim() === "") throw new Error(`repo ${name} is new in goal ${goal.slug}: give its need`);
         data.repos.push({ name, need, ...(plan !== undefined && { plan }) });
-        summary.push(`repo ${name} added`);
+        parts.push({ subject: `repo ${name} added`, line: `repo ${name} added` });
       }
     }
-    if (req.decision !== undefined) summary.push("decision added");
-    await writeFrontMatter(project.dir, goal, data, req.decision !== undefined ? (b) => appendDecision(b, req.decision!) : undefined);
-    paths.unshift(goal.path);
-    message = `goal(${goal.slug}): ${summary.join(", ")}`;
-  } else {
-    const plan = planOf(state, target.plan!);
-    const to = req.status! as PlanStatus;
-    if (target.module !== undefined) {
-      const mod = plan.modules.find((m) => m.name === target.module);
-      if (!mod) throw new Error(`Plan ${plan.repo}/${plan.codename} has no module ${target.module} (modules: ${plan.modules.map((m) => m.name).join(", ") || "none"})`);
-      const next = transitionPlan<ModuleData>(dataOf(mod), to);
-      if ("error" in next) throw new Error(`module ${mod.name}: ${next.error}`);
-      await writeFrontMatter(project.dir, mod, next.data);
-      paths.push(mod.path);
-      summary.push(`module ${mod.name} ${to}`);
-    } else {
-      const data = dataOf(plan);
-      if (to === "implemented") {
-        const open = plan.modules.filter((m) => !m.data || !done(m.data.status));
-        if (open.length) throw new Error(`the design can't be implemented: modules are not implemented or dropped: ${open.map((m) => `${m.name} (${status(m)})`).join(", ")} (set the modules first)`);
-      }
-      const next = transitionPlan<DesignData>(data, to);
-      if ("error" in next) throw new Error(`design: ${next.error}`);
-      await writeFrontMatter(project.dir, plan, next.data);
-      paths.push(plan.path);
-      summary.push(`design ${to}`);
-    }
-    message = `docs(${plan.codename}): ${summary.join(", ")}`;
+    if (req.decision !== undefined) parts.push({ subject: "decision added", line: `decision: ${oneLine(req.decision)}` });
+    goal.data = data;
+    touch(pending, goal, req.decision !== undefined ? (b) => appendDecision(b, req.decision!) : undefined);
+    return { scope: { kind: "goal", name: goal.slug }, subject: parts.map((x) => x.subject).join(", "), line: parts.map((x) => x.line).join(", ") };
   }
-  for (const path of await writeIndexes(await loadProjectState(project.dir, project.repos))) if (!paths.includes(path)) paths.push(path);
-  return { paths, message, summary };
+  const plan = planOf(state, target.plan!);
+  const to = req.status! as PlanStatus;
+  if (target.module !== undefined) {
+    const mod = plan.modules.find((m) => m.name === target.module);
+    if (!mod) throw new Error(`Plan ${plan.repo}/${plan.codename} has no module ${target.module} (modules: ${plan.modules.map((m) => m.name).join(", ") || "none"})`);
+    const from = dataOf(mod).status;
+    const next = transitionPlan<ModuleData>(dataOf(mod), to);
+    if ("error" in next) throw new Error(`module ${mod.name}: ${next.error}`);
+    mod.data = next.data;
+    touch(pending, mod);
+    return { scope: { kind: "docs", name: plan.codename }, subject: `module ${mod.name} ${to}`, line: `module ${mod.name}: ${from} → ${to}` };
+  }
+  const data = dataOf(plan);
+  if (to === "implemented") {
+    const open = plan.modules.filter((m) => !m.data || !done(m.data.status));
+    if (open.length) throw new Error(`the design can't be implemented: modules are not implemented or dropped: ${open.map((m) => `${m.name} (${status(m)})`).join(", ")} (set the modules first)`);
+  }
+  const next = transitionPlan<DesignData>(data, to);
+  if ("error" in next) throw new Error(`design: ${next.error}`);
+  plan.data = next.data;
+  touch(pending, plan);
+  return { scope: { kind: "docs", name: plan.codename }, subject: `design ${to}`, line: `design: ${data.status} → ${to}` };
 }
+
+const oneLine = (s: string) => s.trim().replace(/\s*\n\s*/g, " ");
+
+/**
+ * Validated state changes (see the plan: project_update), one or a batch. The items apply in order
+ * to an in-memory copy of the state, each validated against the state the items before it left;
+ * when any item fails nothing is written and the error names it (updates[<index>]). Then every
+ * touched file is written once, the generated blocks and indexes are regenerated once, and the
+ * result carries one commit subject and, for several items, a body line per item.
+ */
+export async function updateState(project: Project, params: UpdateParams): Promise<UpdateResult> {
+  const { reqs, indexed } = batchOf(params);
+  const state = await loadProjectState(project.dir, project.repos);
+  const pending = new Map<string, Pending>();
+  const items: UpdateItem[] = [];
+  for (const [index, req] of reqs.entries()) {
+    try {
+      checkRequest(req);
+      items.push({ index, target: req.target, ...applyUpdate(project, state, req, pending) });
+    } catch (err) {
+      if (!indexed) throw err;
+      throw new Error(`updates[${index}] (${describeTarget(req?.target)}): ${(err as Error).message}; nothing was written`);
+    }
+  }
+  // Render every file before writing any: a file that can't be rendered writes nothing.
+  const texts: Array<[string, string]> = [];
+  for (const [path, { file, bodies }] of pending) {
+    let text = setFrontMatter(await readFile(join(project.dir, path), "utf8"), file.data as Record<string, unknown>);
+    if (bodies.length) {
+      const rest = parseFrontMatter(text).body;
+      text = text.slice(0, text.length - rest.length) + bodies.reduce((b, f) => f(b), rest);
+    }
+    texts.push([path, text]);
+  }
+  for (const [path, text] of texts) await writeFile(join(project.dir, path), text);
+  const paths = texts.map(([path]) => path);
+  for (const path of await writeIndexes(await loadProjectState(project.dir, project.repos))) if (!paths.includes(path)) paths.push(path);
+
+  const scopes = new Set(items.map((i) => `${i.scope.kind}(${i.scope.name})`));
+  const many = scopes.size > 1;
+  const lines = items.map((i) => (many ? `${i.scope.name} ${i.line}` : i.line));
+  const first = items[0]!;
+  const message =
+    items.length === 1
+      ? `${first.scope.kind}(${first.scope.name}): ${first.subject}`
+      : `${many ? "chore(project)" : [...scopes][0]}: ${items.length} state updates`;
+  return { paths, message, summary: lines, items, ...(items.length > 1 && { body: lines.map((l) => `- ${l}`) }) };
+}
+
+const describeTarget = (t: UpdateTarget | undefined) =>
+  !t || typeof t !== "object"
+    ? "no target"
+    : t.goal !== undefined
+      ? `goal ${t.goal}${t.milestone !== undefined ? ` milestone ${t.milestone}` : ""}`
+      : t.plan !== undefined
+        ? `${t.module !== undefined ? `module ${t.module} of ` : "design "}${t.plan}`
+        : "bad target";
 
 // ---------------------------------------------------------------------------------------------
 // goal_create
