@@ -26,6 +26,10 @@ test("debugger is registered", () => {
   assert.equal(debuggerRole.maxDepth, undefined);
 });
 
+test("debugger turns off worktree_add and worktree_remove; the other worktree tools stay", () => {
+  assert.deepEqual(debuggerRole.disabledTools, ["worktree_add", "worktree_remove"]);
+});
+
 test("debugger may spawn only debugger roles", () => {
   assert.deepEqual(debuggerRole.roles, ["debugger"]);
 });

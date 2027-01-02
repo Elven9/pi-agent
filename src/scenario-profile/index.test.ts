@@ -29,6 +29,8 @@ interface FakeOptions {
   registry?: Registry;
   /** Process environment; default {} (top level), SUBAGENT for a subagent. */
   env?: NodeJS.ProcessEnv;
+  /** Extension tools registered (and active) besides my_tool. */
+  extTools?: string[];
 }
 
 function fakePi(flags: Record<string, string | undefined>, externalRoots: string[] = [], globalRules = "", skillsDir = SKILLS, o: FakeOptions = {}) {
@@ -37,7 +39,7 @@ function fakePi(flags: Record<string, string | undefined>, externalRoots: string
   const handlers = new Map<string, (event: any, ctx: any) => any>();
   const listeners = new Map<string, Array<(data: unknown) => void>>();
   const entries: Array<{ customType: string; data: unknown }> = [];
-  let active = ["read", "bash", "edit", "write", "my_tool"];
+  let active = ["read", "bash", "edit", "write", "my_tool", ...(o.extTools ?? [])];
   let shutdown = false;
   const announced: unknown[] = [];
   /** Descriptions from the last SKILLS_CHANNEL announcement (kept out of `announced`). */
@@ -67,7 +69,7 @@ function fakePi(flags: Record<string, string | undefined>, externalRoots: string
     getFlag: (name: string) => flags[name],
     on: (event: string, handler: (event: any, ctx: any) => any) => void handlers.set(event, handler),
     getActiveTools: () => active,
-    getAllTools: () => [...["read", "bash", "edit", "write", "grep"].map(builtin), fromExt("my_tool")],
+    getAllTools: () => [...["read", "bash", "edit", "write", "grep"].map(builtin), ...["my_tool", ...(o.extTools ?? [])].map(fromExt)],
     setActiveTools: (names: string[]) => void (active = names),
     appendEntry: (customType: string, data: unknown) => void entries.push({ customType, data }),
     registerMcpServer: (name: string, config: unknown) => {
@@ -94,6 +96,8 @@ function fakePi(flags: Record<string, string | undefined>, externalRoots: string
     get active() {
       return active;
     },
+    /** Another extension turning tools on (e.g. in its own, later session_start). */
+    activate: (names: string[]) => void (active = [...active, ...names.filter((n) => !active.includes(n))]),
     get shutdown() {
       return shutdown;
     },
@@ -399,6 +403,35 @@ test("scenarioActiveTools: built-ins are the scenario's, extension tools stay", 
     "read",
     "my_ext_tool",
   ]);
+});
+
+test("scenarioActiveTools: disabled extension tools are left out; unknown disabled names are ignored", () => {
+  const all = [builtin("read"), fromExt("worktree_add"), fromExt("worktree_list")];
+  assert.deepEqual(scenarioActiveTools(["read"], ["read", "worktree_add", "worktree_list"], all, ["worktree_add", "not_loaded"]), [
+    "read",
+    "worktree_list",
+  ]);
+});
+
+test("debugger: disabledTools are off at session start and stay off when an extension turns them on later", () => {
+  const WT = ["worktree_add", "worktree_enter", "worktree_remove", "worktree_list", "worktree_exit"];
+  const pi = fakePi({ role: "debugger" }, [], "", SKILLS, { env: SUBAGENT, extTools: WT });
+  pi.emit("session_start");
+  const kept = ["worktree_enter", "worktree_list", "worktree_exit"];
+  assert.deepEqual(pi.active, [...getRole("debugger").tools, "my_tool", ...kept]);
+  // A later extension's session_start (or a reload) activates them again.
+  pi.activate(["worktree_add", "worktree_remove"]);
+  const options = promptOptions();
+  pi.emit("before_agent_start", { systemPromptOptions: options });
+  assert.deepEqual(pi.active, [...getRole("debugger").tools, "my_tool", ...kept]);
+});
+
+test("a profile without disabledTools keeps every extension tool", () => {
+  const WT = ["worktree_add", "worktree_remove"];
+  const pi = fakePi({ role: "code-writer" }, [], "", SKILLS, { env: SUBAGENT, extTools: WT });
+  pi.emit("session_start");
+  pi.emit("before_agent_start", { systemPromptOptions: promptOptions() });
+  assert.deepEqual(pi.active, [...getRole("code-writer").tools, "my_tool", ...WT]);
 });
 
 test("keepSkill drops only other scenarios' folders under the skills dir", () => {

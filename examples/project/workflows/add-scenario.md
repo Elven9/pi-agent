@@ -7,7 +7,8 @@ spawned by a leader, and reports a checked `detail`.
    definition may import it.
 2. For a scenario, create `src/shared/profiles/scenarios/<name>.ts` with `defineScenario({ ... })`:
    `name`, `systemPrompt` (`import systemPrompt from "../prompts/<name>.md"`), `tools`, and
-   optional `roles` it may spawn and start `depth`. For a role, create
+   optional `roles` it may spawn, start `depth` and `disabledTools` (extension tools to turn off,
+   e.g. `worktree_add`). For a role, create
    `src/shared/profiles/roles/<name>.ts` with `defineRole({ ... })` instead, adding a one-line
    `description`, `detailKind` (`<name>/v1`) and a TypeBox object `detailSchema`.
    Register it in `src/shared/profiles/index.ts` (the `SCENARIOS` or `ROLES` list).

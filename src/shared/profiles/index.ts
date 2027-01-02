@@ -18,8 +18,9 @@ const known = (names: readonly string[]) => (names.length ? names.join(", ") : "
 /**
  * Checks the registry as a whole (each profile is checked by defineScenario/defineRole): names
  * unique across scenarios and roles (`skills/<name>/` is one folder per profile), every `roles`
- * entry a registered role (a scenario name there is an error too) and no role with roles to spawn
- * and `maxDepth: 0` (it could never spawn them). Throws on the first problem.
+ * entry a registered role (a scenario name there is an error too), no role with roles to spawn
+ * and `maxDepth: 0` (it could never spawn them) and no `disabledTools` name also in `tools`.
+ * Throws on the first problem.
  */
 export function checkRegistry(scenarios: readonly Scenario[], roles: readonly Role[]): void {
   const seen = new Set<string>();
@@ -38,6 +39,10 @@ export function checkRegistry(scenarios: readonly Scenario[], roles: readonly Ro
       const hint = scenarioNames.has(r) ? ` (${r} is a scenario)` : "";
       throw new Error(`Profile "${p.name}": roles lists unknown role "${r}"${hint}`);
     }
+  }
+  for (const p of [...scenarios, ...roles]) {
+    const both = (p.disabledTools ?? []).find((t) => p.tools.includes(t));
+    if (both !== undefined) throw new Error(`Profile "${p.name}": "${both}" is in both tools and disabledTools`);
   }
   for (const r of roles) {
     if (r.maxDepth === 0 && (r.roles?.length ?? 0) > 0) {

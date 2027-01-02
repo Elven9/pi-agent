@@ -28,9 +28,17 @@ export interface ProfileBase {
   /**
    * Tools to enable: built-in pi tools (exactly these; the others are turned off) and opt-in
    * extension tools, which their extension registers inactive (e.g. `ask_user`). Other
-   * extension tools stay active either way.
+   * extension tools stay active unless listed in `disabledTools`.
    */
   tools: string[];
+  /**
+   * Extension tools to turn off for this profile (e.g. `worktree_add`): removed from the active
+   * set at session start and again before every agent run, so they stay off even when their
+   * extension activates or registers them later. Names must not also be in `tools`
+   * (checkRegistry); names no loaded extension registers are ignored. Built-in tools are
+   * decided by `tools` alone.
+   */
+  disabledTools?: readonly string[];
   /**
    * Short, always-on rules for this profile, as Markdown, imported from `rules/<name>.md`. They
    * open the `<rules>` section as is (before the extension tools' guidelines, which are `- `

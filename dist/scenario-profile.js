@@ -220,6 +220,8 @@ var debuggerRole = defineRole({
   systemPrompt: debugger_default,
   // No edit or write: the role does not change code. bash is for inspecting (logs, tests, git).
   tools: ["codemode", "read", "bash"],
+  // It inspects worktrees (list, enter, exit) but never creates or removes them.
+  disabledTools: ["worktree_add", "worktree_remove"],
   // Long read-only scans run in background debugger tasks, when its depth allows spawning.
   roles: ["debugger"],
   detailSchema: Type2.Object(
@@ -351,6 +353,10 @@ function checkRegistry(scenarios, roles) {
       throw new Error(`Profile "${p.name}": roles lists unknown role "${r}"${hint}`);
     }
   }
+  for (const p of [...scenarios, ...roles]) {
+    const both = (p.disabledTools ?? []).find((t) => p.tools.includes(t));
+    if (both !== void 0) throw new Error(`Profile "${p.name}": "${both}" is in both tools and disabledTools`);
+  }
   for (const r of roles) {
     if (r.maxDepth === 0 && (r.roles?.length ?? 0) > 0) {
       throw new Error(`Profile "${r.name}": maxDepth 0 with roles to spawn (it could never spawn them)`);
@@ -445,10 +451,14 @@ var BUILTIN_RULES_KEPT = /* @__PURE__ */ new Set(["codemode"]);
 function isBuiltinTool(tool) {
   return tool.sourceInfo.path.startsWith(BUILTIN_PREFIX);
 }
-function scenarioActiveTools(scenarioTools, active, all) {
+function scenarioActiveTools(scenarioTools, active, all, disabled = []) {
   const builtin = new Set(all.filter(isBuiltinTool).map((t) => t.name));
-  const fromExtensions = active.filter((name) => !builtin.has(name) && !scenarioTools.includes(name));
+  const fromExtensions = active.filter((name) => !builtin.has(name) && !scenarioTools.includes(name) && !disabled.includes(name));
   return [...scenarioTools, ...fromExtensions];
+}
+function withoutDisabled(active, disabled = []) {
+  const next = active.filter((name) => !disabled.includes(name));
+  return next.length === active.length ? void 0 : next;
 }
 function scenarioRules(scenarioOwn, active, all, toolGuidelines, promptGuidelines, hiddenTools = []) {
   const skip = /* @__PURE__ */ new Set([...all.filter((t) => isBuiltinTool(t) && !BUILTIN_RULES_KEPT.has(t.name)).map((t) => t.name), ...hiddenTools]);
@@ -691,7 +701,7 @@ function scenarioProfile(pi, skillsDir = defaultSkillsDir(), externalRoots = ext
     included = loadIncluded(profile.externalSkills?.include ?? [], externalRoots);
     includedNames = new Set(profile.externalSkills?.include ?? []);
     kept.clear();
-    pi.setActiveTools(scenarioActiveTools(profile.tools, pi.getActiveTools(), pi.getAllTools()));
+    pi.setActiveTools(scenarioActiveTools(profile.tools, pi.getActiveTools(), pi.getAllTools(), profile.disabledTools));
     registerMcpServers(profile, ctx);
     announceSkills();
   };
@@ -706,6 +716,8 @@ function scenarioProfile(pi, skillsDir = defaultSkillsDir(), externalRoots = ext
       addGlobalRules();
       return;
     }
+    const next = withoutDisabled(pi.getActiveTools(), scenario.disabledTools);
+    if (next) pi.setActiveTools(next);
     options.customPrompt = scenario.systemPrompt;
     const sectionRules = scenarioRules(
       scenario.rules,

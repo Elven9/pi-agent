@@ -296,6 +296,8 @@ var debuggerRole = defineRole({
   systemPrompt: debugger_default,
   // No edit or write: the role does not change code. bash is for inspecting (logs, tests, git).
   tools: ["codemode", "read", "bash"],
+  // It inspects worktrees (list, enter, exit) but never creates or removes them.
+  disabledTools: ["worktree_add", "worktree_remove"],
   // Long read-only scans run in background debugger tasks, when its depth allows spawning.
   roles: ["debugger"],
   detailSchema: Type4.Object(
@@ -426,6 +428,10 @@ function checkRegistry(scenarios, roles) {
       const hint = scenarioNames2.has(r) ? ` (${r} is a scenario)` : "";
       throw new Error(`Profile "${p.name}": roles lists unknown role "${r}"${hint}`);
     }
+  }
+  for (const p of [...scenarios, ...roles]) {
+    const both = (p.disabledTools ?? []).find((t) => p.tools.includes(t));
+    if (both !== void 0) throw new Error(`Profile "${p.name}": "${both}" is in both tools and disabledTools`);
   }
   for (const r of roles) {
     if (r.maxDepth === 0 && (r.roles?.length ?? 0) > 0) {

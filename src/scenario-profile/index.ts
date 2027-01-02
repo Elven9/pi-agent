@@ -43,7 +43,7 @@ import {
 } from "../shared/session-setup.ts";
 import { SUBAGENT_ENV } from "../subagent/protocol.ts";
 import { GLOBAL_RULES, GLOBAL_RULES_SECTION, globalRulesSection } from "./global-rules.ts";
-import { scenarioActiveTools, scenarioRules, skillActive, type SkillRules } from "./profile.ts";
+import { scenarioActiveTools, scenarioRules, skillActive, withoutDisabled, type SkillRules } from "./profile.ts";
 
 /** The registered profiles (src/shared/profiles). */
 const REGISTRY: Registry = { scenarioNames, roleNames, profileNames, getScenario, getRole };
@@ -88,7 +88,11 @@ function real(path: string): string {
  *   as tool-ref can give guidance in every scenario. Built-in tool rules stay out, except
  *   codemode's; hidden tools' rules too (with `codemode.mode: "only"` they are in codemode's
  *   description),
- * - tools: built-in tools are exactly the scenario's; tools from extensions stay,
+ * - tools: built-in tools are exactly the scenario's; tools from extensions stay, except the
+ *   scenario's `disabledTools`. Those are removed at session start and again in
+ *   before_agent_start (before every run): extensions that load after this one may activate or
+ *   register tools in their own session_start (e.g. project-state, a middle agent's subagent
+ *   tools), and before_agent_start is the last point before the model sees the tools,
  * - skills: other profiles' skills (`skills/<other profile>/`) are left out of the prompt.
  *   External skills (not from this package, e.g. ~/.agents/skills or other pi packages) are left
  *   out unless the scenario includes them (`externalSkills.include`); included ones are added
@@ -387,7 +391,7 @@ export default function scenarioProfile(
     included = loadIncluded(profile.externalSkills?.include ?? [], externalRoots);
     includedNames = new Set(profile.externalSkills?.include ?? []);
     kept.clear();
-    pi.setActiveTools(scenarioActiveTools(profile.tools, pi.getActiveTools(), pi.getAllTools()));
+    pi.setActiveTools(scenarioActiveTools(profile.tools, pi.getActiveTools(), pi.getAllTools(), profile.disabledTools));
     registerMcpServers(profile, ctx);
     announceSkills();
   };
@@ -407,6 +411,9 @@ export default function scenarioProfile(
       addGlobalRules();
       return;
     }
+    // Later extensions may have turned disabled tools on since session_start (see above).
+    const next = withoutDisabled(pi.getActiveTools(), scenario.disabledTools);
+    if (next) pi.setActiveTools(next);
     options.customPrompt = scenario.systemPrompt;
     // A custom section, so it follows <cwd>. Set before the project extension adds its
     // sections (it loads after this one), so it stays in cache block A.

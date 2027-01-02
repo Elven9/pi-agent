@@ -20,12 +20,24 @@ export function isBuiltinTool(tool: ToolSource): boolean {
 
 /**
  * Active tools for a scenario: built-in tools are exactly the scenario's (in its order), tools
- * from extensions (e.g. subagent tools, MCP tools) stay as they are.
+ * from extensions (e.g. subagent tools, MCP tools) stay as they are, except the scenario's
+ * `disabled` ones.
  */
-export function scenarioActiveTools(scenarioTools: readonly string[], active: readonly string[], all: readonly ToolSource[]): string[] {
+export function scenarioActiveTools(
+  scenarioTools: readonly string[],
+  active: readonly string[],
+  all: readonly ToolSource[],
+  disabled: readonly string[] = [],
+): string[] {
   const builtin = new Set(all.filter(isBuiltinTool).map((t) => t.name));
-  const fromExtensions = active.filter((name) => !builtin.has(name) && !scenarioTools.includes(name));
+  const fromExtensions = active.filter((name) => !builtin.has(name) && !scenarioTools.includes(name) && !disabled.includes(name));
   return [...scenarioTools, ...fromExtensions];
+}
+
+/** `active` without the `disabled` tools, or undefined when none of them is active (nothing to change). */
+export function withoutDisabled(active: readonly string[], disabled: readonly string[] = []): string[] | undefined {
+  const next = active.filter((name) => !disabled.includes(name));
+  return next.length === active.length ? undefined : next;
 }
 
 /**

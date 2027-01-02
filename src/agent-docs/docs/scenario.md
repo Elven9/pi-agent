@@ -40,7 +40,8 @@ pi -p --scenario code-lead --project ./my-project "Implement the design in plans
 
 - An unknown name stops pi and lists the known names.
 - Built-in tools are exactly the scenario's (table below). Tools from other extensions (MCP,
-  personal) stay.
+  personal) stay, except the ones its `disabledTools` turns off (they stay off even when their
+  extension turns them on later).
 - Only shared skills and the scenario's own skills are loaded. Skills installed outside this
   package are left out unless the scenario includes them. A project's `skills.include` adds
   its skills on top.
