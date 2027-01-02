@@ -99,6 +99,23 @@ by the project repo.
   still applies) but not the worktrees. At startup pi warns when a repo path or the worktree
   folder is not git-ignored.
 
+### /project sync
+
+The user runs `/project sync` (all repos) or `/project sync <name> ...` in the TUI. Local
+projects only. Repo by repo; a failing repo is reported and the others go on:
+
+- Path missing: `git clone [--branch <branch>] <url> <path>` (or the `sync.clone` commands).
+- Path is a checkout: `git fetch --prune`, then a fast-forward (`git merge --ff-only @{u}`) only
+  if tracked files are unchanged, the current branch is `branch` (or the remote's default
+  branch) and the upstream is ahead, not diverged. Otherwise: "fetched; skipped fast-forward:
+  <reason>". With `sync.update`, its commands run instead.
+- Path exists but is no git checkout: an error for that repo.
+
+Then, if the project folder is in a git repo, missing lines are appended (never reordered or
+removed) to `.gitignore` (`/<repo path>/` per repo, and `/<worktrees.dir>/` when it is inside
+the project folder) and `.ignore` (`!/<repo path>/` per repo). Commit them yourself: sync never
+commits. One summary lists each repo as cloned, updated, fetched or FAILED.
+
 ## Skills
 
 - `skills.include` lists skills by name (frontmatter `name`, else the folder name).
@@ -120,6 +137,7 @@ Commands are `just` recipes, not `project.yaml` entries:
 
 ## Check it
 
-- In the TUI, run `/project` to see the sections that are sent and their sizes.
+- In the TUI, run `/project` to see the sections that are sent and their sizes, and
+  `/project sync` to clone or update the repos.
 - If `project.yaml` is invalid or missing, or a justfile can't be read, pi prints
   `[pi-agent] <message>` and stops.

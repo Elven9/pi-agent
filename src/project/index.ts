@@ -29,6 +29,16 @@ import {
   type ProjectSetting,
 } from "../shared/project-source.ts";
 import { resolveFrom } from "../shared/worktree.ts";
+import {
+  ensureIgnoreEntries,
+  execSyncCommand,
+  formatSyncReport,
+  ignoreTargets,
+  notIgnored,
+  syncRepos,
+  type IgnoreOutcome,
+  type SyncRunner,
+} from "../shared/project-sync.ts";
 import { splitSystemPrompt } from "./cache-split.ts";
 import { abortSession } from "../shared/abort.ts";
 import {
@@ -70,8 +80,21 @@ const READ_PARAMETERS = Type.Object({
 });
 
 export interface ProjectContextOptions {
-  /** Runs gh/glab and just (tests replace it). */
+  /** Runs gh/glab, just and the startup `git check-ignore` (tests replace it). */
   run?: CliRunner;
+  /** Runs git and the custom commands of `/project sync` (tests replace it). */
+  syncRun?: SyncRunner;
+}
+
+const PROJECT_USAGE = ["/project: show the project context and its size", "/project sync [name ...]: clone or update the project's repos"].join("\n");
+
+/** `/project` arguments: no subcommand (the context), or `sync` with repo names. Throws on anything else. */
+export function parseProjectCommand(args: string): { sub: "show" } | { sub: "sync"; names: string[] } {
+  const words = args.trim().split(/\s+/).filter(Boolean);
+  const sub = words.shift();
+  if (sub === undefined) return { sub: "show" };
+  if (sub === "sync") return { sub, names: [...new Set(words)] };
+  throw new Error(`Unknown subcommand "${sub}"`);
 }
 
 /**
@@ -90,6 +113,11 @@ export interface ProjectContextOptions {
  * Commands: the recipes of the workspace's and the project's justfiles, each listed with the
  * full command that runs it in the workspace (shared/just.ts). No environment is changed.
  *
+ * Repos (project.yaml `repos`, local projects only): `/project sync [name ...]` clones or
+ * updates them and appends missing entries to the project repo's `.gitignore` / `.ignore`
+ * (shared/project-sync.ts). At session start, when a repo path or project.yaml's worktree folder
+ * (inside the project folder) is not git-ignored, a warning points to `/project sync`.
+ *
  * pi places extension sections after skills and `<cwd>`, which is where block B belongs.
  * Must load after the scenario-profile extension (its `<rules>` section belongs in block A);
  * scenario-profile checks this from the announcement sent at session start.
@@ -106,6 +134,7 @@ export interface ProjectContextOptions {
  */
 export function createProjectContext(options: ProjectContextOptions = {}) {
   const run = options.run ?? execCli;
+  const syncRun = options.syncRun ?? execSyncCommand;
   return function projectContext(pi: ExtensionAPI) {
     pi.registerFlag(PROJECT_FLAG, {
       type: "string",
@@ -246,6 +275,7 @@ export function createProjectContext(options: ProjectContextOptions = {}) {
         const warn = (message: string) =>
           ctx.mode === "tui" ? ctx.ui.notify(`[pi-agent] ${message}`, "warning") : console.error(`[pi-agent] warning: ${message}`);
         const just = await loadJustCommands({ cwd: ctx.cwd, project, run, warn });
+        await warnNotIgnored(warn);
         sections = renderProjectSections({ cwd: ctx.cwd, project, agentsMd: await readAgentsMdFiles(ctx.cwd), just });
         block = renderBlock(sections);
         const commands = sections[SECTION.commands];
@@ -272,6 +302,56 @@ export function createProjectContext(options: ProjectContextOptions = {}) {
         abortSession(pi, ctx, message);
       }
     });
+
+    /** The ignore targets of the local project (its repos and project.yaml's worktree folder inside it). */
+    const targets = (p: { dir: string; manifest: Project["manifest"] }) => ignoreTargets(p.dir, projectRepos(p), projectWorktreesDir(p));
+
+    /** Warns when a repo path or the worktree folder is not git-ignored in the project repo; never fails. */
+    const warnNotIgnored = async (warn: (message: string) => void) => {
+      const p = local();
+      if (!p) return;
+      const missing = await notIgnored(run, p.dir, targets(p)).catch(() => undefined);
+      if (!missing?.length) return;
+      warn(
+        `Not git-ignored in the project repo ${p.dir}: ${missing.join(", ")}. Run /project sync to add them to .gitignore (and the repos to .ignore), then commit.`,
+      );
+    };
+
+    /** `/project sync`: clone or update the (named) repos, then the ignore entries; one summary at the end. */
+    const sync = async (names: string[], ctx: { ui: { notify(message: string, level?: "info" | "warning" | "error"): void } }) => {
+      if (!project) {
+        ctx.ui.notify("No project: /project sync needs a local project folder (--project <dir>).", "error");
+        return;
+      }
+      const p = local();
+      if (!p) {
+        ctx.ui.notify(`${project.source.label} is a remote project: /project sync works only with a local project folder.`, "warning");
+        return;
+      }
+      const repos = projectRepos(p);
+      const unknown = names.filter((n) => !repos.some((r) => r.name === n));
+      if (unknown.length) {
+        const known = repos.length ? `known: ${repos.map((r) => r.name).join(", ")}` : "the project has no repos";
+        ctx.ui.notify(`Unknown repo${unknown.length > 1 ? "s" : ""} ${unknown.join(", ")} (${known}).`, "error");
+        return;
+      }
+      const selected = names.length ? repos.filter((r) => names.includes(r.name)) : repos;
+      if (selected.length) ctx.ui.notify(`Syncing ${selected.length} repo${selected.length > 1 ? "s" : ""} of ${project.manifest.name}…`, "info");
+      const results = await syncRepos(selected, p.dir, syncRun);
+      let ignore: IgnoreOutcome;
+      try {
+        const inRepo = await syncRun("git", ["-C", p.dir, "rev-parse", "--is-inside-work-tree"]).then(
+          () => true,
+          () => false,
+        );
+        // Always every repo of the project, not only the synced ones.
+        ignore = inRepo ? { kind: "done", ...(await ensureIgnoreEntries(p.dir, targets(p))) } : { kind: "not-a-repo" };
+      } catch (err) {
+        ignore = { kind: "failed", message: (err as Error).message };
+      }
+      const failed = results.some((r) => r.status === "failed") || ignore.kind === "failed";
+      ctx.ui.notify(formatSyncReport(p.dir, results, ignore), failed ? "warning" : "info");
+    };
 
     // Interactive quit stops the TUI before emitting session_shutdown.
     pi.on("session_shutdown", () => {
@@ -300,8 +380,32 @@ export function createProjectContext(options: ProjectContextOptions = {}) {
     );
 
     pi.registerCommand("project", {
-      description: "Show the project context in the system prompt (block B) and its size",
-      handler: async (_args, ctx) => {
+      description: "Show the project context in the system prompt (block B) and its size; /project sync [name ...] clones or updates the project's repos",
+      getArgumentCompletions: (prefix) => {
+        if (!prefix.includes(" ")) return "sync".startsWith(prefix) ? [{ value: "sync ", label: "sync" }] : null;
+        if (!/^sync\s/.test(prefix)) return null;
+        const cut = prefix.lastIndexOf(" ");
+        const head = prefix.slice(0, cut + 1);
+        const word = prefix.slice(cut + 1);
+        const typed = head.trim().split(/\s+/).slice(1);
+        const p = local();
+        const items = (p ? projectRepos(p) : [])
+          .filter((r) => r.name.startsWith(word) && !typed.includes(r.name))
+          .map((r) => ({ value: `${head}${r.name}`, label: r.name, description: r.relPath }));
+        return items.length ? items : null;
+      },
+      handler: async (args, ctx) => {
+        let parsed: ReturnType<typeof parseProjectCommand>;
+        try {
+          parsed = parseProjectCommand(args);
+        } catch (err) {
+          ctx.ui.notify(`${(err as Error).message}\n${PROJECT_USAGE}`, "error");
+          return;
+        }
+        if (parsed.sub === "sync") {
+          await sync(parsed.names, ctx);
+          return;
+        }
         const piContextFiles = ctx.getSystemPromptOptions().contextFiles?.length ?? 0;
         if (!usesBlock(piContextFiles)) {
           const appended = commandsFile ? `; the commands (~${estimateTokens(commandsFile.content)} tokens) are appended to them as ${commandsFile.path}` : "";
