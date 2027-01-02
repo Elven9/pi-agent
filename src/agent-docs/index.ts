@@ -3,6 +3,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { getRole, getScenario, roleNames, scenarioNames } from "../shared/profiles/index.ts";
 import overview from "./docs/overview.md";
 import project from "./docs/project.md";
+import projectState from "./docs/project-state.md";
 import scenario from "./docs/scenario.md";
 import subagent from "./docs/subagent.md";
 import worktree from "./docs/worktree.md";
@@ -12,6 +13,7 @@ export const DOCS_FLAG = "pi-agent-docs";
 const TOPICS: Record<string, () => string> = {
   overview: () => overview,
   project: () => project,
+  "project-state": () => projectState,
   scenario: () => `${scenario.trimEnd()}\n\n${scenarioTable()}`,
   subagent: () => `${subagent.trimEnd()}\n\n${roleTable()}`,
   worktree: () => worktree,

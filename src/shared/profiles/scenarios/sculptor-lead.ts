@@ -10,8 +10,9 @@ export const sculptorLead = defineScenario({
   name: "sculptor-lead",
   systemPrompt,
   rules,
-  // write is for design records and goal files only; no edit, it does not change code.
-  tools: ["codemode", "read", "bash", "write", "ask_user"],
+  // write is for design records and goal files only; no edit, it does not change code. The
+  // project state tools (opt-in, src/project-state) create goals and plans and change state.
+  tools: ["codemode", "read", "bash", "write", "ask_user", "project_fix", "project_update", "goal_create", "plan_create", "project_repo_add", "project_sync"],
   // Residents per project (the-sculptor), one-off investigations (debugger).
   roles: ["the-sculptor", "debugger"],
   // lead -> residents -> their tasks.

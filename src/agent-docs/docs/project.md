@@ -161,6 +161,14 @@ are left alone, so a second run changes nothing.
 `--dry-run` lists the same report and writes nothing. Review the changes and commit them
 yourself: migrate never commits.
 
+## Project state tools
+
+The agent reads and changes goals and plans (their front matter) with the project state tools:
+`project_state`, `project_check`, `project_fix`, `project_update`, `goal_create`, `plan_create`,
+and `project_repo_add` / `project_sync` (`/project add` and `/project sync` as tools). They work
+with a local project folder in git and commit their own changes. See
+`pi --pi-agent-docs project-state`.
+
 ## Skills
 
 - `skills.include` lists skills by name (frontmatter `name`, else the folder name).

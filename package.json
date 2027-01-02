@@ -14,6 +14,7 @@
     "extensions": [
       "./dist/scenario-profile.js",
       "./src/project/index.ts",
+      "./src/project-state/index.ts",
       "./src/worktree/index.ts",
       "./src/skill-loads/index.ts",
       "./src/activation-hint/index.ts",

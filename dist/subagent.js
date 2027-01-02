@@ -376,8 +376,9 @@ var code_lead_default = "You lead a team of code-writer subagents. Implement the
 var codeLead = defineScenario({
   name: "code-lead",
   systemPrompt: code_lead_default,
-  // edit and gopls: it fixes small things itself and reviews Go diffs.
-  tools: ["codemode", "read", "bash", "edit", "write"],
+  // edit and gopls: it fixes small things itself and reviews Go diffs. The project state tools
+  // (opt-in, src/project-state) mark its design's progress and repair mechanical drift.
+  tools: ["codemode", "read", "bash", "edit", "write", "project_fix", "project_update", "project_sync"],
   mcpServers: ["gopls"],
   roles: ["code-writer", "debugger"],
   // lead -> code-writer tasks, which never spawn: a flat tree is easier to review.
@@ -395,8 +396,9 @@ var sculptorLead = defineScenario({
   name: "sculptor-lead",
   systemPrompt: sculptor_lead_default,
   rules: sculptor_lead_default2,
-  // write is for design records and goal files only; no edit, it does not change code.
-  tools: ["codemode", "read", "bash", "write", "ask_user"],
+  // write is for design records and goal files only; no edit, it does not change code. The
+  // project state tools (opt-in, src/project-state) create goals and plans and change state.
+  tools: ["codemode", "read", "bash", "write", "ask_user", "project_fix", "project_update", "goal_create", "plan_create", "project_repo_add", "project_sync"],
   // Residents per project (the-sculptor), one-off investigations (debugger).
   roles: ["the-sculptor", "debugger"],
   // lead -> residents -> their tasks.

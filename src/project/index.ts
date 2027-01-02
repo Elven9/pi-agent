@@ -1,7 +1,15 @@
 import { resolve } from "node:path";
 import { truncateHead, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { ENTRY, PROJECT_CHANNEL, PROJECT_FLAG, PROJECT_READ, type ProjectAnnounced } from "../shared/protocol.ts";
+import {
+  ENTRY,
+  PROJECT_CHANNEL,
+  PROJECT_FLAG,
+  PROJECT_READ,
+  PROJECT_REPOS_CHANGED_CHANNEL,
+  type ProjectAnnounced,
+  type ProjectReposChanged,
+} from "../shared/protocol.ts";
 import {
   estimateTokens,
   loadProject,
@@ -430,6 +438,14 @@ export function createProjectContext(options: ProjectContextOptions = {}) {
         ctx.ui.notify(`/project add: ${(err as Error).message}`, "error");
       }
     };
+
+    /** Another extension changed project.yaml's repos (project_repo_add): take the new list, as after /project add. */
+    pi.events.on(PROJECT_REPOS_CHANGED_CHANNEL, (data) => {
+      const changed = data as ProjectReposChanged;
+      if (!project || local()?.dir !== changed.folder) return;
+      project = { ...project, manifest: { ...project.manifest, repos: changed.repos } };
+      announce();
+    });
 
     /** `/project migrate`: bullet headers to front matter, per-plan READMEs removed, indexes generated; the user commits. */
     const migrate = async (dryRun: boolean, ctx: { ui: { notify(message: string, level?: "info" | "warning" | "error"): void } }) => {
