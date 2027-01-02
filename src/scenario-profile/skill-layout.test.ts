@@ -160,3 +160,10 @@ test("the repo's skills folder is valid for every profile", async () => {
   // With the manual-only check for role folders: no role folder holds a manual-only skill.
   for (const name of profileNames()) await resolveSkills(skillsDir, name, profileNames(), undefined, { roles: roleNames() });
 });
+
+test("golang is a shared skill: every profile gets it", async () => {
+  const skillsDir = resolve(dirname(fileURLToPath(import.meta.url)), "../../skills");
+  for (const name of profileNames()) {
+    assert.ok((await resolveSkills(skillsDir, name, profileNames())).includes(join(skillsDir, "golang")), name);
+  }
+});
