@@ -9,3 +9,4 @@ export * from "./transitions.ts";
 export * from "./generated.ts";
 export * from "./git.ts";
 export * from "./check.ts";
+export * from "./migrate.ts";
