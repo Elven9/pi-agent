@@ -10,6 +10,7 @@ export const codeWriter = defineRole({
   systemPrompt,
   tools: ["codemode", "read", "bash", "edit", "write"],
   mcpServers: ["gopls"],
+  externalSkills: { include: ["agent-browser"] },
   detailSchema: Type.Object(
     {
       filesChanged: Type.Array(Type.String({ minLength: 1 }), { description: "Paths of the files you created or changed" }),

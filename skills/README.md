@@ -27,7 +27,7 @@ are excluded by default under a scenario (`--scenario`).
 A scenario opts in by skill name:
 
 ```ts
-defineScenario({ name: "code-writer", /* … */ externalSkills: { include: ["agent-browser"] } });
+defineRole({ name: "code-writer", /* … */ externalSkills: { include: ["agent-browser"] } });
 ```
 
 Included skills are kept in the prompt when installed, or added if pi's settings turned them

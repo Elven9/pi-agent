@@ -15,6 +15,7 @@ export const debuggerRole = defineRole({
   tools: ["codemode", "read", "bash"],
   // It inspects worktrees (list, enter, exit) but never creates or removes them.
   disabledTools: ["worktree_add", "worktree_remove"],
+  externalSkills: { include: ["agent-browser", "rex"] },
   // Long read-only scans run in background debugger tasks, when its depth allows spawning.
   roles: ["debugger"],
   detailSchema: Type.Object(

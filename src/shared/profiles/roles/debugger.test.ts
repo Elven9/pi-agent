@@ -30,6 +30,10 @@ test("debugger turns off worktree_add and worktree_remove; the other worktree to
   assert.deepEqual(debuggerRole.disabledTools, ["worktree_add", "worktree_remove"]);
 });
 
+test("debugger includes the external agent-browser and rex skills", () => {
+  assert.deepEqual(debuggerRole.externalSkills, { include: ["agent-browser", "rex"] });
+});
+
 test("debugger may spawn only debugger roles", () => {
   assert.deepEqual(debuggerRole.roles, ["debugger"]);
 });

@@ -56,6 +56,7 @@ var codeWriter = defineRole({
   systemPrompt: code_writer_default,
   tools: ["codemode", "read", "bash", "edit", "write"],
   mcpServers: ["gopls"],
+  externalSkills: { include: ["agent-browser"] },
   detailSchema: Type.Object(
     {
       filesChanged: Type.Array(Type.String({ minLength: 1 }), { description: "Paths of the files you created or changed" }),
@@ -86,6 +87,7 @@ var debuggerRole = defineRole({
   tools: ["codemode", "read", "bash"],
   // It inspects worktrees (list, enter, exit) but never creates or removes them.
   disabledTools: ["worktree_add", "worktree_remove"],
+  externalSkills: { include: ["agent-browser", "rex"] },
   // Long read-only scans run in background debugger tasks, when its depth allows spawning.
   roles: ["debugger"],
   detailSchema: Type2.Object(
@@ -170,6 +172,7 @@ var codeLead = defineScenario({
   // (opt-in, src/project-state) mark its design's progress and repair mechanical drift.
   tools: ["codemode", "read", "bash", "edit", "write", "project_fix", "project_update", "project_sync"],
   mcpServers: ["gopls"],
+  externalSkills: { include: ["agent-browser"] },
   roles: ["code-writer", "debugger"],
   // lead -> code-writer tasks, which never spawn: a flat tree is easier to review.
   depth: 1
