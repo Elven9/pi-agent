@@ -1,5 +1,43 @@
 # Changelog
 
+## [0.24.0](https://github.com/Elven9/pi-agent/compare/v0.23.0...v0.24.0) (2027-01-02)
+
+
+### Features
+
+* **profiles:** give debugger and the-sculptor gopls ([ed082fc](https://github.com/Elven9/pi-agent/commit/ed082fcfe87b84483654c0eca685f50386483777))
+* **profiles:** give the leader scenarios the project state write tools ([47c6a84](https://github.com/Elven9/pi-agent/commit/47c6a847f5e16193f99c8517bbf9e48dfebfd3d5))
+* **profiles:** include external skills per role ([f8a1fbe](https://github.com/Elven9/pi-agent/commit/f8a1fbe360ad10c7660d98e094c91c8540f65676))
+* **project-state:** add drift check and mechanical fixes ([cd05613](https://github.com/Elven9/pi-agent/commit/cd0561344d925e610ac7cb06130e4861a67b165b))
+* **project-state:** add project state library ([cb49a39](https://github.com/Elven9/pi-agent/commit/cb49a39681fa414575312a44f4af6ed20529ad0d))
+* **project-state:** add project state tools extension ([66a466d](https://github.com/Elven9/pi-agent/commit/66a466d4cf9abdd9dc4c195e345b4e1211835ca7))
+* **project-state:** batch project_update changes into one commit ([207ad4a](https://github.com/Elven9/pi-agent/commit/207ad4ad1cfaef4920fbda0474b3425bd8383d34))
+* **project-state:** generate the design's module plans table ([9a66af6](https://github.com/Elven9/pi-agent/commit/9a66af67ca072ca16b22cc9863d88233f37ded89))
+* **project:** add /project add to clone a repo into project.yaml ([9542535](https://github.com/Elven9/pi-agent/commit/954253551d444989baac4a1b979acfdef4af031a))
+* **project:** add /project migrate to move headers to front matter ([3299856](https://github.com/Elven9/pi-agent/commit/3299856a241f8934325f526722289fc422e2f5a0))
+* **project:** add /project sync to clone and update project repos ([178c08d](https://github.com/Elven9/pi-agent/commit/178c08d6af35ed6dd235eba566c1a8781c7ddf89))
+* **project:** add repos and worktrees.dir to project.yaml ([82d46b6](https://github.com/Elven9/pi-agent/commit/82d46b636b4c111c24df1601e58eb36adc2b35bc))
+* **roles:** keep role work inside the project repo it runs in ([27bcfca](https://github.com/Elven9/pi-agent/commit/27bcfca0ee2e189a7db2906a2f47ba2b34bcadac))
+* **scenario-profile:** let profiles turn off extension tools ([71c34ee](https://github.com/Elven9/pi-agent/commit/71c34eeca4e67dd1a8a7585e679b6ed8b43a8f5d))
+* **scenario-profile:** let the project pick skills, profiles allow them ([88499e2](https://github.com/Elven9/pi-agent/commit/88499e2c0abdd1134b123a3e6540ab5781ce0819))
+* **scenario-profile:** move project-folder rules into global rules ([462f3c1](https://github.com/Elven9/pi-agent/commit/462f3c1d7bd1e4caf9092fce83713ecb00ff16bf))
+* **scenarios:** point leads at the repos of the project folder ([8a474b8](https://github.com/Elven9/pi-agent/commit/8a474b8acd32cba69baa44e3b9db83be6d74a059))
+* **skills:** rename goal-folder to project-folder with repos layout ([2cbb807](https://github.com/Elven9/pi-agent/commit/2cbb8077802114153d8d93e6025461ad228b36ff))
+* **worktree:** take the worktree folder and repos from the project ([2f39db1](https://github.com/Elven9/pi-agent/commit/2f39db18291ddcc2aca7e36b2bf7c50834ec1142))
+
+
+### Bug Fixes
+
+* **project-state:** add a missing Milestones section above Repos ([cf59007](https://github.com/Elven9/pi-agent/commit/cf59007c243c4a9fe971b89cab4969a16374042b))
+* **project-state:** require own work before a branch counts as merged ([4a26cf7](https://github.com/Elven9/pi-agent/commit/4a26cf7697b766999cb435836f6824ad00f02087))
+* **project-state:** see plan branches merged and then deleted ([da53222](https://github.com/Elven9/pi-agent/commit/da53222915853026387a8a1f0f6f5abd7c2c7ed3))
+* **subagent:** tell leaders and roles that a subagent already runs in its cwd ([705fb2a](https://github.com/Elven9/pi-agent/commit/705fb2a738251a5d4d16da89ae73b47c838c9ed9))
+
+
+### Reverts
+
+* **skills:** move golang back to the code-writer role folder ([657764d](https://github.com/Elven9/pi-agent/commit/657764d3e589401d342084a53fdb60d09c963093))
+
 ## [0.23.0](https://github.com/Elven9/pi-agent/compare/v0.22.0...v0.23.0) (2027-01-01)
 
 
