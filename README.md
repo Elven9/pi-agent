@@ -10,9 +10,9 @@ agents ship with it: `pi --pi-agent-docs [topic]` (`project`, `scenario`, `subag
 |---|---|
 | `skills/` | Skills: shared (`skills/<skill>/`), grouped (`skills/<group>/<skill>/`) and per profile (`skills/<scenario or role>/<skill>/`) |
 | `prompts/` | Prompt templates (`/name` commands); none ship now |
-| `src/shared/` | Code several extensions use: scenarios and roles (`src/shared/profiles/`), protocol, project context, worktrees |
+| `src/shared/` | Code several extensions use: scenarios and roles (`src/shared/profiles/`), protocol, project context, project state (`src/shared/project-state/`: front matter, drift check, migrate), worktrees |
 | `src/scenario-profile/` | `--scenario <name>`: the scenario's system prompt, tools, skills and MCP servers; global rules in every session |
-| `src/project/` | `--project`: `project.yaml`, `AGENTS.md` files and justfile commands in the system prompt; `/project` (their size), `/project sync [name ...]` (clone or update the project's repos, add their ignore entries), `/project add <remote> [--name] [--branch] [--path]` (clone a repo and append it to `project.yaml`) |
+| `src/project/` | `--project`: `project.yaml`, `AGENTS.md` files and justfile commands in the system prompt; `/project` (their size), `/project sync [name ...]` (clone or update the project's repos, add their ignore entries), `/project add <remote> [--name] [--branch] [--path]` (clone a repo and append it to `project.yaml`), `/project migrate [--dry-run]` (plan and goal bullet headers to front matter, indexes generated) |
 | `src/worktree/` | Git worktrees (`worktree_*` tools, `/worktree`) |
 | `src/subagent/` | Background pi agents (`subagent_*` tools, `/agent`) |
 | `src/tool-ref/` | `[tool-ref #N]` handles on tool results, `tool_ref_get` / `tool_ref_grep`, `/ref` |

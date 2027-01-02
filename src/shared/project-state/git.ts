@@ -1,0 +1,63 @@
+import { execSyncCommand, isCheckout, type SyncRunner } from "../project-sync.ts";
+
+/** Git facts about a project repo's clone, read through the injectable runner of project-sync.ts. */
+
+export interface RepoFacts {
+  /** The path is the top of a git checkout. The other fields are only set when it is. */
+  cloned: boolean;
+  /** Current branch; undefined when detached. */
+  branch?: string;
+  /** The remote's default branch (origin/HEAD), else the repos[].branch given. */
+  defaultBranch?: string;
+  /** Changes in the working tree (untracked files included). */
+  dirty?: boolean;
+  /** The current branch's upstream, with the commits it is ahead / behind. */
+  upstream?: string;
+  ahead?: number;
+  behind?: number;
+}
+
+const quiet = <T>(p: Promise<T>) => p.then((v) => v, () => undefined);
+
+/** Facts about the clone at `repoPath`; `branch`: the repo's project.yaml branch (fallback default branch). */
+export async function repoFacts(repoPath: string, branch?: string, run: SyncRunner = execSyncCommand): Promise<RepoFacts> {
+  if (!(await isCheckout(run, repoPath))) return { cloned: false };
+  const git = (...args: string[]) => run("git", ["-C", repoPath, ...args]).then((out) => out.trim());
+  const current = await quiet(git("symbolic-ref", "--quiet", "--short", "HEAD"));
+  const originHead = await quiet(git("symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"));
+  const defaultBranch = originHead ? originHead.replace(/^origin\//, "") : branch;
+  const dirty = (await git("status", "--porcelain")) !== "";
+  const facts: RepoFacts = { cloned: true, ...(current && { branch: current }), ...(defaultBranch && { defaultBranch }), dirty };
+  const upstream = current ? await quiet(git("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")) : undefined;
+  if (upstream) {
+    const [ahead, behind] = (await git("rev-list", "--left-right", "--count", "HEAD...@{u}")).split(/\s+/).map(Number);
+    Object.assign(facts, { upstream, ahead, behind });
+  }
+  return facts;
+}
+
+const refExists = (run: SyncRunner, repoPath: string, ref: string) =>
+  run("git", ["-C", repoPath, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`]).then(() => true, () => false);
+
+/**
+ * Whether `branch` (the local branch or origin/<branch>) is an ancestor of `into` (the local
+ * branch or origin/<into>, so a merge not pulled yet counts). False when either doesn't exist.
+ */
+export async function branchMerged(repoPath: string, branch: string, into: string, run: SyncRunner = execSyncCommand): Promise<boolean> {
+  const existing = async (name: string) => {
+    const refs: string[] = [];
+    for (const ref of [`refs/heads/${name}`, `refs/remotes/origin/${name}`]) if (await refExists(run, repoPath, ref)) refs.push(ref);
+    return refs;
+  };
+  const targets = await existing(into);
+  for (const ref of targets.length ? await existing(branch) : []) {
+    for (const target of targets) {
+      if (await run("git", ["-C", repoPath, "merge-base", "--is-ancestor", ref, target]).then(() => true, () => false)) return true;
+    }
+  }
+  return false;
+}
+
+/** Whether `sha` names a commit in the clone. */
+export const commitExists = (repoPath: string, sha: string, run: SyncRunner = execSyncCommand) =>
+  /^[0-9a-f]{4,40}$/i.test(sha) ? refExists(run, repoPath, sha) : Promise.resolve(false);
