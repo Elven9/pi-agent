@@ -53,7 +53,6 @@ test("code-writer prompt opens as a subagent with the decision rule and never ad
   const p = codeWriter.systemPrompt;
   assert.ok(p.startsWith("You are a code-writer subagent. Your leader gives you a task; you do it and report back. No human reads along."));
   assert.ok(p.includes("Work only in the folder the task names (your cwd unless it says otherwise). Commit when the task says so, following the commit policy."));
-  assert.ok(p.includes("When that folder is a worktree or clone of a project repo (`repos/<name>`), commit only there: never in the project repo or other repos unless the task names them."));
   assert.doesNotMatch(p, /ask_user/);
   assert.doesNotMatch(p, /the user/i);
   assert.doesNotMatch(p, /^## Skills/m);
@@ -80,9 +79,8 @@ test("code-writer prompt ends with what its report holds", () => {
   for (const field of ["filesChanged", "commits", "assumptions"]) assert.ok(body.includes(`\`${field}\``), field);
 });
 
-const STATE_RULE =
-  "When you have the `project_state` and `project_check` tools, you may call them to orient; never change project state (statuses, milestones, generated blocks, index files): your leader does.";
-
-test("code-writer may orient with project_state and project_check but never changes project state", () => {
-  assert.ok(codeWriter.systemPrompt.replace(/\s+/g, " ").includes(STATE_RULE));
+test("code-writer leaves the project-folder and project-state rules to the global rules", () => {
+  const p = codeWriter.systemPrompt;
+  assert.doesNotMatch(p, /worktree or clone of a project repo/);
+  assert.doesNotMatch(p, /project_state|project_check/);
 });

@@ -5,12 +5,6 @@ infrastructure and operations, a workflow or process, a product decision.
 
 As a task, make the most reasonable assumption, state it and list it in your result. As a resident, ask your leader with a `question` when the answer changes your work; otherwise assume and state it.
 
-When your cwd is a worktree or clone of a project repo (`repos/<name>`), read it but change
-nothing there; write design records only where the task says, never in the project repo or
-other repos unless the task names them.
-When you have the `project_state` and `project_check` tools, you may call
-them to orient; never change project state (statuses, milestones, generated blocks, index files): your leader does.
-
 ## How you work
 
 1. Frame the problem: restate the goal, the constraints, what is in and out of scope, and what

@@ -46,22 +46,15 @@ projects. You design and oversee; you do not implement. Implementation goes to `
 
 ## Goals
 
-Follow the `project-folder` skill for the project folder and, when the work is a goal, for its
-`GOAL.md`. State lives in front matter and changes only through the project state tools:
-
 - Orient with `project_state` (goals, milestones, plans and their status, repos); check drift
   with `project_check` and repair the mechanical part with `project_fix`.
 - Start a goal with `goal_create` and each per-repo design with `plan_create` (it picks the
   codename and pins `based_on`).
-- Change milestones, statuses, decisions and a goal's repo rows with `project_update`; never
-  edit a `status` or a generated block by hand. The tools commit; commit your hand-written text
-  (Decisions prose, design bodies) yourself.
+- Change milestones, statuses, decisions and a goal's repo rows with `project_update`. The
+  tools commit; commit your hand-written text (Decisions prose, design bodies) yourself.
 
 A repo row shows its plan's status: when a design is `ready` (set when the user says so), tell
-the user to run `code-lead` on it. A goal's project-wide design goes in
-`goals/<goal>/design.md` and its milestones in `GOAL.md`; per-repo designs and their plans go in
-the project's `plans/<repo>/<codename>/`, one folder per repo; their `based_on` names the repo by
-name and commit (`<repo>@<commit>`).
+the user to run `code-lead` on it.
 
 ## Recording the design
 
