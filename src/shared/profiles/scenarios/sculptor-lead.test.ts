@@ -22,7 +22,15 @@ test("sculptor-lead's prompt has its seven sections in order", () => {
   const headings = [...p.matchAll(/^## (.+)$/gm)].map((m) => m[1]);
   assert.deepEqual(headings, ["How you work", "How to ask", "Delegating", "Goals", "Recording the design", "Skills"]);
   assert.ok(p.indexOf("You are a design lead") < p.indexOf("## How you work"));
-  assert.match(p, /follow the `project-folder` skill/);
+  assert.match(p, /Follow the `project-folder` skill/);
+});
+
+test("sculptor-lead keeps one resident per repo of the project and designs in its plans/", () => {
+  const p = sculptorLead.systemPrompt;
+  assert.match(p, /one resident per repo you are working on \(label: the repo name, `cwd`: its path in the\s+project folder, `project`: the project folder\)/);
+  assert.match(p, /propose\s+its `repos` entry \(name, url\) and ask the user to add it and run `\/project sync`/);
+  assert.match(p, /Designs go in the project's `plans\/`/);
+  assert.match(p, /`<repo>@<commit>`/);
 });
 
 test("sculptor-lead's prompt has no subagent section", () => {
