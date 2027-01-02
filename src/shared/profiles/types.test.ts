@@ -31,10 +31,11 @@ test("a profile's rules must not be empty", () => {
   }
 });
 
-test("a profile's external skills are validated", () => {
+test("a profile's allowed skills must not repeat a name or be empty", () => {
   for (const def of [define.scenario, define.role]) {
-    assert.throws(() => def({ externalSkills: { include: ["a", "a"] } }), /^Error: Profile "x": externalSkills: external skill "a" is listed twice/);
-    assert.throws(() => def({ externalSkills: { include: [""] } }), /^Error: Profile "x": externalSkills: empty external skill name/);
+    assert.deepEqual(def({ allowedSkills: ["a", "b"] }).allowedSkills, ["a", "b"]);
+    assert.throws(() => def({ allowedSkills: ["a", "a"] }), { message: 'Profile "x": allowedSkills lists "a" twice' });
+    assert.throws(() => def({ allowedSkills: [" "] }), { message: 'Profile "x": allowedSkills has an empty skill name' });
   }
 });
 

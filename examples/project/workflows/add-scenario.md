@@ -19,8 +19,9 @@ spawned by a leader, and reports a checked `detail`.
 4. If it needs its own skills, put them in `skills/<name>/<skill>/SKILL.md`; they are loaded
    automatically, together with the shared `skills/<skill>/`. Skill folder names must be unique,
    and a role's folder holds no manual-only skill (`disable-model-invocation: true`).
-   Skills installed outside this package (e.g. `~/.agents/skills/agent-browser`) are excluded
-   unless listed by name in `externalSkills.include` (see `skills/README.md`).
+   Skills installed outside this package (e.g. `~/.agents/skills/agent-browser`) and other
+   profiles' skills are excluded unless listed by name in `allowedSkills`; the project's
+   `skills.include` then narrows them (see `skills/README.md`).
 5. Describe a scenario in `src/agent-docs/docs/scenario.md`; a role is listed in the subagent
    docs from its `description`.
 6. When changing an existing role's `detailSchema`, bump the version in `detailKind`

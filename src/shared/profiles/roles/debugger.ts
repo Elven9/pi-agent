@@ -17,7 +17,7 @@ export const debuggerRole = defineRole({
   disabledTools: ["worktree_add", "worktree_remove"],
   // gopls to navigate Go code while gathering evidence.
   mcpServers: ["gopls"],
-  externalSkills: { include: ["agent-browser", "rex"] },
+  allowedSkills: ["golang", "agent-browser", "rex"],
   // Long read-only scans run in background debugger tasks, when its depth allows spawning.
   roles: ["debugger"],
   detailSchema: Type.Object(

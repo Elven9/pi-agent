@@ -1,5 +1,4 @@
 import type { TObject } from "typebox";
-import { validateExternalSkills, type ExternalSkillsConfig } from "../external-skills.ts";
 import type { McpPresetName } from "../mcp-servers.ts";
 
 /** What a profile name must look like: also its skill folder (`skills/<name>/`) and file names. */
@@ -11,8 +10,8 @@ export const MAX_DESCRIPTION = 120;
 /**
  * What scenarios and roles share: a prompt, tools and skills. Its skills come from the folder
  * layout: shared `skills/<skill>/` (and grouped `skills/<group>/<skill>/`) plus
- * `skills/<profile name>/<skill>/` (see src/scenario-profile/skill-layout.ts), plus the external
- * skills it includes (`externalSkills`, see src/shared/external-skills.ts).
+ * `skills/<profile name>/<skill>/` (see src/scenario-profile/skill-layout.ts), plus the skills
+ * its allowlist names (`allowedSkills`), as far as the project lets it (profile.ts, skillActive).
  *
  * Each profile's prompt (`prompts/<name>.md`) and rules (`rules/<name>.md`) are its own: only its
  * definition imports them (checked by prompt-files.test.ts).
@@ -47,11 +46,14 @@ export interface ProfileBase {
    */
   rules?: string;
   /**
-   * External skills (installed on the machine outside this package) to include, by skill name;
-   * all others are excluded, and included ones that are not installed are ignored. See
-   * ExternalSkillsConfig.
+   * Skills this profile may use beyond the shared ones and its own folder, by skill name
+   * (frontmatter `name`, else the folder name): this package's skills in another profile's
+   * folder (e.g. `skills/code-writer/golang`) or external ones installed on the machine
+   * (src/shared/external-skills.ts). Not installed ones are ignored. A role gets them all without
+   * a project `skills.include`, else only those the project includes; a scenario gets them only
+   * when the project sets no `skills.include` (it gets the project's skills instead).
    */
-  externalSkills?: ExternalSkillsConfig;
+  allowedSkills?: readonly string[];
   /**
    * MCP servers for this profile (presets in src/shared/mcp-servers.ts), registered by the
    * scenario profile extension when they apply to the workdir (e.g. gopls in a Go module) and
@@ -90,7 +92,10 @@ const invalid = (name: string, what: string) => new Error(`Profile "${name}": ${
 /** Checks the fields both types share and returns the trimmed prompt and rules. */
 function checkBase(p: ProfileBase): Pick<ProfileBase, "systemPrompt" | "rules"> {
   if (!PROFILE_NAME.test(p.name)) throw invalid(p.name, `name must match ${PROFILE_NAME}`);
-  validateExternalSkills(p.name, p.externalSkills);
+  const skills = p.allowedSkills ?? [];
+  const dupSkill = skills.find((n, i) => skills.indexOf(n) !== i);
+  if (dupSkill !== undefined) throw invalid(p.name, `allowedSkills lists "${dupSkill}" twice`);
+  if (skills.some((n) => n.trim() === "")) throw invalid(p.name, "allowedSkills has an empty skill name");
   const rules = p.rules?.trim();
   if (rules === "") throw invalid(p.name, "rules must not be empty");
   const roles = p.roles ?? [];
@@ -101,7 +106,7 @@ function checkBase(p: ProfileBase): Pick<ProfileBase, "systemPrompt" | "rules"> 
 
 /**
  * Checks a scenario and trims its prompt and rules (Markdown files end with a newline). Throws
- * `Profile "<name>": <field> …` on a bad name, invalid `externalSkills`, empty rules, duplicate
+ * `Profile "<name>": <field> …` on a bad name, invalid `allowedSkills`, empty rules, duplicate
  * roles or a `depth` that is not an integer ≥ 0.
  */
 export function defineScenario(scenario: Scenario): Scenario {

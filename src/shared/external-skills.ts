@@ -1,25 +1,10 @@
+/**
+ * External skills: skills installed on the machine outside this package (see externalSkillRoots),
+ * named by skill name (frontmatter `name`, else the folder name) in a profile's
+ * `allowedSkills` or a project's `skills.include`. Not installed ones are ignored.
+ */
 import { homedir } from "node:os";
 import { join } from "node:path";
-
-/**
- * A scenario's choice of external skills: skills installed on the machine outside this package
- * (see externalSkillRoots), named by skill name (frontmatter `name`, else the folder name).
- *
- * Under a scenario (`--scenario`), external skills are excluded by default. `include` names the
- * ones the scenario gets, when installed: the scenario profile extension keeps them in the prompt
- * (and adds them if pi's own config left them out). Not installed: ignored. This package's skills (`skills/`) are not affected.
- */
-export interface ExternalSkillsConfig {
-  include?: string[];
-}
-
-/** Throws on an empty name or a name listed twice (called by defineScenario and defineRole). */
-export function validateExternalSkills(profile: string, config: ExternalSkillsConfig | undefined): void {
-  const names = config?.include ?? [];
-  const dup = names.find((n, i) => names.indexOf(n) !== i);
-  if (dup !== undefined) throw new Error(`Profile "${profile}": externalSkills: external skill "${dup}" is listed twice in include`);
-  if (names.some((n) => n.trim() === "")) throw new Error(`Profile "${profile}": externalSkills: empty external skill name in include`);
-}
 
 /**
  * User-level skill folders, in pi's order: `<agent dir>/skills` (PI_CODING_AGENT_DIR, else

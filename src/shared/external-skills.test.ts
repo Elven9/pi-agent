@@ -4,10 +4,9 @@ import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { loadSkillsFromDir } from "@earendil-works/pi-coding-agent";
-import { externalSkillRoots, findExternalSkills as find, validateExternalSkills } from "./external-skills.ts";
+import { externalSkillRoots, findExternalSkills as find } from "./external-skills.ts";
 
 const findExternalSkills = (names: string[], roots: string[]) => find(names, roots, (root) => loadSkillsFromDir({ dir: root, source: "user" }).skills);
-import { getRole, getScenario, roleNames, scenarioNames } from "./profiles/index.ts";
 
 const skillMd = (name: string | undefined, description = "Does things") =>
   `---\n${name ? `name: ${name}\n` : ""}description: ${description}\n---\n# body\n`;
@@ -58,16 +57,4 @@ test("externalSkillRoots: agent dir first, then ~/.agents/skills", () => {
   assert.deepEqual(externalSkillRoots({}, "/h"), ["/h/.pi/agent/skills", "/h/.agents/skills"]);
   assert.deepEqual(externalSkillRoots({ PI_CODING_AGENT_DIR: "~/agent" }, "/h"), ["/h/agent/skills", "/h/.agents/skills"]);
   assert.deepEqual(externalSkillRoots({ PI_CODING_AGENT_DIR: "/x" }, "/h"), ["/x/skills", "/h/.agents/skills"]);
-});
-
-test("validateExternalSkills rejects duplicates and empty names", () => {
-  validateExternalSkills("s", undefined);
-  validateExternalSkills("s", { include: ["a", "b"] });
-  assert.throws(() => validateExternalSkills("s", { include: ["a", "a"] }), /"a" is listed twice in include/);
-  assert.throws(() => validateExternalSkills("s", { include: [" "] }), /empty external skill name in include/);
-});
-
-test("every registered profile has a valid externalSkills config", () => {
-  for (const name of scenarioNames()) validateExternalSkills(name, getScenario(name).externalSkills);
-  for (const name of roleNames()) validateExternalSkills(name, getRole(name).externalSkills);
 });

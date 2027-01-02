@@ -34,8 +34,8 @@ test("debugger has the gopls MCP server", () => {
   assert.deepEqual(debuggerRole.mcpServers, ["gopls"]);
 });
 
-test("debugger includes the external agent-browser and rex skills", () => {
-  assert.deepEqual(debuggerRole.externalSkills, { include: ["agent-browser", "rex"] });
+test("debugger may use the golang, agent-browser and rex skills", () => {
+  assert.deepEqual(debuggerRole.allowedSkills, ["golang", "agent-browser", "rex"]);
 });
 
 test("debugger may spawn only debugger roles", () => {

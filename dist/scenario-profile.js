@@ -48,12 +48,6 @@ function abortSession(pi, ctx, message) {
 // src/shared/external-skills.ts
 import { homedir } from "node:os";
 import { join } from "node:path";
-function validateExternalSkills(profile, config) {
-  const names = config?.include ?? [];
-  const dup = names.find((n, i) => names.indexOf(n) !== i);
-  if (dup !== void 0) throw new Error(`Profile "${profile}": externalSkills: external skill "${dup}" is listed twice in include`);
-  if (names.some((n) => n.trim() === "")) throw new Error(`Profile "${profile}": externalSkills: empty external skill name in include`);
-}
 function externalSkillRoots(env = process.env, home = homedir()) {
   const raw = env.PI_CODING_AGENT_DIR;
   const agentDir = raw ? raw === "~" ? home : raw.startsWith("~/") ? join(home, raw.slice(2)) : raw : join(home, ".pi", "agent");
@@ -161,7 +155,10 @@ var isDepth = (n) => n === void 0 || Number.isSafeInteger(n) && n >= 0;
 var invalid = (name, what) => new Error(`Profile "${name}": ${what}`);
 function checkBase(p) {
   if (!PROFILE_NAME.test(p.name)) throw invalid(p.name, `name must match ${PROFILE_NAME}`);
-  validateExternalSkills(p.name, p.externalSkills);
+  const skills = p.allowedSkills ?? [];
+  const dupSkill = skills.find((n, i) => skills.indexOf(n) !== i);
+  if (dupSkill !== void 0) throw invalid(p.name, `allowedSkills lists "${dupSkill}" twice`);
+  if (skills.some((n) => n.trim() === "")) throw invalid(p.name, "allowedSkills has an empty skill name");
   const rules = p.rules?.trim();
   if (rules === "") throw invalid(p.name, "rules must not be empty");
   const roles = p.roles ?? [];
@@ -192,7 +189,7 @@ var codeWriter = defineRole({
   systemPrompt: code_writer_default,
   tools: ["codemode", "read", "bash", "edit", "write"],
   mcpServers: ["gopls"],
-  externalSkills: { include: ["agent-browser"] },
+  allowedSkills: ["golang", "agent-browser"],
   detailSchema: Type.Object(
     {
       filesChanged: Type.Array(Type.String({ minLength: 1 }), { description: "Paths of the files you created or changed" }),
@@ -225,7 +222,7 @@ var debuggerRole = defineRole({
   disabledTools: ["worktree_add", "worktree_remove"],
   // gopls to navigate Go code while gathering evidence.
   mcpServers: ["gopls"],
-  externalSkills: { include: ["agent-browser", "rex"] },
+  allowedSkills: ["golang", "agent-browser", "rex"],
   // Long read-only scans run in background debugger tasks, when its depth allows spawning.
   roles: ["debugger"],
   detailSchema: Type2.Object(
@@ -312,7 +309,7 @@ var codeLead = defineScenario({
   // (opt-in, src/project-state) mark its design's progress and repair mechanical drift.
   tools: ["codemode", "read", "bash", "edit", "write", "project_fix", "project_update", "project_sync"],
   mcpServers: ["gopls"],
-  externalSkills: { include: ["agent-browser"] },
+  allowedSkills: ["golang", "agent-browser"],
   roles: ["code-writer", "debugger"],
   // lead -> code-writer tasks, which never spawn: a flat tree is easier to review.
   depth: 1
@@ -490,11 +487,12 @@ function keepSkill(baseDir, skillsDir, profile, knownProfiles) {
   return top === profile || !knownProfiles.includes(top);
 }
 function skillActive(rules, name, baseDir) {
-  if (!rules.scenario && !rules.project) return true;
-  if (rules.project?.has(name)) return true;
-  const s = rules.scenario;
-  if (!s) return false;
-  return isPackageSkill(baseDir, rules.skillsDir) ? keepSkill(baseDir, rules.skillsDir, s.name, s.known) : s.include.has(name);
+  const { scenario: s, project: p } = rules;
+  if (!s) return p ? p.has(name) : true;
+  const listed = s.allowed.has(name);
+  if (!listed && isPackageSkill(baseDir, rules.skillsDir) && keepSkill(baseDir, rules.skillsDir, s.name, s.known)) return true;
+  if (s.role) return s.allowed.has(name) && (!p || p.has(name));
+  return p ? p.has(name) : s.allowed.has(name);
 }
 
 // src/scenario-profile/index.ts
@@ -565,7 +563,7 @@ function scenarioProfile(pi, skillsDir = defaultSkillsDir(), externalRoots = ext
   const root = real(skillsDir);
   const kept = /* @__PURE__ */ new Map();
   let included = [];
-  let includedNames = /* @__PURE__ */ new Set();
+  let allowedNames = /* @__PURE__ */ new Set();
   let projectInclude;
   let projectSkills = [];
   const recordProfile = (ctx, name) => recordProfileEntry(pi, kind, ctx.sessionManager.getEntries(), name);
@@ -578,22 +576,25 @@ function scenarioProfile(pi, skillsDir = defaultSkillsDir(), externalRoots = ext
   let projectLoadedFirst = false;
   const rules = () => ({
     skillsDir: root,
-    ...scenario && { scenario: { name: scenario.name, known: registry2.profileNames(), include: includedNames } },
+    ...scenario && {
+      scenario: { name: scenario.name, known: registry2.profileNames(), role: kind.what === "role", allowed: allowedNames }
+    },
     ...projectInclude && { project: new Set(projectInclude) }
   });
   const select = (base, extra) => {
     const r = rules();
-    const out = base.filter((s) => {
+    const active = (s) => {
       let keep = kept.get(s.baseDir);
       if (keep === void 0) {
         keep = skillActive(r, s.name, real(s.baseDir));
         kept.set(s.baseDir, keep);
       }
       return keep;
-    });
+    };
+    const out = base.filter(active);
     const present = new Set(out.map((s) => s.name));
     for (const s of extra) {
-      if (present.has(s.name)) continue;
+      if (present.has(s.name) || !active(s)) continue;
       present.add(s.name);
       out.push(s);
     }
@@ -603,7 +604,8 @@ function scenarioProfile(pi, skillsDir = defaultSkillsDir(), externalRoots = ext
     const base = pi.getCommands().filter((c) => c.source === "skill").map((c) => ({ name: c.name.replace(/^skill:/, ""), baseDir: dirname2(c.sourceInfo.path), description: c.description ?? "" }));
     const selected = select(base, [...included, ...projectSkills]);
     const skills = selected.map((s) => s.name);
-    const missing = (projectInclude ?? []).filter((n) => !skills.includes(n));
+    const installed = new Set([...base, ...projectSkills].map((s) => s.name));
+    const missing = (projectInclude ?? []).filter((n) => !installed.has(n));
     const descriptions = Object.fromEntries(selected.map((s) => [s.name, s.description]));
     pi.events.emit(SKILLS_CHANNEL, { skills, missing, descriptions });
   };
@@ -705,8 +707,8 @@ function scenarioProfile(pi, skillsDir = defaultSkillsDir(), externalRoots = ext
   });
   const applyProfile = (profile, ctx) => {
     scenario = profile;
-    included = loadIncluded(profile.externalSkills?.include ?? [], externalRoots);
-    includedNames = new Set(profile.externalSkills?.include ?? []);
+    included = loadIncluded(profile.allowedSkills ?? [], [skillsDir, ...externalRoots]);
+    allowedNames = new Set(profile.allowedSkills ?? []);
     kept.clear();
     pi.setActiveTools(scenarioActiveTools(profile.tools, pi.getActiveTools(), pi.getAllTools(), profile.disabledTools));
     registerMcpServers(profile, ctx);

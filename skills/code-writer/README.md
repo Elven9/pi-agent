@@ -2,7 +2,7 @@
 
 Skills loaded only for the `code-writer` role (`src/shared/profiles/roles/code-writer.ts`).
 This is a **role folder**: only subagents running this role load these skills; other scenarios
-and roles leave them out.
+and roles leave them out unless they allow them (`allowedSkills`, see `skills/README.md`).
 
 ```
 skills/code-writer/<skill>/SKILL.md     name: <skill>
