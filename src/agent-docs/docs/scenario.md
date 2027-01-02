@@ -24,9 +24,12 @@ the-sculptor, debugger) run only as subagents, spawned by a leader: see
 
 Both follow the shared `project-folder` skill for the `--project` folder: its code repos are the
 `repos` entries of `project.yaml`, cloned into `repos/<name>/` (`/project sync`), and code is
-committed only there, never in the project repo. When the work is a goal (`goals/` of the project
-folder), sculptor-lead sets a repo's row to `ready` when its design is; you then run `code-lead`
-on that design.
+committed only there, never in the project repo. Goal and plan state (statuses, milestones, a
+goal's repos) lives in front matter and changes only through the project state tools
+(`project_update`, `goal_create`, `plan_create`, `project_fix`), which regenerate the indexes and
+commit. When the work is a goal (`goals/` of the project folder), a repo's row shows its plan's
+status; once sculptor-lead sets a design `ready`, you run `code-lead` on it, which marks its
+modules and the design `implementing` and `implemented` as they merge.
 
 ## Run
 

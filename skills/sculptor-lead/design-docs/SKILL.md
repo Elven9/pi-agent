@@ -18,39 +18,59 @@ A design is not tied to a release version. Each design is one change to the targ
 codename: `<YYYY-MM>-<adjective>-<noun>`, e.g. `2026-12-amber-falcon` (year and month the
 design started, then two random words). Pick one that no existing design uses; never rename it.
 
-Every main design opens with this header:
+State lives in YAML front matter, nowhere else (see the `project-folder` skill for the state
+model). Every main design opens with this front matter:
 
 ```markdown
+---
+codename: 2026-12-amber-falcon
+status: draft
+repo: <repos[].name of the repo the design changes>
+goal: <goal folder name, e.g. 2026-12-search-rollout; omit when none>
+based_on:
+  - <repo>@<commit sha>
+  - design 2026-11-quiet-otter@<commit sha>
+---
 # <title>
-
-- Codename: 2026-12-amber-falcon
-- Status: draft | ready | implemented
-- Target: <repo (and path) the design changes>
-- Based on: <repo>@<commit sha>; design 2026-11-quiet-otter@<commit sha>
-- Goal: <link to the goal it belongs to; omit when none>
 ```
+
+- `status`: `draft → ready → implementing → implemented`; `blocked` (back to where it left)
+  and `dropped` from any non-final status. `branch` is optional (default `feat/<codename>`).
 
 A design changes one repo. Work that spans several repos is a goal (`project-folder` skill):
 its project-wide design comes first, then one design per repo.
 
-- `Based on` lists what the design builds on: a commit of the target (`git rev-parse HEAD`
+- `based_on` lists what the design builds on: a commit of the target (`git rev-parse HEAD`
   when you read it), and other designs it extends or replaces, pinned to the commit (or comment
   revision) you read. Give at least one entry, and update it when you re-read a newer state.
-- Every plan starts with the same codename, its own status, `Role: <role>` (who executes it:
-  `code-writer` unless the plan names another role) and a link to the main design.
+- Every plan starts with front matter holding `role` (who executes it: `code-writer` unless
+  the plan names another role) and its own `status`; it sits in the design's `plan/` folder:
+
+  ```markdown
+  ---
+  role: code-writer
+  status: draft
+  ---
+  # Plan: <module>
+  ```
+- In the design repo layout, start a design with `plan_create` (it picks a free codename, pins
+  `based_on` to the repo's HEAD, writes `design.md` and the plan skeletons as `draft`, links
+  the goal and commits), and change every status with `project_update`; never edit `status` by
+  hand. Other front matter (`based_on`, a new plan's `role`) is hand-written.
 - `ready` is set only when the user says so. When you think a plan or the design is ready (no open
   questions, exact interfaces, acceptance criteria that can be checked), say so and ask.
 
 ## Start or continue
 
 1. Pick the layout (see Layout) and look for existing designs in it. If there are none, or the user asks for a new one,
-   pick a codename and fill in the header.
-2. If designs exist, read the main design and plans of the one in progress (the newest draft,
+   start one (`plan_create` in the design repo layout; otherwise pick a codename and write the
+   front matter).
+2. If designs exist (`project_state` lists them with their status), read the main design and plans of the one in progress (the newest draft,
    unless the user names another) before you change anything. Summarize to the user where the
    design stands: what is settled, which plans are missing or still drafts, the open questions.
    Then continue from there.
 3. A design whose modules are implemented is closed: start a new design (new codename) whose
-   `Based on` points to it instead of editing it. Ask when it is unclear whether one is closed.
+   `based_on` points to it instead of editing it. Ask when it is unclear whether one is closed.
 
 ## Layout
 
@@ -64,7 +84,7 @@ clear), then read its reference and follow it:
 
 Both hold the same content:
 
-- **Main design**: kept high level. Header (above), goal, division of responsibility, system
+- **Main design**: kept high level. Front matter (above), goal, division of responsibility, system
   boundary (in scope / out of scope), architecture (modules, how they connect, the one question
   each answers), key behaviors, decisions and open questions. It has a table linking every module
   plan (mark the ones not drafted yet).

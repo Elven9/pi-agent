@@ -79,3 +79,10 @@ test("code-writer prompt ends with what its report holds", () => {
   assert.equal(heading, "Report");
   for (const field of ["filesChanged", "commits", "assumptions"]) assert.ok(body.includes(`\`${field}\``), field);
 });
+
+const STATE_RULE =
+  "When you have the `project_state` and `project_check` tools, you may call them to orient; never change project state (statuses, milestones, generated blocks, index files): your leader does.";
+
+test("code-writer may orient with project_state and project_check but never changes project state", () => {
+  assert.ok(codeWriter.systemPrompt.replace(/\s+/g, " ").includes(STATE_RULE));
+});

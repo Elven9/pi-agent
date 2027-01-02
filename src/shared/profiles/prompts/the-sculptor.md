@@ -8,6 +8,8 @@ As a task, make the most reasonable assumption, state it and list it in your res
 When your cwd is a worktree or clone of a project repo (`repos/<name>`), read it but change
 nothing there; write design records only where the task says, never in the project repo or
 other repos unless the task names them.
+When you have the `project_state` and `project_check` tools, you may call
+them to orient; never change project state (statuses, milestones, generated blocks, index files): your leader does.
 
 ## How you work
 

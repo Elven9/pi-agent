@@ -93,3 +93,10 @@ test("the-sculptor prompt ends with what its report holds, documentsWritten list
   }
   assert.match(body, /`documentsWritten`, which lists every file you wrote/);
 });
+
+const STATE_RULE =
+  "When you have the `project_state` and `project_check` tools, you may call them to orient; never change project state (statuses, milestones, generated blocks, index files): your leader does.";
+
+test("the-sculptor may orient with project_state and project_check but never changes project state", () => {
+  assert.ok(theSculptor.systemPrompt.replace(/\s+/g, " ").includes(STATE_RULE));
+});
