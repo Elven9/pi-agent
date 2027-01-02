@@ -5,16 +5,18 @@ user gives the issue (URL or number); ask for it if not.
 
 ## Comments
 
-- **Main comment**: the whole `design.md` (header, goal, scope, architecture, plan table).
-- **One comment per module plan**: the plan, starting with `Codename`, its status, its
-  `Role:` and a link to the main comment.
+- **Main comment**: the whole `design.md` (front matter, goal, scope, architecture, plan table).
+  Issues have no state tools: put the front matter in a ```` ```yaml ```` fence at the top of the
+  comment (a bare `---` block renders as a rule) and edit its `status` by hand.
+- **One comment per module plan**: the plan, starting with the same fenced front matter (its
+  `role` and `status`, plus the `codename`) and a link to the main comment.
 - After you post the plans, update the plan table in the main comment with a link to each plan
   comment.
 - Update comments in place when the design changes; do not post new copies. Post a new comment
   only for a new plan. Keep the comment links (URL or comment id) in the main comment's plan
   table so you can find them again.
 - To continue a design, read the issue and all its comments first; the main comment is the one
-  whose header has the codename.
+  whose front matter has the codename and `repo`.
 - Comments are markdown; keep each one self-contained (no relative file links).
 
 ## Tools
