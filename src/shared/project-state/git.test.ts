@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { branchMerged, commitExists, repoFacts } from "./git.ts";
+import { branchMerged, branchMergeEvidence, commitExists, mergesBranch, repoFacts } from "./git.ts";
 import { commit, git, initRepo, tmpProject } from "./test-helpers.ts";
 
 /** A bare origin with main, and a clone of it. */
@@ -105,6 +105,43 @@ test("branchMerged: a remote-only branch fast-forwarded into main does not count
   git(src, "push", "-q", join(root, "origin.git"), "main", "feat/rff");
   git(clone, "fetch", "-q");
   assert.equal(await branchMerged(clone, "feat/rff", "main"), false);
+});
+
+/** A clone whose main has a merge commit with `subject` and no branch left behind. */
+async function mergedAndDeleted(branch: string, subject?: string) {
+  const { clone } = await cloned();
+  git(clone, "checkout", "-q", "-b", branch);
+  await commit(clone, "d.txt");
+  git(clone, "checkout", "-q", "main");
+  git(clone, "merge", "-q", "--no-ff", ...(subject ? ["-m", subject] : []), branch);
+  git(clone, "branch", "-q", "-D", branch);
+  return clone;
+}
+
+test("branchMerged: a branch deleted after a --no-ff merge is merged, by its merge commit", async () => {
+  const clone = await mergedAndDeleted("feat/gone");
+  assert.equal(await branchMerged(clone, "feat/gone", "main"), true);
+  assert.equal(await branchMergeEvidence(clone, "feat/gone", "main"), `merge commit ${git(clone, "rev-parse", "--short", "HEAD").trim()}`);
+});
+
+test("branchMerged: a deleted branch's merge commit may say into <x>, remote-tracking origin/<branch> or a GitHub pull request", async () => {
+  for (const subject of ["Merge branch 'feat/v' into main", "Merge remote-tracking branch 'origin/feat/v'", "Merge pull request #12 from someone/feat/v"]) {
+    const clone = await mergedAndDeleted("feat/v", subject);
+    assert.equal(await branchMerged(clone, "feat/v", "main"), true, subject);
+  }
+});
+
+test("branchMerged: the merge commit of a similarly named branch does not count", async () => {
+  const clone = await mergedAndDeleted("feat/x-2");
+  assert.equal(await branchMerged(clone, "feat/x", "main"), false);
+  assert.equal(mergesBranch("Merge pull request #3 from someone/feat/x-2", "feat/x"), false);
+  assert.equal(mergesBranch("Merge branch 'feat/x' of https://example.invalid/r into main", "feat/x"), false);
+});
+
+test("branchMerged: no branch and no merge commit naming it is not merged", async () => {
+  const { clone } = await cloned();
+  await commit(clone, "m.txt");
+  assert.equal(await branchMerged(clone, "feat/never", "main"), false);
 });
 
 test("commitExists: true for a commit of the clone, false for an unknown sha", async () => {

@@ -18,6 +18,22 @@ folder to be in a git repository, because they commit each change.
 | `project_repo_add` | `remote`, `name?`, `branch?`, `path?` | `/project add` as a tool; commits `chore(project): add repo <name>` |
 | `project_sync` | `names?` | `/project sync` as a tool; commits new ignore lines (`chore(project): ignore repos`) |
 
+### project_check: merged plan branches
+
+A `ready` or `implementing` design is reported `status-merged` when its branch (`branch`, else
+`feat/<codename>`) is merged into the repo's default branch (local or `origin/`). The message says
+how it was seen:
+
+- `branch merged`: the branch (local or `origin/`) still exists, its tip is in the default
+  branch and it has work of its own: a merge commit on the default branch's first-parent history
+  has the tip as a second parent, or the tip is on that history (fast-forward) and differs from
+  where the local branch was created (its reflog). A just-created branch without commits does not
+  count.
+- `merge commit <sha>`: the branch is gone (merged, then deleted) and a merge commit on the
+  default branch's first-parent history has the subject `Merge branch '<branch>'` (optionally
+  `… into <x>`), `Merge remote-tracking branch 'origin/<branch>'` or `Merge pull request #<n>
+  from <owner>/<branch>`. The name matches whole: `feat/x-2` is not `feat/x`.
+
 ### project_update
 
 - `target`: `{goal}`, `{goal, milestone}`, `{plan: "<repo>/<codename>"}` or `{plan, module}`.
