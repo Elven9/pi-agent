@@ -7,7 +7,8 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import projectContext, { createProjectContext } from "./index.ts";
 import { ENTRY, PROJECT_CHANNEL, PROJECT_READ } from "../shared/protocol.ts";
 import { ALLOW_SETUP_CHANGE_CHANNEL } from "../shared/session-setup.ts";
-import { CliError, type CliRunner } from "../shared/project-source.ts";
+import { CliError, execCli, type CliRunner } from "../shared/project-source.ts";
+import type { SyncRunner } from "../shared/project-sync.ts";
 import { execFileSync } from "node:child_process";
 
 const hasJust = (() => {
@@ -26,7 +27,7 @@ function fakePi(
   flags: Record<string, string | undefined>,
   cwd: string,
   piContextFiles: ContextFile[] = [],
-  o: { settings?: object; run?: CliRunner; active?: string[] } = {},
+  o: { settings?: object; run?: CliRunner; syncRun?: SyncRunner; active?: string[] } = {},
 ) {
   const handlers = new Map<string, (event: any, ctx: any) => any>();
   const tools = new Map<string, { exposure?: string; execute: (...args: any[]) => Promise<any> }>();
@@ -59,7 +60,7 @@ function fakePi(
     ui: { notify: (message: string) => void notices.push(message) },
     sessionManager: { getEntries: () => entries.map((e) => ({ type: "custom", ...e })) },
   };
-  (o.run ? createProjectContext({ run: o.run }) : projectContext)(pi);
+  (o.run || o.syncRun ? createProjectContext({ run: o.run, syncRun: o.syncRun }) : projectContext)(pi);
   return {
     get active() {
       return active;
@@ -73,7 +74,8 @@ function fakePi(
       return shutdown;
     },
     emit: (name: string, event: object = {}) => handlers.get(name)?.({ type: name, ...event }, ctx),
-    command: (name: string) => commands.get(name)!.handler("", ctx),
+    command: (name: string, args = "") => commands.get(name)!.handler(args, ctx),
+    completions: (name: string, prefix: string) => (commands.get(name) as any).getArgumentCompletions(prefix),
     /** Another extension's announcement (e.g. scenario-profile's --allow-setup-change). */
     hear: (channel: string, data: unknown) => listeners.get(channel)?.forEach((l) => l(data)),
   };
@@ -100,7 +102,7 @@ const PI_AGENTS_MD: ContextFile = { path: "/w/AGENTS.md", content: "From pi." };
 const payload = (text: string) => ({ system: [{ type: "text", text, cache_control: { type: "ephemeral" } }] });
 
 test("adds the project sections after pi's own, the same on every prompt", async () => {
-  const project = await tmp({ "project.yaml": "version: 1\nname: demo\nrules: [Be careful.]\n" });
+  const project = await tmp({ "project.yaml": "version: 1\nname: demo\nrepos: []\nrules: [Be careful.]\n" });
   const workspace = await tmp({ "AGENTS.md": "Use pnpm.\n" });
   const pi = fakePi({ project }, workspace);
   await pi.emit("session_start");
@@ -116,7 +118,7 @@ test("adds the project sections after pi's own, the same on every prompt", async
 
   // Announced for /context: at session start (not applied yet), then on each prompt.
   const atStart = pi.announced[0] as { sections: string[] };
-  assert.deepEqual(atStart, { project: { name: "demo", dir: project }, block: "", sections: atStart.sections, folder: project });
+  assert.deepEqual(atStart, { project: { name: "demo", dir: project }, block: "", sections: atStart.sections, folder: project, repos: [] });
   // Block B's section names are announced before any prompt (for /context in resumed sessions).
   assert.equal(atStart.sections[0], "project");
   assert.ok(atStart.sections.includes("project_rules"));
@@ -127,8 +129,99 @@ test("adds the project sections after pi's own, the same on every prompt", async
   assert.match(pi.notices[0], /Block B total: ~\d+ tokens$/);
 });
 
+test("announces project.yaml's worktrees dir and the repos (absolute paths) for the worktree extension", async () => {
+  const project = await tmp({
+    "project.yaml": "version: 1\nname: demo\nrepos:\n  - { name: core, url: u }\n  - { name: web, url: u2, path: code/web }\nworktrees:\n  dir: .worktrees\n",
+  });
+  const pi = fakePi({ project }, await tmp({}), [], { run: async () => "" });
+  await pi.emit("session_start");
+  const announced = pi.announced[0] as { worktreesDir?: string; repos?: unknown };
+  assert.equal(announced.worktreesDir, join(project, ".worktrees"));
+  assert.deepEqual(announced.repos, [
+    { name: "core", path: join(project, "repos", "core") },
+    { name: "web", path: join(project, "code", "web") },
+  ]);
+});
+
+test("session start warns when a repo path or the worktree folder is not git-ignored in the project repo", async (t) => {
+  const yaml = "version: 1\nname: demo\nrepos:\n  - { name: core, url: u }\n  - { name: web, url: u }\nworktrees:\n  dir: .worktrees\n";
+  const project = await tmp({ "project.yaml": yaml, ".gitignore": "/repos/core/\n" });
+  const errors: string[] = [];
+  t.mock.method(console, "error", (m: string) => void errors.push(m));
+
+  // Not a git repo (yet): nothing to say.
+  await fakePi({ project }, await tmp({}), [], { run: execCli }).emit("session_start");
+  assert.deepEqual(errors, []);
+
+  execFileSync("git", ["-C", project, "init", "-q"]);
+  const pi = fakePi({ project }, await tmp({}), [], { run: execCli });
+  await pi.emit("session_start");
+  assert.equal(pi.shutdown, false);
+  assert.deepEqual(errors, [
+    `[pi-agent] warning: Not git-ignored in the project repo ${project}: repos/web/, .worktrees/. Run /project sync to add them to .gitignore (and the repos to .ignore), then commit.`,
+  ]);
+});
+
+test("/project sync clones the repos and appends the ignore entries; names select repos; unknown names are errors", async (t) => {
+  t.mock.method(console, "error", () => {}); // the startup ignore warning
+  const root = await tmp({});
+  const src = join(root, "src");
+  await mkdir(src);
+  const g = (dir: string, ...args: string[]) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { stdio: "ignore" });
+  g(src, "init", "-q", "-b", "main");
+  g(src, "commit", "-q", "--allow-empty", "-m", "one");
+  execFileSync("git", ["clone", "-q", "--bare", src, join(root, "remote.git")]);
+  const yaml = `version: 1\nname: demo\nrepos:\n  - { name: core, url: "${join(root, "remote.git")}" }\n  - { name: web, url: "${join(root, "missing.git")}" }\n`;
+  const project = await tmp({ "project.yaml": yaml });
+  execFileSync("git", ["-C", project, "init", "-q"]);
+  const pi = fakePi({ project }, await tmp({}), [], { run: async () => "" });
+  await pi.emit("session_start");
+
+  assert.deepEqual(pi.completions("project", "s"), [{ value: "sync ", label: "sync" }]);
+  assert.deepEqual(pi.completions("project", "sync core w"), [{ value: "sync core web", label: "web", description: "repos/web" }]);
+  assert.equal(pi.completions("project", "sync core c"), null);
+
+  await pi.command("project", "sync nope core");
+  assert.deepEqual(pi.notices, ["Unknown repo nope (known: core, web)."]);
+
+  pi.notices.length = 0;
+  await pi.command("project", "sync core");
+  assert.equal(pi.notices[0], "Syncing 1 repo of demo…");
+  assert.equal(
+    pi.notices[1],
+    [
+      `Project sync (${project}):`,
+      "  core (repos/core): cloned: cloned into repos/core",
+      "Added to .gitignore: /repos/core/ /repos/web/",
+      "Added to .ignore: !/repos/core/ !/repos/web/",
+      "Commit them in the project repo.",
+    ].join("\n"),
+  );
+
+  pi.notices.length = 0;
+  await pi.command("project", "sync");
+  assert.match(pi.notices[1], /^  core \(repos\/core\): updated: up to date with origin\/main$/m);
+  assert.match(pi.notices[1], /^  web \(repos\/web\): FAILED: git clone failed:$/m);
+  assert.match(pi.notices[1], /\.gitignore and \.ignore already have every entry\.$/);
+
+  pi.notices.length = 0;
+  await pi.command("project", "bogus");
+  assert.match(pi.notices[0], /^Unknown subcommand "bogus"\n\/project: show/);
+});
+
+test("/project sync needs a local project", async () => {
+  const remote = fakePi({}, await tmp({}), [], { settings: SETTINGS, run: fakeGh(REMOTE_FILES, []) });
+  await remote.emit("session_start");
+  await remote.command("project", "sync");
+  assert.deepEqual(remote.notices, ["https://github.com/acme/proj@v1.0.0 is a remote project: /project sync works only with a local project folder."]);
+  const none = fakePi({}, await tmp({}));
+  await none.emit("session_start");
+  await none.command("project", "sync");
+  assert.match(none.notices[0], /^No project: \/project sync needs a local project folder/);
+});
+
 test("justfiles: the commands section lists each recipe with the full command that runs it", { skip: hasJust ? false : "just is not installed" }, async () => {
-  const project = await tmp({ "project.yaml": "version: 1\nname: demo\n", justfile: "# Run the tests.\ntest:\n  npm test\n" });
+  const project = await tmp({ "project.yaml": "version: 1\nname: demo\nrepos: []\n", justfile: "# Run the tests.\ntest:\n  npm test\n" });
   const workspace = await tmp({});
   const pi = fakePi({ project }, workspace);
   await pi.emit("session_start");
@@ -145,7 +238,7 @@ test("justfiles: the commands section lists each recipe with the full command th
 });
 
 test("just not installed: no commands section, a warning, the session goes on", async (t) => {
-  const project = await tmp({ "project.yaml": "version: 1\nname: demo\n", justfile: "test:\n  npm test\n" });
+  const project = await tmp({ "project.yaml": "version: 1\nname: demo\nrepos: []\n", justfile: "test:\n  npm test\n" });
   const run: CliRunner = async (command) => {
     throw new CliError(`${command} is not installed (or not on PATH)`, "", true);
   };
@@ -167,7 +260,7 @@ test("without --project or AGENTS.md it adds nothing", async () => {
 });
 
 test("with --project, pi's context files are dropped (as with -nc)", async () => {
-  const project = await tmp({ "project.yaml": "version: 1\nname: demo\n" });
+  const project = await tmp({ "project.yaml": "version: 1\nname: demo\nrepos: []\n" });
   const workspace = await tmp({ "AGENTS.md": "Use pnpm.\n" });
   const piFiles = [{ path: "/home/AGENTS.md", content: "Global." }, PI_AGENTS_MD];
   const pi = fakePi({ project }, workspace, piFiles);
@@ -237,7 +330,7 @@ test("without --project and without pi's context files (-nc), AGENTS.md is block
 });
 
 test("a relative --project resolves against the cwd", async () => {
-  const workspace = await tmp({ "project.yaml": "version: 1\nname: here\n" });
+  const workspace = await tmp({ "project.yaml": "version: 1\nname: here\nrepos: []\n" });
   const pi = fakePi({ project: "." }, workspace);
   await pi.emit("session_start");
   assert.equal(promptSections(pi).project, "name: here");
@@ -273,7 +366,7 @@ function fakeGh(files: Record<string, string>, calls: string[][] = []): CliRunne
 
 const SETTINGS = { project: { repo: "https://github.com/acme/proj", type: "github", tag: "v1.0.0" } };
 const REMOTE_FILES = {
-  "project.yaml": "version: 1\nname: remote-demo\ndocs:\n  - path: docs/a.md\n    when: Always.\n",
+  "project.yaml": "version: 1\nname: remote-demo\nrepos: []\ndocs:\n  - path: docs/a.md\n    when: Always.\n",
   "docs/a.md": "line 1\nline 2\nline 3\n",
 };
 
@@ -310,7 +403,7 @@ test("settings.json project: loads project.yaml from the repo without --project"
 });
 
 test("--project wins over settings.json project (not even read)", async () => {
-  const project = await tmp({ "project.yaml": "version: 1\nname: local\n" });
+  const project = await tmp({ "project.yaml": "version: 1\nname: local\nrepos: []\n" });
   const run: CliRunner = async () => assert.fail("gh must not run");
   const pi = fakePi({ project }, await tmp({}), [], { settings: { project: { bogus: true } }, run, active: ["read", PROJECT_READ] });
   await pi.emit("session_start");
@@ -389,7 +482,7 @@ test("invalid settings.json project or a missing tag: error entry and shutdown",
 
 test("settings.json local project: dir resolved against the session cwd, no project_read", async () => {
   const workspace = await tmp({});
-  const project = await tmp({ "project.yaml": "version: 1\nname: from-settings\n" });
+  const project = await tmp({ "project.yaml": "version: 1\nname: from-settings\nrepos: []\n" });
   const run: CliRunner = async () => assert.fail("gh must not run");
   const settings = { project: { type: "local", dir: relative(workspace, project) } };
   const pi = fakePi({}, workspace, [], { settings, run });
@@ -401,7 +494,7 @@ test("settings.json local project: dir resolved against the session cwd, no proj
   assert.equal(pi.exposure(PROJECT_READ), "hidden");
 
   // --project still wins.
-  const flagged = await tmp({ "project.yaml": "version: 1\nname: flag\n" });
+  const flagged = await tmp({ "project.yaml": "version: 1\nname: flag\nrepos: []\n" });
   const both = fakePi({ project: flagged }, workspace, [], { settings, run });
   await both.emit("session_start");
   assert.equal(promptSections(both).project, "name: flag");
@@ -410,7 +503,7 @@ test("settings.json local project: dir resolved against the session cwd, no proj
 test("settings.json local project: a missing or invalid project.yaml is an error", async () => {
   for (const [files, message] of [
     [{}, /Cannot read .*project\.yaml: no such file/],
-    [{ "project.yaml": "version: 1\nname: x\nbogus: 1\n" }, /Invalid .*project\.yaml:\n\/bogus is not a known key/],
+    [{ "project.yaml": "version: 1\nname: x\nrepos: []\nbogus: 1\n" }, /Invalid .*project\.yaml:\n\/bogus is not a known key/],
   ] as const) {
     const dir = await tmp(files);
     const pi = fakePi({}, await tmp({}), [], { settings: { project: { type: "local", dir } } });
@@ -421,7 +514,7 @@ test("settings.json local project: a missing or invalid project.yaml is an error
 });
 
 test("announces a local project's folder and the resolved project.worktreeDir for the worktree extension", async () => {
-  const project = await tmp({ "project.yaml": "version: 1\nname: demo\n" });
+  const project = await tmp({ "project.yaml": "version: 1\nname: demo\nrepos: []\n" });
   const workspace = await tmp({});
   const viaFlag = fakePi({ project }, workspace);
   await viaFlag.emit("session_start");
@@ -438,7 +531,7 @@ test("announces a local project's folder and the resolved project.worktreeDir fo
 });
 
 test("pi-agent.project entry: local and remote, once per setup, none without a project", async () => {
-  const dir = await tmp({ "project.yaml": "version: 1\nname: local\n" });
+  const dir = await tmp({ "project.yaml": "version: 1\nname: local\nrepos: []\n" });
   const local = fakePi({ project: dir }, await tmp({}));
   await local.emit("session_start");
   await local.emit("session_start", { reason: "resume" });
@@ -476,7 +569,7 @@ test("setup rule: resume reads the recorded project at its commit; startup misma
   assert.equal((bumped.entries[1]!.data as { source: { tag: string } }).source.tag, "v1.0.0");
 
   // startup with another project, or none: error and exit.
-  const local = await tmp({ "project.yaml": "version: 1\nname: local\n" });
+  const local = await tmp({ "project.yaml": "version: 1\nname: local\nrepos: []\n" });
   const error = console.error;
   console.error = () => {};
   try {

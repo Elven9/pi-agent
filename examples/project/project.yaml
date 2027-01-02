@@ -13,6 +13,17 @@ rules:
 
 # Commands are not listed here: they are the recipes in ./justfile (run with `just <recipe>`).
 
+# Code repos the project works on, cloned into repos/<name>/ by `/project sync` (git-ignored by
+# the project repo). This repo is its own project, so there are none. An entry looks like:
+#   - name: jarvis-core
+#     url: git@github.com:Elven9/jarvis-core.git
+#     branch: main            # optional; default: the remote's default branch
+repos: []
+
+# Folder for new worktrees (worktree_add), relative to this folder.
+worktrees:
+  dir: .worktrees
+
 # Strictly step-by-step instructions for one specific task each. Read on demand.
 workflows:
   - path: workflows/add-scenario.md

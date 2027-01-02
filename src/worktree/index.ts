@@ -14,9 +14,11 @@ import {
   isInside,
   realpathNearest,
   removeEmptyParent,
+  repoWorktreeSetting,
   resolveWorktreeDir,
   seedSettings,
   workspaceRepos,
+  worktreeDirFromSession,
   worktreePath,
   worktreeSetting,
   type AddedFrom,
@@ -64,7 +66,7 @@ export const TOOL = {
 const REPO = Type.Optional(
   Type.String({
     description:
-      "Repository folder (relative to the session's working directory, or absolute). Default: the entered worktree's repository, else the one the working directory is in.",
+      "Repository folder (relative to the session's working directory, or absolute), or the name of one of the project's repos. Default: the entered worktree's repository, else the one the working directory is in.",
   }),
 );
 const BRANCH = Type.String({ minLength: 1, description: "Branch name, e.g. feat/login" });
@@ -79,6 +81,12 @@ const ENTER_PARAMETERS = Type.Object({ branch: BRANCH, repo: REPO });
 const REMOVE_PARAMETERS = Type.Object({ branch: BRANCH, repo: REPO });
 const LIST_PARAMETERS = Type.Object({});
 const EXIT_PARAMETERS = Type.Object({});
+
+const exists = (path: string) =>
+  stat(path).then(
+    () => true,
+    () => false,
+  );
 
 /** Single-quoted for sh. */
 const shellQuote = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
@@ -141,9 +149,12 @@ export interface WorktreeOptions {
 /**
  * Worktree extension (agent docs: src/agent-docs/docs/worktree.md). Tools `worktree_add`,
  * `worktree_enter`, `worktree_remove`, `worktree_list`, `worktree_exit` and the `/worktree` command; the folder for
- * new worktrees comes from shared/worktree.ts (`project.worktreeDir`, then `worktree.dir`, then
- * `.pi/worktree` in the local project's folder or the cwd). Must load after the project extension
- * (it reads PROJECT_CHANNEL for the project's folder and `worktreeDir`).
+ * new worktrees comes from shared/worktree.ts (`project.worktreeDir`, then project.yaml's
+ * `worktrees.dir`, then `worktree.dir` of the session's settings, then `worktree.dir` of the
+ * target repo's own `.pi/settings.json`, then `.pi/worktree` in the local project's folder or
+ * the cwd). Must load after the project extension (it reads PROJECT_CHANNEL for the project's
+ * folder, `worktreeDir`, `worktreesDir` and repos). A `repo` argument may name a project repo;
+ * `worktree_list` includes the project's cloned repos.
  *
  * Entering a worktree (a tool or `/worktree enter`) is recorded as a `pi-agent.worktree` entry, so
  * it survives /resume and follows /tree. While entered:
@@ -163,12 +174,28 @@ export function createWorktree(options: WorktreeOptions = {}) {
     let project: ProjectAnnounced | undefined;
     pi.events.on(PROJECT_CHANNEL, (data) => void (project = data as ProjectAnnounced));
 
-    const worktreeDir = (cwd: string) =>
-      resolveWorktreeDir({ projectWorktreeDir: project?.worktreeDir, settingDir: setting?.dir, projectFolder: project?.folder, cwd });
+    /** Folder for a new worktree of `repo` (a main checkout); see shared/worktree.ts for the order. */
+    const worktreeDir = async (cwd: string, repo: string) => {
+      const session = { projectWorktreeDir: project?.worktreeDir, projectYamlDir: project?.worktreesDir, settingDir: setting?.dir };
+      // The repo's own settings only matter when the session sets no folder (and may be invalid).
+      const repoSetting = worktreeDirFromSession(session) ? undefined : await repoWorktreeSetting(repo);
+      return resolveWorktreeDir({ ...session, repoSettingDir: repoSetting?.dir, repo, projectFolder: project?.folder, cwd });
+    };
 
-    /** Main checkout for a `repo` argument (see REPO). */
+    /**
+     * Main checkout for a `repo` argument (see REPO): a folder, else the project repo of that
+     * name (when no such folder exists).
+     */
     const repoOf = async (repo: string | undefined, cwd: string) => {
-      if (repo !== undefined && repo !== "") return git.mainCheckout(resolve(cwd, expandHome(repo)));
+      if (repo !== undefined && repo !== "") {
+        const path = resolve(cwd, expandHome(repo));
+        const named = project?.repos?.find((r) => r.name === repo);
+        if (named && !(await exists(path))) {
+          if (!(await exists(named.path))) throw new Error(`Project repo ${repo} is not cloned yet (${named.path}); the user can clone it with /project sync`);
+          return git.mainCheckout(named.path);
+        }
+        return git.mainCheckout(path);
+      }
       if (active) return active.repo;
       if (!(await git.isRepo(cwd))) throw new Error(`${cwd} is not in a git repository; pass repo`);
       return git.mainCheckout(cwd);
@@ -201,7 +228,7 @@ export function createWorktree(options: WorktreeOptions = {}) {
     const add = async (p: { branch: string; repo?: string; base?: string; enter?: boolean }, ctx: ExtensionContext) => {
       const cwd = ctx.cwd;
       const repo = await repoOf(p.repo, cwd);
-      const path = worktreePath(worktreeDir(cwd), repo, p.branch);
+      const path = worktreePath(await worktreeDir(cwd, repo), repo, p.branch);
       const from = await git.add({ repo, branch: p.branch, path, base: p.base });
       await excludePiFolder(await git.commonDir(repo));
       const settings = await seedSettings({ main: repo, worktree: path, project: safeProjectSetting(), cwd });
@@ -236,7 +263,7 @@ export function createWorktree(options: WorktreeOptions = {}) {
     };
 
     const list = async (cwd: string) => {
-      const repos = await workspaceRepos(git, cwd);
+      const repos = await workspaceRepos(git, cwd, project?.repos?.map((r) => r.path));
       if (active && !repos.includes(active.repo)) repos.push(active.repo);
       const all = await Promise.all(
         repos.map(async (repo) => ({
@@ -384,9 +411,9 @@ export function createWorktree(options: WorktreeOptions = {}) {
 
     const USAGE = [
       "/worktree list",
-      "/worktree add <branch> [--repo <dir>] [--base <ref>] [--enter]",
-      "/worktree enter <branch> [--repo <dir>]",
-      "/worktree remove <branch> [--repo <dir>]",
+      "/worktree add <branch> [--repo <dir|name>] [--base <ref>] [--enter]",
+      "/worktree enter <branch> [--repo <dir|name>]",
+      "/worktree remove <branch> [--repo <dir|name>]",
       "/worktree exit",
     ].join("\n");
     const SUBCOMMANDS = ["list", "add", "enter", "remove", "exit"];

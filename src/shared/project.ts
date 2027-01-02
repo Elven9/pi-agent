@@ -6,6 +6,7 @@ import { parse as parseYaml } from "yaml";
 import type { JustCommands } from "./just.ts";
 import { localSource, projectPath, type ProjectSource } from "./project-source.ts";
 import { PROJECT_READ } from "./protocol.ts";
+import { resolveFrom } from "./worktree.ts";
 
 /**
  * Project context: `project.yaml` in a read-only project
@@ -35,6 +36,37 @@ const IndexEntry = Type.Object(
   { additionalProperties: false },
 );
 
+/** Name of a project repo: one path segment. */
+export const REPO_NAME_PATTERN = "^[A-Za-z0-9._-]+$";
+/** Folder of a repo without `path`, relative to the project folder: `repos/<name>`. */
+export const DEFAULT_REPOS_DIR = "repos";
+
+const RepoSyncSchema = Type.Object(
+  {
+    /** Replaces the default clone; each runs with `sh -c` in the project folder when the repo's path is missing. */
+    clone: Type.Optional(Type.Array(Text)),
+    /** Replaces the default update; each runs with `sh -c` in the repo's folder when it exists. */
+    update: Type.Optional(Type.Array(Text)),
+  },
+  { additionalProperties: false },
+);
+
+/** A code repository the project works on, cloned into the project folder (`/project sync`). */
+const RepoSchema = Type.Object(
+  {
+    /** Unique; also accepted as the worktree tools' `repo` argument. */
+    name: Type.String({ pattern: REPO_NAME_PATTERN }),
+    url: Line,
+    /** Relative to the project folder; default `repos/<name>`. */
+    path: Type.Optional(Line),
+    /** Branch to check out and fast-forward; default: the remote's default branch. */
+    branch: Type.Optional(Line),
+    sync: Type.Optional(RepoSyncSchema),
+  },
+  { additionalProperties: false },
+);
+export type ProjectRepoEntry = Static<typeof RepoSchema>;
+
 export const ProjectManifestSchema = Type.Object(
   {
     version: Type.Literal(1),
@@ -55,10 +87,57 @@ export const ProjectManifestSchema = Type.Object(
      * folders (shared/external-skills.ts); not installed ones are skipped with a warning.
      */
     skills: Type.Optional(Type.Object({ include: Type.Array(Line) }, { additionalProperties: false })),
+    /** Code repos of the project, cloned into the project folder (git-ignored there). Required; may be empty. */
+    repos: Type.Array(RepoSchema),
+    worktrees: Type.Optional(
+      Type.Object(
+        {
+          /** Folder for new worktrees; `~` is expanded, a relative path is resolved against the project folder. */
+          dir: Type.Optional(Line),
+        },
+        { additionalProperties: false },
+      ),
+    ),
   },
   { additionalProperties: false },
 );
 export type ProjectManifest = Static<typeof ProjectManifestSchema>;
+
+/** A project repo with its path resolved. */
+export interface ProjectRepo {
+  name: string;
+  url: string;
+  /** Relative to the project folder, normalized (`repos/<name>` by default). */
+  relPath: string;
+  /** Absolute: inside a local project's folder. */
+  path: string;
+  branch?: string;
+  sync?: ProjectRepoEntry["sync"];
+}
+
+/** A repo entry's path relative to the project folder, normalized; undefined when it leaves the folder. */
+export const repoRelPath = (entry: ProjectRepoEntry) => projectPath(entry.path ?? `${DEFAULT_REPOS_DIR}/${entry.name}`);
+
+/** The repos of a local project, paths resolved against its folder, in manifest order. */
+export function projectRepos(project: { dir: string; manifest: ProjectManifest }): ProjectRepo[] {
+  return project.manifest.repos.map((r) => {
+    const relPath = repoRelPath(r)!; // checked by loadProject
+    return {
+      name: r.name,
+      url: r.url,
+      relPath,
+      path: join(project.dir, relPath),
+      ...(r.branch !== undefined && { branch: r.branch }),
+      ...(r.sync !== undefined && { sync: r.sync }),
+    };
+  });
+}
+
+/** `worktrees.dir` of a local project, resolved against its folder (`~` expanded); undefined when not set. */
+export function projectWorktreesDir(project: { dir: string; manifest: ProjectManifest }, home?: string): string | undefined {
+  const dir = project.manifest.worktrees?.dir;
+  return dir === undefined ? undefined : resolveFrom(project.dir, dir, home);
+}
 
 export interface Project {
   /** Local project: absolute path of the folder containing `project.yaml`. Undefined when remote. */
@@ -100,6 +179,23 @@ async function manifestProblems(source: ProjectSource, m: ProjectManifest): Prom
   for (const [i, name] of skills.entries()) {
     if (name.trim() !== name || name === "") problems.push(`/skills/include/${i}: ${JSON.stringify(name)} must be a skill name without surrounding spaces`);
     else if (skills.indexOf(name) !== i) problems.push(`/skills/include/${i}: skill "${name}" is already listed`);
+  }
+  const names = new Map<string, number>();
+  const repoPaths = new Map<string, string>();
+  for (const [i, repo] of m.repos.entries()) {
+    if (repo.name === "." || repo.name === "..") problems.push(`/repos/${i}/name: ${JSON.stringify(repo.name)} is not a valid repo name`);
+    const previous = names.get(repo.name);
+    if (previous !== undefined) problems.push(`/repos/${i}/name: repo "${repo.name}" is already listed at /repos/${previous}`);
+    else names.set(repo.name, i);
+    const where = `/repos/${i}/path`;
+    const rel = repoRelPath(repo);
+    if (rel === undefined) {
+      problems.push(`${where}: ${repo.path ?? `${DEFAULT_REPOS_DIR}/${repo.name}`} must be a relative path inside the project folder`);
+      continue;
+    }
+    const seenAt = repoPaths.get(rel);
+    if (seenAt) problems.push(`${where}: ${repo.path ?? rel} is already listed at ${seenAt}`);
+    else repoPaths.set(rel, where);
   }
   const seen = new Map<string, string>();
   const checks: Array<Promise<string | undefined>> = [];
@@ -149,13 +245,23 @@ export async function loadProjectFrom(source: ProjectSource, opts: { optional?: 
     // "must not have additional properties" on the parent. Keep one, naming the key.
     const errors = Value.Errors(ProjectManifestSchema, raw)
       .filter((e) => e.keyword !== "additionalProperties")
-      .map((e) => `${e.instancePath || "/"} ${e.message === "schema is false" ? unknownKey(e.instancePath) : e.message}`);
+      .flatMap((e) => {
+        const missing = e.keyword === "required" && e.instancePath === "" ? (e.params as { requiredProperties?: string[] }).requiredProperties : undefined;
+        if (missing?.includes("repos")) {
+          const others = missing.filter((k) => k !== "repos");
+          return [...(others.length ? [`/ must have required properties ${others.join(", ")}`] : []), MISSING_REPOS];
+        }
+        return [`${e.instancePath || "/"} ${e.message === "schema is false" ? unknownKey(e.instancePath) : e.message}`];
+      });
     throw new Error(`Invalid ${file}:\n${errors.join("\n")}`);
   }
   const problems = await manifestProblems(source, raw);
   if (problems.length) throw new Error(`Invalid ${file}:\n${problems.join("\n")}`);
   return { ...(source.dir !== undefined && { dir: source.dir }), manifest: raw, source };
 }
+
+const MISSING_REPOS =
+  "/repos is missing: add `repos:` listing the code repos the project works on (`repos: []` when the project has no repos)";
 
 function unknownKey(path: string): string {
   return path === "/commands"

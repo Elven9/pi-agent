@@ -57,11 +57,11 @@ test("projectSetting: local takes a dir (and an optional worktreeDir)", () => {
 
 test("settingSource: a relative local dir is resolved against cwd", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pi-agent-src-"));
-  await writeFile(join(dir, "project.yaml"), "version: 1\nname: here\n");
+  await writeFile(join(dir, "project.yaml"), "version: 1\nname: here\nrepos: []\n");
   const source = await settingSource({ type: "local", dir: `../${basename(dir)}` }, join(dirname(dir), "elsewhere"));
   assert.equal(source.kind, "local");
   assert.equal(source.dir, dir);
-  assert.equal(await source.read("project.yaml"), "version: 1\nname: here\n");
+  assert.equal(await source.read("project.yaml"), "version: 1\nname: here\nrepos: []\n");
   const absolute = await settingSource({ type: "local", dir }, "/somewhere/else");
   assert.equal(absolute.dir, dir);
 });
@@ -189,7 +189,7 @@ test("GitLab: URL-encoded project and file paths, tag commit, base64 content", a
     [`glab ${project}/repository/tags/v1.2`]: JSON.stringify({ name: "v1.2", commit: { id: COMMIT } }),
     [`glab ${project}/repository/files/project.yaml?ref=${COMMIT}`]: JSON.stringify({
       encoding: "base64",
-      content: b64("version: 1\nname: gl\nworkflows:\n  - path: wf/release.md\n    when: Releasing.\n"),
+      content: b64("version: 1\nname: gl\nrepos: []\nworkflows:\n  - path: wf/release.md\n    when: Releasing.\n"),
     }),
     [`glab ${project}/repository/files/wf%2Frelease.md?ref=${COMMIT}`]: JSON.stringify({ encoding: "base64", content: b64("1. Tag\n") }),
   });
@@ -209,7 +209,7 @@ test("remote project: a listed file missing from the repo is reported", async ()
   const run = table({
     "gh repos/acme/proj/commits/refs/tags/v1 --jq .sha": COMMIT,
     [`gh repos/acme/proj/contents/project.yaml?ref=${COMMIT}`]: JSON.stringify({
-      type: "file", encoding: "base64", content: b64("version: 1\nname: x\ndocs:\n  - path: docs/gone.md\n    when: Never.\n"),
+      type: "file", encoding: "base64", content: b64("version: 1\nname: x\nrepos: []\ndocs:\n  - path: docs/gone.md\n    when: Never.\n"),
     }),
   });
   const source = await remoteSource({ repo: "https://github.com/acme/proj", type: "github", tag: "v1" }, run);
@@ -235,7 +235,7 @@ test("project folder: every read (project.yaml, checks, project_read) is under i
     {
       "gh repos/acme/mono/commits/refs/tags/v1 --jq .sha": COMMIT,
       [`gh repos/acme/mono/contents/projects/billing/project.yaml?ref=${COMMIT}`]: JSON.stringify({
-        type: "file", encoding: "base64", content: b64("version: 1\nname: billing\ndocs:\n  - path: docs/a.md\n    when: Always.\n"),
+        type: "file", encoding: "base64", content: b64("version: 1\nname: billing\nrepos: []\ndocs:\n  - path: docs/a.md\n    when: Always.\n"),
       }),
       [`gh repos/acme/mono/contents/projects/billing/docs/a.md?ref=${COMMIT}`]: JSON.stringify({ type: "file", encoding: "base64", content: b64("A") }),
     },
@@ -251,7 +251,7 @@ test("project folder: every read (project.yaml, checks, project_read) is under i
 
   const gl = table({
     "glab projects/g%2Fmono/repository/tags/v1": JSON.stringify({ commit: { id: COMMIT } }),
-    [`glab projects/g%2Fmono/repository/files/projects%2Fpay%2Fproject.yaml?ref=${COMMIT}`]: JSON.stringify({ encoding: "base64", content: b64("version: 1\nname: pay\n") }),
+    [`glab projects/g%2Fmono/repository/files/projects%2Fpay%2Fproject.yaml?ref=${COMMIT}`]: JSON.stringify({ encoding: "base64", content: b64("version: 1\nname: pay\nrepos: []\n") }),
   });
   const glSource = await remoteSource({ repo: "https://gitlab.example.com/g/mono", type: "gitlab", tag: "v1", path: "projects/pay" }, gl);
   assert.equal((await loadProjectFrom(glSource))!.manifest.name, "pay");
