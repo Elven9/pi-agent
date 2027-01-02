@@ -109,7 +109,13 @@ const PLAN_CREATE_PARAMS = Type.Object({
   goal: optStr("Goal folder name the plan belongs to; its repos[] row gets the plan"),
   codename: optStr("<YYYY-MM>-<adjective>-<noun>; default: a free one"),
   based_on: Type.Optional(Type.Array(Type.String(), { description: "based_on entries; default <repo>@<HEAD of the clone>" })),
-  modules: Type.Array(Type.Object({ name: str("Module name (plan/<name>.md)"), role: optStr("Role that executes it (default code-writer)") })),
+  modules: Type.Array(
+    Type.Object({
+      name: str("Module name (plan/<name>.md)"),
+      role: optStr("Role that executes it (default code-writer)"),
+      summary: optStr("One line: what the module is or the question it answers (shown in the design's generated modules table)"),
+    }),
+  ),
 });
 const REPO_ADD_PARAMS = Type.Object({
   remote: str("Git remote: ssh, https or file URL, user@host:path, or a local path"),
@@ -299,8 +305,9 @@ export function createProjectState(options: ProjectStateOptions = {}) {
       name: TOOL.planCreate,
       label: "Project: create plan",
       description:
-        "Create plans/<repo>/<codename>/ with design.md and plan/<module>.md skeletons (front matter, status draft), a free codename and " +
-        "based_on pinned to the clone's HEAD by default; adds the plan to the goal's repos[] when goal is given; commits.",
+        "Create plans/<repo>/<codename>/ with design.md and plan/<module>.md skeletons (front matter, status draft, summary when given), a free codename and " +
+        "based_on pinned to the clone's HEAD by default; design.md gets the generated modules table (Module | Summary | Role | Status); " +
+        "adds the plan to the goal's repos[] when goal is given; commits.",
       parameters: PLAN_CREATE_PARAMS,
       defaultActive: false,
       async execute(_id, params, _signal, _onUpdate, ctx) {

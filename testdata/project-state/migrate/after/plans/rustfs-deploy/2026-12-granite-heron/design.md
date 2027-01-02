@@ -17,3 +17,11 @@ design covers the server and its server-wide settings only. Buckets, retention a
 access are decided per application later; backup (restic) is the next milestone. Done when:
 
 - `just up` on the server brings RustFS up from a fresh clone + `.env` + `secrets/`, and
+
+## Module plans
+
+<!-- pi-agent:generated modules -->
+| Module | Summary | Role | Status |
+|---|---|---|---|
+| [host](plan/host.md) | – | code-writer | ready |
+<!-- /pi-agent:generated -->

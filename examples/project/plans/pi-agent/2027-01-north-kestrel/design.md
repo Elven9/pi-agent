@@ -22,10 +22,12 @@ debugger become roles. Part of the goal
 
 ## Module plans
 
-| Module | Question it answers | Plan |
-|---|---|---|
-| registry | What are `Scenario` and `Role`, and how are they registered? | [plan/registry.md](plan/registry.md) |
-| leaders | The `sculptor-lead` and `code-lead` scenarios | [plan/leaders.md](plan/leaders.md) |
+<!-- pi-agent:generated modules -->
+| Module | Summary | Role | Status |
+|---|---|---|---|
+| [registry](plan/registry.md) | What are `Scenario` and `Role`, and how are they registered? | code-writer | implemented |
+| [leaders](plan/leaders.md) | The `sculptor-lead` and `code-lead` scenarios | code-writer | implementing |
+<!-- /pi-agent:generated -->
 
 ## Decisions
 

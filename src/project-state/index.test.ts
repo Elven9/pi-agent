@@ -207,8 +207,8 @@ test("project_fix commits only the files it fixed, with the Agent trailer; nothi
   await writeFile(join(dir, "notes.txt"), "unrelated\n");
   git(dir, "add", "notes.txt");
   const out = await s.call(TOOL.fix);
-  assert.match(text(out), /Committed [0-9a-f]{12} "chore\(project\): fix drift":\n  plans\/core\/README.md/);
-  assert.deepEqual(lastCommit(dir), { files: ["plans/core/README.md"], message: "chore(project): fix drift\n\nAgent: pi sess-1" });
+  assert.match(text(out), /Committed [0-9a-f]{12} "chore\(project\): fix drift":\n  plans\/core\/(README|2027-01-a\/design).md/);
+  assert.deepEqual(lastCommit(dir), { files: [DESIGN, "plans/core/README.md"], message: "chore(project): fix drift\n\nAgent: pi sess-1" });
   assert.equal(git(dir, "diff", "--cached", "--name-only"), "notes.txt", "what else was staged stays staged, uncommitted");
   const head = git(dir, "rev-parse", "HEAD");
   assert.match(text(await s.call(TOOL.fix)), /^Nothing to fix: no fixable findings; nothing committed\./);
@@ -223,7 +223,8 @@ test("project_update sets a module status and regenerates; a design can't be imp
   );
   await s.call(TOOL.update, { target: { plan: "core/2027-01-a", module: "m" }, status: "implemented" });
   assert.match(await readFile(join(dir, MODULE), "utf8"), /status: implemented/);
-  assert.deepEqual(lastCommit(dir), { files: [MODULE, "plans/core/README.md"], message: "docs(2027-01-a): module m implemented\n\nAgent: pi sess-1" });
+  assert.deepEqual(lastCommit(dir), { files: [DESIGN, MODULE, "plans/core/README.md"], message: "docs(2027-01-a): module m implemented\n\nAgent: pi sess-1" });
+  assert.match(await readFile(join(dir, DESIGN), "utf8"), /\| \[m\]\(plan\/m\.md\) \| – \| code-writer \| implemented \|/, "the modules block is regenerated");
   await s.call(TOOL.update, { target: { plan: "core/2027-01-a" }, status: "implemented" });
   assert.deepEqual(lastCommit(dir).files, [GOAL, DESIGN, "plans/README.md", "plans/core/README.md"].sort());
   await assert.rejects(s.call(TOOL.update, { target: { plan: "core/2027-01-a" }, status: "ready" }), /implemented is final/);
@@ -265,14 +266,26 @@ test("goal_create writes goals/<YYYY-MM>-<slug>/GOAL.md with front matter and th
 
 test("plan_create picks a free codename, pins based_on to the clone's HEAD, writes the skeletons, links the goal and commits", async () => {
   const { dir, s, first } = await project();
-  const out = await s.call(TOOL.planCreate, { repo: "core", title: "Cache", goal: "2027-01-g", modules: [{ name: "cache" }, { name: "docs", role: "debugger" }] });
+  const out = await s.call(TOOL.planCreate, {
+    repo: "core",
+    title: "Cache",
+    goal: "2027-01-g",
+    modules: [{ name: "docs", role: "debugger" }, { name: "cache", summary: "What is cached, and for how long?" }],
+  });
   const codename = out.details.codename;
   assert.equal(codename, "2027-01-amber-anchor");
   const folder = `plans/core/${codename}`;
   const design = await readFile(join(dir, folder, "design.md"), "utf8");
   assert.match(design, new RegExp(`^---\\ncodename: ${codename}\\nstatus: draft\\nrepo: core\\nbased_on:\\n  - core@${first}\\ngoal: 2027-01-g\\n---\\n# core: Cache\\n`));
-  assert.match(design, /\| docs \| debugger \| \[plan\/docs.md\]\(plan\/docs.md\) \|/);
-  assert.equal(await readFile(join(dir, folder, "plan/cache.md"), "utf8"), "---\nrole: code-writer\nstatus: draft\n---\n# Plan: cache\n");
+  assert.match(
+    design,
+    /\n## Module plans\n\n<!-- pi-agent:generated modules -->\n\| Module \| Summary \| Role \| Status \|\n\|---\|---\|---\|---\|\n\| \[docs\]\(plan\/docs\.md\) \| – \| debugger \| draft \|\n\| \[cache\]\(plan\/cache\.md\) \| What is cached, and for how long\? \| code-writer \| draft \|\n<!-- \/pi-agent:generated -->\n/,
+  );
+  assert.equal(
+    await readFile(join(dir, folder, "plan/cache.md"), "utf8"),
+    "---\nrole: code-writer\nstatus: draft\nsummary: What is cached, and for how long?\n---\n# Plan: cache\n",
+  );
+  assert.equal(await readFile(join(dir, folder, "plan/docs.md"), "utf8"), "---\nrole: debugger\nstatus: draft\n---\n# Plan: docs\n");
   // The goal's core row already has a plan: a new row for this one.
   assert.match(await readFile(join(dir, GOAL), "utf8"), new RegExp(`  - name: core\\n    need: Cache\\n    plan: ${codename}\\n`));
   assert.deepEqual(lastCommit(dir), {

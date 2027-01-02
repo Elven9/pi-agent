@@ -19,3 +19,11 @@ Split who an agent works for from what it does:
 Ship two leader scenarios, with short prompts to start from:
 
 - **`sculptor-lead`**: designs with the user and owns goals across several projects: keeps the
+
+## Module plans
+
+<!-- pi-agent:generated modules -->
+| Module | Summary | Role | Status |
+|---|---|---|---|
+| [goal](plan/goal.md) | – | code-writer | implemented |
+<!-- /pi-agent:generated -->

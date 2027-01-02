@@ -94,7 +94,8 @@ test("project-folder puts every plan folder under the repo it changes", async ()
   const text = await readSkill();
   assert.match(text, /^\s+<repo>\/\s+a repos\[\]\.name of project\.yaml; always required$/m);
   assert.match(text, /^\s+<codename>\/\s+one change to that repo/m);
-  assert.match(text, /^\s+plan\/<module>\.md\s+the detailed plan one role executes \(front matter: `role`, `status`\)$/m);
+  assert.match(text, /^\s+plan\/<module>\.md\s+the detailed plan one role executes \(front matter: `role`, `status`, `summary`\)$/m);
+  assert.match(text, /^\s+design\.md\s+repo-level design: .*Module plans \(generated\)$/m);
   assert.match(text, /one `plans\/<repo>\/<codename>\/` per\n\s*repo, each linked from the Design column/);
   assert.ok(text.includes("(`goal: <goal folder name>`)"));
   assert.ok(text.includes("(`../../plans/<repo>/<codename>/`)"));
@@ -125,7 +126,7 @@ test("project-folder's GOAL.md template keeps status, milestones and repos in fr
 test("project-folder makes front matter the only home of state, changed through the state tools", async () => {
   const text = await readSkill();
   assert.match(text, /State lives in YAML front matter, one home per fact/);
-  for (const row of ["| `goals/<goal>/GOAL.md` | `status`, `milestones[]`, `repos[]` |", "| `plans/<repo>/<codename>/plan/<module>.md` | `role`, `status` |"]) {
+  for (const row of ["| `goals/<goal>/GOAL.md` | `status`, `milestones[]`, `repos[]` |", "| `plans/<repo>/<codename>/plan/<module>.md` | `role`, `status`, `summary?`"]) {
     assert.ok(text.includes(row), row);
   }
   assert.match(text, /`plans\/<repo>\/<codename>\/design\.md` \| `codename`, `status`, `repo`, `based_on\[\]`, `goal\?`, `branch\?`/);
@@ -212,7 +213,7 @@ test("the example plan folder sits under its repo and names its goal in front ma
   assert.ok(goal, "design.md front matter has goal:");
   await readFile(join(exampleGoals, goal[1]!, "GOAL.md"), "utf8");
   for (const plan of ["registry", "leaders"]) {
-    assert.match(await readFile(join(dir, "plan", `${plan}.md`), "utf8"), /^---\nrole: code-writer\nstatus: \w+\n---\n/);
+    assert.match(await readFile(join(dir, "plan", `${plan}.md`), "utf8"), /^---\nrole: code-writer\nstatus: \w+\nsummary: .+\n---\n/);
   }
   await assert.rejects(readFile(join(repo, "examples/project/plans/2027-01-north-kestrel/design.md"), "utf8"));
 });

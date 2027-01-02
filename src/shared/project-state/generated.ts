@@ -2,6 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { parseFrontMatter } from "./front-matter.ts";
 import { readIfExists, type FileReader, type GoalItem, type PlanItem, type ProjectState } from "./load.ts";
+import { knownModuleOrder, MODULE_SECTION } from "./module-table.ts";
 
 /**
  * Generated blocks: text between `<!-- pi-agent:generated <name> -->` and
@@ -13,6 +14,10 @@ import { readIfExists, type FileReader, type GoalItem, type PlanItem, type Proje
  * - plans/README.md, block `repos`: Repo | Plans | Latest (codename, status), one row per plans/<repo>/ folder.
  * - plans/<repo>/README.md, block `plans`: Codename | Title | Status | Goal | Modules (implemented/total).
  * - goals/<goal>/GOAL.md, blocks `milestones` (checklist) and `repos` (Repo | Need | Design | Status).
+ * - plans/<repo>/<codename>/design.md, block `modules`: Module | Summary | Role | Status, one row
+ *   per plan/<module>.md, in the order of the existing block (or of the hand-made module table
+ *   it replaces), then the other plan files by name. Not rendered while the design or one of its
+ *   module plans has invalid front matter.
  * Counts leave dropped items out of the total. Rows are sorted by folder name (codenames start
  * with YYYY-MM, so oldest first); "latest" is the greatest codename.
  */
@@ -24,9 +29,11 @@ export const openMarker = (name: string) => `${OPEN_PREFIX}${name} -->`;
 /** Block name → content (without markers). */
 export type Blocks = Record<string, string>;
 
-/** Where a file's missing blocks go: README at the end, GOAL.md into its sections. */
+export type GeneratedKind = "readme" | "goal" | "design";
+
+/** Where a file's missing blocks go: README at the end, GOAL.md into its sections, design.md into its Module plans section. */
 export interface GeneratedFile {
-  kind: "readme" | "goal";
+  kind: GeneratedKind;
   /** First line of a new README file (`# goals`, `# plans`, `# <repo>`). */
   title: string;
   blocks: Blocks;
@@ -64,11 +71,25 @@ function intoSection(body: string, name: string, content: string): string {
 }
 
 /**
+ * Puts a block at the top of a design's `## Module plans` (or `## Modules`) section, keeping what
+ * the section already has below it; the section is appended when missing.
+ */
+function intoModuleSection(body: string, name: string, content: string): string {
+  const lines = body.split("\n");
+  const at = lines.findIndex((l) => MODULE_SECTION.test(l));
+  if (at === -1) return `${body.replace(/\s+$/, "")}\n\n## Module plans\n\n${wrap(name, content)}\n`;
+  const rest = lines.slice(at + 1);
+  while (rest.length && rest[0]!.trim() === "") rest.shift();
+  return [...lines.slice(0, at + 1), "", wrap(name, content), ...(rest.length ? ["", ...rest] : [""])].join("\n");
+}
+
+/**
  * Replaces the blocks in `text`. A block without its marker is added: in a README after the
  * hand-written text (a new, empty file starts with `title`), in a GOAL.md as the body of its
- * `## Milestones` / `## Repos` section (the section is appended when missing). Idempotent.
+ * `## Milestones` / `## Repos` section (the section is appended when missing), in a design.md at
+ * the top of its `## Module plans` section (appended when missing). Idempotent.
  */
-export function applyBlocks(text: string, blocks: Blocks, opts: { kind: "readme" | "goal"; title?: string } = { kind: "readme" }): string {
+export function applyBlocks(text: string, blocks: Blocks, opts: { kind: GeneratedKind; title?: string } = { kind: "readme" }): string {
   const fm = parseFrontMatter(text);
   const head = text.slice(0, text.length - fm.body.length);
   let body = fm.body;
@@ -76,6 +97,7 @@ export function applyBlocks(text: string, blocks: Blocks, opts: { kind: "readme"
     const replaced = replaceBlock(body, name, content);
     if (replaced !== undefined) body = replaced;
     else if (opts.kind === "goal") body = intoSection(body, name, content);
+    else if (opts.kind === "design") body = intoModuleSection(body, name, content);
     else if (body.trim() === "") body = `${opts.title ?? "# index"}\n\n${wrap(name, content)}\n`;
     else body = `${body.replace(/\s+$/, "")}\n\n${wrap(name, content)}\n`;
   }
@@ -164,6 +186,21 @@ function goalReposBlock(state: ProjectState, goal: GoalItem): string {
   );
 }
 
+/** A design's modules table: known order first (see the top of this file), then the rest by file name. */
+function modulesBlock(plan: PlanItem): string {
+  if (plan.modules.length === 0) return "None yet.";
+  const byName = new Map(plan.modules.map((m) => [m.name, m]));
+  const order = knownModuleOrder(plan.body, byName.keys()).filter((n) => byName.has(n));
+  const rest = plan.modules.map((m) => m.name).filter((n) => !order.includes(n));
+  return table(
+    ["Module", "Summary", "Role", "Status"],
+    [...order, ...rest].map((name) => {
+      const m = byName.get(name)!;
+      return [`[${name}](plan/${name}.md)`, m.data!.summary?.trim() ?? "", m.data!.role, m.data!.status];
+    }),
+  );
+}
+
 /** Every generated file with its blocks, keyed by path relative to the project folder. */
 export function renderBlocks(state: ProjectState): Map<string, GeneratedFile> {
   const files = new Map<string, GeneratedFile>();
@@ -175,6 +212,11 @@ export function renderBlocks(state: ProjectState): Map<string, GeneratedFile> {
   for (const goal of state.goals) {
     if (!goal.data) continue; // invalid front matter: nothing to render from
     files.set(goal.path, { kind: "goal", title: `# ${goal.slug}`, blocks: { milestones: milestonesBlock(goal), repos: goalReposBlock(state, goal) } });
+  }
+  for (const plan of state.plans) {
+    // Invalid front matter (the design's, or a module's): nothing to render from.
+    if (!plan.data || plan.modules.some((m) => !m.data)) continue;
+    files.set(plan.path, { kind: "design", title: `# ${plan.codename}`, blocks: { modules: modulesBlock(plan) } });
   }
   return files;
 }

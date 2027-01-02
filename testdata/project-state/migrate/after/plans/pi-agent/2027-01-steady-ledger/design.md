@@ -32,13 +32,15 @@ checks (agent-core job, later), any change to project.yaml's schema.
   retry 3× on `index.lock`; never push.
 
 ## Module plans
-| Module | Role | Plan |
-|---|---|---|
-| state | code-writer | [plan/state.md](plan/state.md) |
-| check | code-writer | [plan/check.md](plan/check.md) |
-| migrate | code-writer | [plan/migrate.md](plan/migrate.md) |
-| tools | code-writer | [plan/tools.md](plan/tools.md) |
-| prompts | code-writer | [plan/prompts.md](plan/prompts.md) |
+<!-- pi-agent:generated modules -->
+| Module | Summary | Role | Status |
+|---|---|---|---|
+| [state](plan/state.md) | – | code-writer | ready |
+| [check](plan/check.md) | – | code-writer | ready |
+| [migrate](plan/migrate.md) | – | code-writer | ready |
+| [tools](plan/tools.md) | – | code-writer | ready |
+| [prompts](plan/prompts.md) | – | code-writer | ready |
+<!-- /pi-agent:generated -->
 
 Order: state → (check, migrate) → tools. prompts runs in parallel from the start (tool names and
 formats are fixed here).

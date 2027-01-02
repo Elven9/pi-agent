@@ -5,11 +5,13 @@ import { execSyncCommand, type SyncRunner } from "../shared/project-sync.ts";
 import {
   checkProject,
   checkTransition,
+  CLOSE_MARKER,
   CODENAME_PATTERN,
   findPlan,
   formatProblem,
   gatherFacts,
   loadProjectState,
+  openMarker,
   parseFrontMatter,
   planBranch,
   repoFacts,
@@ -413,7 +415,7 @@ export interface PlanCreateRequest {
   goal?: string;
   codename?: string;
   based_on?: string[];
-  modules: Array<{ name: string; role?: string }>;
+  modules: Array<{ name: string; role?: string; summary?: string }>;
 }
 
 /** Every codename used under plans/ (any repo folder). */
@@ -439,6 +441,7 @@ export async function createPlan(
     if (names.has(m.name)) throw new Error(`module ${m.name} is given twice`);
     names.add(m.name);
     if (m.role !== undefined && m.role.trim() === "") throw new Error(`module ${m.name}: role is empty`);
+    if (m.summary !== undefined && /\n/.test(m.summary.trim())) throw new Error(`module ${m.name}: summary is one line`);
   }
   const state = await loadProjectState(project.dir, project.repos);
   let goal: GoalItem | undefined;
@@ -465,7 +468,7 @@ export async function createPlan(
     basedOn = [`${repo.name}@${head}`];
   }
   const folder = `plans/${repo.name}/${codename}`;
-  const modules = req.modules.map((m) => ({ name: m.name, role: m.role?.trim() || "code-writer" }));
+  const modules = req.modules.map((m) => ({ name: m.name, role: m.role?.trim() || "code-writer", summary: m.summary?.trim() || undefined }));
   const design = { codename, status: "draft", repo: repo.name, based_on: basedOn, ...(goal && { goal: goal.slug }) };
   const designBody = [
     `# ${repo.name}: ${req.title.trim()}`,
@@ -477,9 +480,11 @@ export async function createPlan(
     "## Architecture",
     "",
     "## Module plans",
-    ...(modules.length
-      ? ["| Module | Role | Plan |", "|---|---|---|", ...modules.map((m) => `| ${m.name} | ${m.role} | [plan/${m.name}.md](plan/${m.name}.md) |`)]
-      : ["None yet."]),
+    "",
+    // Filled by writeIndexes below; the links keep the modules in the order given.
+    openMarker("modules"),
+    ...modules.map((m) => `- [${m.name}](plan/${m.name}.md)`),
+    CLOSE_MARKER,
     "",
   ].join("\n");
   const paths: string[] = [];
@@ -488,7 +493,7 @@ export async function createPlan(
   paths.push(`${folder}/design.md`);
   for (const m of modules) {
     const path = `${folder}/plan/${m.name}.md`;
-    await writeFile(join(project.dir, path), setFrontMatter(`# Plan: ${m.name}\n`, { role: m.role, status: "draft" }));
+    await writeFile(join(project.dir, path), setFrontMatter(`# Plan: ${m.name}\n`, { role: m.role, status: "draft", summary: m.summary }));
     paths.push(path);
   }
   if (goal) {

@@ -47,7 +47,15 @@ async function project() {
 test("renderIndexes renders the index tables and the GOAL.md milestones checklist and repos table", async () => {
   const { state } = await project();
   const blocks = renderBlocks(state);
-  assert.deepEqual([...blocks.keys()], ["goals/README.md", "plans/README.md", "plans/web/README.md", "plans/core/README.md", "goals/2027-01-g/GOAL.md"]);
+  assert.deepEqual([...blocks.keys()], [
+    "goals/README.md",
+    "plans/README.md",
+    "plans/web/README.md",
+    "plans/core/README.md",
+    "goals/2027-01-g/GOAL.md",
+    "plans/core/2026-12-old/design.md",
+    "plans/core/2027-01-a/design.md",
+  ]);
   assert.equal(blocks.get("goals/README.md")!.blocks.goals, "| Goal | Title | Status | Milestones |\n|---|---|---|---|\n| [2027-01-g](2027-01-g/GOAL.md) | The goal | active | 1/2 |");
   assert.equal(
     blocks.get("plans/README.md")!.blocks.repos,
@@ -91,10 +99,64 @@ test("applyBlocks keeps hand-written text: README blocks go after it, GOAL.md bl
 test("renderIndexes + applyBlocks are idempotent: a second run changes nothing", async () => {
   const { dir, state } = await project();
   const written = await writeIndexes(state);
-  assert.equal(written.length, 5);
+  assert.equal(written.length, 7);
   const again = await loadProjectState(dir, state.repos);
   assert.deepEqual(await writeIndexes(again), []);
   for (const [path, content] of await renderIndexes(again)) assert.equal(await read(dir, path), content, path);
+});
+
+test("a design's modules block: Module link, Summary, Role, Status per plan file, by file name without a known order", async () => {
+  const { state } = await project();
+  const blocks = renderBlocks(state);
+  assert.equal(
+    blocks.get("plans/core/2027-01-a/design.md")!.blocks.modules,
+    [
+      "| Module | Summary | Role | Status |",
+      "|---|---|---|---|",
+      "| [x](plan/x.md) | – | code-writer | implemented |",
+      "| [y](plan/y.md) | – | code-writer | ready |",
+      "| [z](plan/z.md) | – | code-writer | dropped |",
+    ].join("\n"),
+  );
+  assert.equal(blocks.get("plans/core/2026-12-old/design.md")!.blocks.modules, "None yet.");
+});
+
+test("the modules block keeps the order of the existing block (or of a hand-made module table), new plans after it by name", async () => {
+  const design = (body: string) => md("codename: 2027-01-a\nstatus: ready\nrepo: core\nbased_on: [x]", body);
+  const plans = {
+    "plans/core/2027-01-a/plan/a.md": md("role: code-writer\nstatus: ready\nsummary: Does A | more", "# a\n"),
+    "plans/core/2027-01-a/plan/b.md": md("role: debugger\nstatus: draft", "# b\n"),
+    "plans/core/2027-01-a/plan/c.md": md("role: code-writer\nstatus: draft", "# c\n"),
+  };
+  const modules = async (body: string) => {
+    const dir = await tmpProject({ ...plans, "plans/core/2027-01-a/design.md": design(body) });
+    return renderBlocks(await loadProjectState(dir, [repo(dir, "core")])).get("plans/core/2027-01-a/design.md")!.blocks.modules!;
+  };
+  const rows = (text: string) => text.split("\n").slice(2).map((r) => /\[(\w+)\]/.exec(r)![1]);
+  const block = "# A\n\n## Module plans\n\n<!-- pi-agent:generated modules -->\n- [c](plan/c.md)\n- [gone](plan/gone.md)\n- [a](plan/a.md)\n<!-- /pi-agent:generated -->\n";
+  assert.deepEqual(rows(await modules(block)), ["c", "a", "b"]);
+  assert.deepEqual(rows(await modules("# A\n\n| Module | Plan |\n|---|---|\n| b | [plan/b.md](plan/b.md) |\n| a | [plan/a.md](plan/a.md) |\n")), ["b", "a", "c"]);
+  assert.match(await modules("# A\n"), /\n\| \[a\]\(plan\/a\.md\) \| Does A \\\| more \| code-writer \| ready \|\n\| \[b\]\(plan\/b\.md\) \| – \| debugger \| draft \|/);
+});
+
+test("the modules block is not rendered while a module plan of the design has invalid front matter", async () => {
+  const dir = await tmpProject({
+    "plans/core/2027-01-a/design.md": md("codename: 2027-01-a\nstatus: ready\nrepo: core\nbased_on: [x]", "# A\n"),
+    "plans/core/2027-01-a/plan/a.md": md("status: ready", "# a\n"),
+  });
+  assert.equal(renderBlocks(await loadProjectState(dir, [repo(dir, "core")])).has("plans/core/2027-01-a/design.md"), false);
+});
+
+test("applyBlocks puts a design's missing modules block at the top of its Module plans (or Modules) section, or appends the section", () => {
+  const block = "<!-- pi-agent:generated modules -->\nt\n<!-- /pi-agent:generated -->";
+  assert.equal(
+    applyBlocks("# A\n\n## Module plans\nOrder: a → b.\n\n## Decisions\n- d\n", { modules: "t" }, { kind: "design" }),
+    `# A\n\n## Module plans\n\n${block}\n\nOrder: a → b.\n\n## Decisions\n- d\n`,
+  );
+  assert.equal(applyBlocks("# A\n\n## Modules\n", { modules: "t" }, { kind: "design" }), `# A\n\n## Modules\n\n${block}\n`);
+  const appended = applyBlocks("---\nstatus: ready\n---\n# A\n\nText.\n", { modules: "t" }, { kind: "design" });
+  assert.equal(appended, `---\nstatus: ready\n---\n# A\n\nText.\n\n## Module plans\n\n${block}\n`);
+  assert.equal(applyBlocks(appended, { modules: "t" }, { kind: "design" }), appended);
 });
 
 test("applyBlocks replaces an existing block in place and leaves the text around it", () => {

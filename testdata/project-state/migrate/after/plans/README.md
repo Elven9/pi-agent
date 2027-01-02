@@ -23,9 +23,11 @@ designs live in `../goals/`.
 <!-- pi-agent:generated repos -->
 | Repo | Plans | Latest |
 |---|---|---|
-| [pi-agent](pi-agent/README.md) | 3 | [2027-01-steady-ledger](pi-agent/2027-01-steady-ledger/design.md) (ready) |
+| [pi-agent](pi-agent/README.md) | 4 | [2027-01-steady-ledger](pi-agent/2027-01-steady-ledger/design.md) (ready) |
 | [jarvis-core](jarvis-core/README.md) | 0 | none |
 | [agent-core](agent-core/README.md) | 1 | [2026-12-cedar-marten](agent-core/2026-12-cedar-marten/design.md) (ready) |
 | [event-core](event-core/README.md) | 1 | [2026-12-quartz-lynx](event-core/2026-12-quartz-lynx/design.md) (implemented) |
 | [rustfs-deploy](rustfs-deploy/README.md) | 1 | [2026-12-granite-heron](rustfs-deploy/2026-12-granite-heron/design.md) (ready) |
+| [fetching-engine](fetching-engine/README.md) | 2 | [2026-12-copper-lantern](fetching-engine/2026-12-copper-lantern/design.md) (ready) |
+| [jarvis-core-dashboard](jarvis-core-dashboard/README.md) | 1 | [2026-12-slate-heron](jarvis-core-dashboard/2026-12-slate-heron/design.md) (ready) |
 <!-- /pi-agent:generated -->
