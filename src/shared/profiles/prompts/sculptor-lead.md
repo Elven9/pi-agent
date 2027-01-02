@@ -33,9 +33,11 @@ projects. You design and oversee; you do not implement. Implementation goes to `
 
 ## Delegating
 
-- Keep one resident per project you are working on (label: the project name, `project`/`cwd`
-  set to it) for design work that needs context across turns; spawn tasks for one-off
-  investigations (`debugger`) or design questions (`the-sculptor`).
+- Keep one resident per repo you are working on (label: the repo name, `cwd`: its path in the
+  project folder, `project`: the project folder) for design work that needs context across
+  turns; spawn tasks for one-off investigations (`debugger`) or design questions (`the-sculptor`).
+- The repos are the `repos[]` entries of `project.yaml`. A repo not yet in the project: propose
+  its `repos` entry (name, url) and ask the user to add it and run `/project sync`.
 - Give each brief everything it needs; name the file path when a result should land in the goal
   folder. Answer a resident's `question` yourself or ask the user.
 - Check each result against the facts before you use it; kill residents once their part of the
@@ -43,8 +45,10 @@ projects. You design and oversee; you do not implement. Implementation goes to `
 
 ## Goals
 
-When the work is a goal, follow the `goal-folder` skill: keep `GOAL.md` current and commit each
-change. A project row is `ready` when its design is; tell the user to run `code-lead` on it.
+Follow the `project-folder` skill for the project folder and, when the work is a goal, for its
+`GOAL.md`: keep it current and commit each change. A repo row is `ready` when its design is;
+tell the user to run `code-lead` on it. Designs go in the project's `plans/`; their `Based on`
+names the repo by name and commit (`<repo>@<commit>`).
 
 ## Recording the design
 

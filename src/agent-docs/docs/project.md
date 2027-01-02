@@ -57,6 +57,13 @@ docs:                        # reference material; read on demand
     when: Before changing module boundaries.
 skills:                      # skills for this project, by skill name
   include: [golang, agent-browser]
+repos:                       # required; [] when the project has no repos
+  - name: billing-api        # unique; letters, digits, . _ -
+    url: git@github.com:org/billing-api.git
+    path: repos/billing-api  # optional, default repos/<name>
+    branch: main             # optional, default: the remote's default branch
+worktrees:
+  dir: .worktrees            # optional; folder for new worktrees
 ```
 
 - Only these keys are allowed; any other key is an error.
@@ -64,6 +71,50 @@ skills:                      # skills for this project, by skill name
 - Write `when` as the trigger for reading the file, not as a summary of it.
 - Keep rules short. Move detail into a workflow or doc. The whole project section is re-sent
   every turn.
+
+## Repos and worktrees
+
+The project folder holds the code repos the team works on, each cloned into it and git-ignored
+by the project repo.
+
+- `repos` is required. Each entry needs `name` and `url`. `path` (default `repos/<name>`)
+  is relative to the project folder. Names and paths must be unique.
+- `branch`: the branch to keep up to date. Without it, the remote's default branch.
+- `sync` (optional) replaces the default steps with your own shell commands:
+
+  ```yaml
+  sync:
+    clone: ["git clone --depth 1 \"$PI_REPO_URL\" \"$PI_REPO_PATH\""]  # in the project folder, when the path is missing
+    update: ["git pull --ff-only"]                                       # in the repo folder, when it exists
+  ```
+
+  Each command runs with `sh -c`. They get `PI_REPO_NAME`, `PI_REPO_URL`, `PI_REPO_PATH`
+  (absolute), `PI_REPO_BRANCH` (empty if unset) and `PI_PROJECT_DIR`.
+- `worktrees.dir`: where `worktree_add` creates worktrees, relative to the project folder
+  (`~` is expanded). See `pi --pi-agent-docs worktree` for the full order.
+- The worktree tools accept a repo name as `repo` (e.g. `repo: billing-api`), and
+  `worktree_list` includes the project's cloned repos.
+- The project repo should ignore the repos and the worktree folder, and have a committed `.ignore`
+  with `!/<repo path>/` per repo, so rg and fd search the repos (each repo's own `.gitignore`
+  still applies) but not the worktrees. At startup pi warns when a repo path or the worktree
+  folder is not git-ignored.
+
+### /project sync
+
+The user runs `/project sync` (all repos) or `/project sync <name> ...` in the TUI. Local
+projects only. Repo by repo; a failing repo is reported and the others go on:
+
+- Path missing: `git clone [--branch <branch>] <url> <path>` (or the `sync.clone` commands).
+- Path is a checkout: `git fetch --prune`, then a fast-forward (`git merge --ff-only @{u}`) only
+  if tracked files are unchanged, the current branch is `branch` (or the remote's default
+  branch) and the upstream is ahead, not diverged. Otherwise: "fetched; skipped fast-forward:
+  <reason>". With `sync.update`, its commands run instead.
+- Path exists but is no git checkout: an error for that repo.
+
+Then, if the project folder is in a git repo, missing lines are appended (never reordered or
+removed) to `.gitignore` (`/<repo path>/` per repo, and `/<worktrees.dir>/` when it is inside
+the project folder) and `.ignore` (`!/<repo path>/` per repo). Commit them yourself: sync never
+commits. One summary lists each repo as cloned, updated, fetched or FAILED.
 
 ## Skills
 
@@ -86,6 +137,7 @@ Commands are `just` recipes, not `project.yaml` entries:
 
 ## Check it
 
-- In the TUI, run `/project` to see the sections that are sent and their sizes.
+- In the TUI, run `/project` to see the sections that are sent and their sizes, and
+  `/project sync` to clone or update the repos.
 - If `project.yaml` is invalid or missing, or a justfile can't be read, pi prints
   `[pi-agent] <message>` and stops.

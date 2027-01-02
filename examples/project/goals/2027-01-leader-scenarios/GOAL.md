@@ -12,8 +12,8 @@ roles: a sculptor leader for designs and goals, a code leader for implementation
 - `subagent_spawn` takes `role` and refuses roles outside the leader's allowlist.
 - agent-core starts its jobs with a leader scenario.
 
-## Projects
-| Project | What this goal needs there | Design | Status |
+## Repos
+| Repo | What this goal needs there | Design | Status |
 |---|---|---|---|
 | pi-agent | Scenario and Role types, leader scenarios, goal-folder skill | [2027-01-north-kestrel](../../plans/2027-01-north-kestrel/design.md) | implementing |
 | agent-core | Default job scenario changes from `code-writer` to a leader | — | todo |

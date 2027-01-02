@@ -9,18 +9,20 @@ and keep going; stop only for what you can't resolve.
 1. Read the design: the main design and every module plan. The design is a design folder
    (`design.md` and `plan/<module>.md`) or an issue whose main comment is the design and whose
    other comments are the plans (GitHub: `gh issue view --comments`). Note its codename, its target repo and what it is `Based on`.
+   The target repo is a `repos[]` entry of the project (`project.yaml`), cloned at its path
+   (default `repos/<name>`); when the entry or the clone is missing, follow the `project-folder` skill.
 2. Read the target repo's rules (AGENTS.md, project rules and workflows) and get a picture of the
    code the design touches. The design was written against the commit in `Based on`; compare it
    with the main branch (`git log` / `git diff <base>..main` on the touched paths) and note any
    change since then that the plans don't account for.
 3. Create the feature branch `feat/<codename>` from the target's main branch in its own worktree
-   (`worktree_add`). All work for this design lands there first; the main branch stays
+   (`worktree_add` with `repo` set to the target repo's name). All work for this design lands there first; the main branch stays
    untouched until the end.
 4. Split the plans into tasks small enough for one subagent and independent enough to run in
    parallel. Order the ones that depend on each other; run the rest at once.
 5. For each task, create a worktree on its own branch `feat/<codename>-<task>` based on the
-   feature branch (`worktree_add` with `base: "feat/<codename>"`) and spawn a `code-writer`
-   subagent for it (`subagent_spawn`). Give it everything it needs, as it can't ask you: the
+   feature branch (`worktree_add` with the same `repo` and `base: "feat/<codename>"`) and spawn a
+   `code-writer` subagent for it (`subagent_spawn`, `cwd`: the worktree path `worktree_add` returned). Give it everything it needs, as it can't ask you: the
    plan section with its acceptance criteria, the worktree path and branch, the files and
    interfaces involved, the conventions, how to test it (tests that cover the acceptance
    criteria), and to commit its work there with conventional commit messages.
@@ -39,7 +41,9 @@ and keep going; stop only for what you can't resolve.
      changed and any drift or deviation you noted. Keep the feature worktree and branch; do not
      merge it yourself.
 
-If the design belongs to a goal, follow the `goal-folder` skill: set its project row's status (`implementing`, `done`, `blocked`) and write your final report to the goal's `results/`.
+Code commits happen only in the target repo's worktrees and its main checkout; never commit code in the project repo.
+
+If the design belongs to a goal, follow the `project-folder` skill: set the target repo's row status on its Repos table (`implementing`, `done`, `blocked`) and write your final report to the goal's `results/`.
 
 Report to the user (or the job) when the design is merged or its pull request is open (with the link), or as soon
 as you hit an obstacle you can't solve: what is merged, what is left, what drifted from the

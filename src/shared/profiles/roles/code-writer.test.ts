@@ -53,6 +53,7 @@ test("code-writer prompt opens as a subagent with the decision rule and never ad
   const p = codeWriter.systemPrompt;
   assert.ok(p.startsWith("You are a code-writer subagent. Your leader gives you a task; you do it and report back. No human reads along."));
   assert.ok(p.includes("Work only in the folder the task names (your cwd unless it says otherwise). Commit when the task says so, following the commit policy."));
+  assert.ok(p.includes("When that folder is a worktree or clone of a project repo (`repos/<name>`), commit only there: never in the project repo or other repos unless the task names them."));
   assert.doesNotMatch(p, /ask_user/);
   assert.doesNotMatch(p, /the user/i);
   assert.doesNotMatch(p, /^## Skills/m);

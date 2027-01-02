@@ -11,19 +11,21 @@ the-sculptor, debugger) run only as subagents, spawned by a leader: see
 ## Pick a scenario
 
 - `sculptor-lead`: design lead. Works with you on designs and on goals that span several
-  projects; keeps a `the-sculptor` resident per project and spawns `debugger` tasks; it does not
+  repos; keeps a `the-sculptor` resident per repo of the project and spawns `debugger` tasks; it does not
   implement. Its skills are started by you only (`/skill:design-docs` for design docs and module
   plans named by codename, kept in `plans/` of the project folder); it suggests one when it fits.
   In the terminal it asks module- and detail-level questions with `ask_user`, a dialog where you
   pick an option with the arrow keys, add a note to it or type your own answer.
 - `code-lead`: implements a finalized design (a design folder or an issue URL) by leading
-  `code-writer` tasks on a feature branch, then reviews, tests and merges it, or opens a pull
+  `code-writer` tasks on a feature branch in worktrees of the target repo, then reviews, tests and merges it, or opens a pull
   request when asked (`pr`). It has no `ask_user` and reports obstacles instead, so it also runs
   unattended.
 
-Both follow the shared `goal-folder` skill when the work is a goal (`goals/` of the
-`--project` folder): sculptor-lead sets a project's row to `ready` when its design is; you then run
-`code-lead` on that design.
+Both follow the shared `project-folder` skill for the `--project` folder: its code repos are the
+`repos` entries of `project.yaml`, cloned into `repos/<name>/` (`/project sync`), and code is
+committed only there, never in the project repo. When the work is a goal (`goals/` of the project
+folder), sculptor-lead sets a repo's row to `ready` when its design is; you then run `code-lead`
+on that design.
 
 ## Run
 

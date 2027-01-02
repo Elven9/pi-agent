@@ -99,6 +99,72 @@ test("worktree_add: in .pi/worktree of the cwd by default, /.pi/ excluded, setti
   assert.deepEqual(pi.worktreeEntries(), [{ version: 1, worktree: { path, repo, branch: "feat/x" } }]);
 });
 
+test("folder: project.yaml's worktrees.dir comes after project.worktreeDir and before worktree.dir", async () => {
+  const root = await tmp();
+  const repo = await makeRepo(join(root, "app"));
+  const folder = join(root, "proj");
+  const settings = { worktree: { dir: join(root, "global") } };
+
+  const both = fakePi(repo, { settings });
+  both.announce({ block: "", folder, worktreeDir: join(root, "fromSetting"), worktreesDir: join(folder, ".worktrees") });
+  await both.start();
+  assert.match(await both.tool(TOOL.add, { branch: "a" }), new RegExp(`Worktree ${join(root, "fromSetting", "app-wt", "a")}:`));
+
+  const yaml = fakePi(repo, { settings });
+  yaml.announce({ block: "", folder, worktreesDir: join(folder, ".worktrees") });
+  await yaml.start();
+  assert.match(await yaml.tool(TOOL.add, { branch: "b" }), new RegExp(`Worktree ${join(folder, ".worktrees", "app-wt", "b")}:`));
+});
+
+test("folder: the target repo's own .pi/settings.json worktree.dir comes after the session's, relative to the repo", async () => {
+  const root = await tmp();
+  const repo = await makeRepo(join(root, "app"));
+  const cwd = await tmp();
+  await mkdir(join(repo, ".pi"));
+  await writeFile(join(repo, ".pi", "settings.json"), JSON.stringify({ worktree: { dir: "../repo-wt" } }));
+
+  const own = fakePi(cwd);
+  own.announce({ block: "", folder: join(root, "proj") });
+  await own.start();
+  assert.match(await own.tool(TOOL.add, { repo, branch: "a" }), new RegExp(`Worktree ${join(root, "repo-wt", "app-wt", "a")}:`));
+
+  const session = fakePi(cwd, { settings: { worktree: { dir: join(root, "global") } } });
+  await session.start();
+  assert.match(await session.tool(TOOL.add, { repo, branch: "b" }), new RegExp(`Worktree ${join(root, "global", "app-wt", "b")}:`));
+
+  await writeFile(join(repo, ".pi", "settings.json"), JSON.stringify({ worktree: { dir: 3 } }));
+  await assert.rejects(own.tool(TOOL.add, { repo, branch: "c" }), new RegExp(`Invalid "worktree" in ${join(repo, ".pi", "settings.json")}`));
+});
+
+test("repo argument: a project repo name when no such folder exists; list includes the project's cloned repos", async () => {
+  const project = await tmp();
+  const core = await makeRepo(join(project, "repos", "core"));
+  const cwd = await tmp();
+  const pi = fakePi(cwd);
+  pi.announce({
+    block: "",
+    folder: project,
+    repos: [
+      { name: "core", path: core },
+      { name: "web", path: join(project, "repos", "web") },
+    ],
+  });
+  await pi.start();
+  const text = await pi.tool(TOOL.add, { repo: "core", branch: "feat/x" });
+  const wt = join(project, ".pi", "worktree", "core-wt", "feat-x");
+  assert.match(text, new RegExp(`Worktree ${wt}: created feat/x`));
+  await assert.rejects(pi.tool(TOOL.add, { repo: "web", branch: "a" }), /Project repo web is not cloned yet .*\/project sync/);
+
+  const list = await pi.tool(TOOL.list, {});
+  assert.match(list, new RegExp(`^core \\(${core}\\)$`, "m"));
+  assert.match(list, new RegExp(`^  ${wt}  \\[feat/x\\]$`, "m"));
+
+  // An existing folder of that name wins over the project repo.
+  const other = await makeRepo(join(cwd, "core"));
+  assert.match(await pi.tool(TOOL.add, { repo: "core", branch: "b" }), new RegExp(`Worktree ${join(project, ".pi", "worktree", "core-wt", "b")}: `));
+  assert.match(await pi.tool(TOOL.list, {}), new RegExp(`^core \\(${other}\\)$`, "m"));
+});
+
 test("folder: project.worktreeDir, then worktree.dir, then .pi/worktree in the project folder", async () => {
   const root = await tmp();
   const repo = await makeRepo(join(root, "app"));

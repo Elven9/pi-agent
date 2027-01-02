@@ -78,6 +78,10 @@ export interface ProjectAnnounced {
   folder?: string;
   /** The project setting's `worktreeDir`, resolved to an absolute path; undefined when not set. Read by the worktree extension. */
   worktreeDir?: string;
+  /** A local project's `worktrees.dir` from project.yaml, resolved to an absolute path; undefined when not set. Read by the worktree extension. */
+  worktreesDir?: string;
+  /** A local project's `repos` (absolute paths, cloned or not); undefined for a remote project or none. Read by the worktree extension. */
+  repos?: Array<{ name: string; path: string }>;
 }
 
 /**
