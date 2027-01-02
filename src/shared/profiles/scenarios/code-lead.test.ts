@@ -55,6 +55,12 @@ test("code-lead marks modules and the design implementing and implemented with p
   assert.match(p, /write your final report to the goal's `results\/`/);
 });
 
+test("code-lead puts state changes due together in one project_update call", () => {
+  const p = codeLead.systemPrompt;
+  assert.match(p, /Changes due together go in one call \(`updates\[\]`\)/);
+  assert.match(p, /at the end every remaining module and then the design/);
+});
+
 test("code-lead routes each plan to the role its front matter names and reports unspawnable roles as blockers", () => {
   const p = codeLead.systemPrompt;
   assert.match(p, /subagent of the role its plan's `role` names \(`code-writer` when it names none\)/);

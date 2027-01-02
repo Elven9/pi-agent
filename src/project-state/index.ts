@@ -32,6 +32,7 @@ import {
   formatFindings,
   formatState,
   stateSummary,
+  MAX_UPDATES,
   updateState,
   type Project,
   type WriteResult,
@@ -77,16 +78,16 @@ const STATE_PARAMS = Type.Object({
   repo: optStr("Only this repo (a repos[].name of project.yaml): its plans and clone"),
 });
 const NO_PARAMS = Type.Object({});
-const UPDATE_PARAMS = Type.Object({
-  target: Type.Object(
-    {
-      goal: optStr("Goal folder name; alone: the goal itself"),
-      milestone: optStr("Milestone id of the goal"),
-      plan: optStr('Plan as "<repo>/<codename>"; alone: its design'),
-      module: optStr("Module (plan/<module>.md) of the plan"),
-    },
-    { description: "What to change: {goal}, {goal, milestone}, {plan} or {plan, module}" },
-  ),
+const UPDATE_TARGET = Type.Object(
+  {
+    goal: optStr("Goal folder name; alone: the goal itself"),
+    milestone: optStr("Milestone id of the goal"),
+    plan: optStr('Plan as "<repo>/<codename>"; alone: its design'),
+    module: optStr("Module (plan/<module>.md) of the plan"),
+  },
+  { description: "What to change: {goal}, {goal, milestone}, {plan} or {plan, module}" },
+);
+const UPDATE_FIELDS = {
   status: optStr("New status (goal: active, done, dropped; milestone: planned, active, done, dropped; plan/module: draft, ready, implementing, implemented, blocked, dropped)"),
   decision: optStr("A decision (with its reason) appended under ## Decisions of the goal"),
   repo: Type.Optional(
@@ -94,6 +95,19 @@ const UPDATE_PARAMS = Type.Object({
       { name: str("repos[].name of project.yaml"), need: optStr("What the goal needs there (required for a new row)"), plan: optStr("Codename of its plan in plans/<name>/") },
       { description: "Adds or updates the goal's repos[] row for this repo" },
     ),
+  ),
+};
+const UPDATE_PARAMS = Type.Object({
+  target: Type.Optional(UPDATE_TARGET),
+  ...UPDATE_FIELDS,
+  updates: Type.Optional(
+    Type.Array(Type.Object({ target: UPDATE_TARGET, ...UPDATE_FIELDS }), {
+      minItems: 1,
+      maxItems: MAX_UPDATES,
+      description:
+        "Several changes in one call and one commit, applied in order (each sees the ones before it, e.g. a module implementing then implemented, " +
+        "or the modules then their design implemented); all or nothing. Instead of target/status/decision/repo, not with them.",
+    }),
   ),
 });
 const GOAL_CREATE_PARAMS = Type.Object({
@@ -202,16 +216,16 @@ export function createProjectState(options: ProjectStateOptions = {}) {
     };
 
     /** Commits a write's paths; a failed commit throws, saying the files stay written. */
-    const commit = async (ctx: ExtensionContext, dir: string, paths: readonly string[], message: string) => {
+    const commit = async (ctx: ExtensionContext, dir: string, paths: readonly string[], message: string, body?: readonly string[]) => {
       try {
-        return await commitPaths({ dir, paths, message, agent: profile ?? "pi", sessionId: ctx.sessionManager.getSessionId() }, { run, ...(options.sleep && { sleep: options.sleep }) });
+        return await commitPaths({ dir, paths, message, ...(body && { body }), agent: profile ?? "pi", sessionId: ctx.sessionManager.getSessionId() }, { run, ...(options.sleep && { sleep: options.sleep }) });
       } catch (err) {
         throw new Error(`The files are written but not committed (${paths.join(", ")}): ${errorTail(err)}`);
       }
     };
 
     const written = async (ctx: ExtensionContext, dir: string, w: WriteResult, extra: object = {}) => {
-      const sha = await commit(ctx, dir, w.paths, w.message);
+      const sha = await commit(ctx, dir, w.paths, w.message, w.body);
       const tail = sha ? [`Committed ${sha.slice(0, 12)} "${w.message}":`, ...w.paths.map((p) => `  ${p}`)] : ["The files match the last commit: nothing committed."];
       return result([...w.summary, ...tail].join("\n"), { ...extra, paths: w.paths, ...(sha && { commit: sha }), message: w.message });
     };
@@ -275,14 +289,17 @@ export function createProjectState(options: ProjectStateOptions = {}) {
       name: TOOL.update,
       label: "Project: update",
       description:
-        "Make one validated state change and commit it: a goal, milestone, plan design or module status, a decision appended to a goal, " +
-        "or a goal's repos[] row (name, need, plan). Regenerates the generated blocks. A design becomes implemented only after its modules.",
+        "Make validated state changes and commit them: a goal, milestone, plan design or module status, a decision appended to a goal, " +
+        "or a goal's repos[] row (name, need, plan). One change: target with status/decision/repo; several changes: updates[] (up to " +
+        `${MAX_UPDATES}), applied in order and all or nothing, in one commit - put every change you have now in one call. ` +
+        "Regenerates the generated blocks. A design becomes implemented only after its modules (earlier items of the same call count).",
       parameters: UPDATE_PARAMS,
       defaultActive: false,
       async execute(_id, params, _signal, _onUpdate, ctx) {
         const p = await current();
         await requireGitRepo(p.dir, run);
-        return written(ctx, p.dir, await updateState(p, params));
+        const w = await updateState(p, params);
+        return written(ctx, p.dir, w, { items: w.items });
       },
     });
 

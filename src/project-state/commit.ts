@@ -14,6 +14,8 @@ export interface CommitRequest {
   paths: readonly string[];
   /** Subject line, e.g. `chore(project): fix drift`. */
   message: string;
+  /** Body lines between the subject and the trailer (none: subject and trailer only). */
+  body?: readonly string[];
   /** Scenario or role name; "pi" without one. */
   agent: string;
   sessionId: string;
@@ -29,8 +31,9 @@ export const RETRY_DELAYS_MS = [1000, 2000, 4000] as const;
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-/** The full commit message: subject, a blank line, the Agent trailer. */
-export const commitMessage = (message: string, agent: string, sessionId: string) => `${message}\n\nAgent: ${agent} ${sessionId}`;
+/** The full commit message: subject, a blank line, the body lines (when given) and a blank line, the Agent trailer (always last). */
+export const commitMessage = (message: string, agent: string, sessionId: string, body: readonly string[] = []) =>
+  `${message}\n\n${body.length ? `${body.join("\n")}\n\n` : ""}Agent: ${agent} ${sessionId}`;
 
 /** Whether the project folder is inside a git work tree. */
 export const inGitRepo = (dir: string, run: SyncRunner = execSyncCommand) =>
@@ -59,7 +62,7 @@ export async function commitPaths(req: CommitRequest, deps: CommitDeps = {}): Pr
   const paths = [...new Set(req.paths)];
   if (paths.length === 0) throw new Error("nothing to commit");
   const git = (...args: string[]) => run("git", ["-C", req.dir, ...args]);
-  const message = commitMessage(req.message, req.agent, req.sessionId);
+  const message = commitMessage(req.message, req.agent, req.sessionId, req.body);
   for (let attempt = 0; ; attempt++) {
     try {
       // -A: deleted paths are staged too.

@@ -71,7 +71,7 @@ Local project folder in git only.
 | `project_state` | everyone | goals, milestones, plans (status, role), repos (cloned, branch, behind, dirty) |
 | `project_check` | everyone | drift findings (stale blocks, merged branches, broken links, …); changes nothing |
 | `project_fix` | leaders | fixes the mechanical findings only (generated blocks, merged plan → `implemented`), commits |
-| `project_update` | leaders | one state change: a goal, milestone, plan or module status, a goal decision, a goal repo row; commits |
+| `project_update` | leaders | state changes: goal, milestone, plan or module statuses, goal decisions, goal repo rows; several in one call (`updates[]`), one commit |
 | `goal_create` | sculptor-lead | scaffolds `goals/<YYYY-MM>-<slug>/GOAL.md`, index row, commit |
 | `plan_create` | sculptor-lead | scaffolds `plans/<repo>/<codename>/` (free codename, `based_on` pinned), commit |
 | `project_repo_add`, `project_sync` | leaders | `/project add` and `/project sync` as tools |
@@ -174,7 +174,8 @@ The project-wide design, when the goal needs one, is `design.md` next to `GOAL.m
 - **Create**: `goal_create` (free `<YYYY-MM>-<slug>`, `GOAL.md` from the template, index row,
   commit).
 - **Change state** with `project_update`: goal, milestone, plan and module statuses, a decision
-  (appended under `## Decisions`), a goal repo row (`repos[]`: name, need, plan). To add or
+  (appended under `## Decisions`), a goal repo row (`repos[]`: name, need, plan). Several
+  changes go in one call (`updates[]`, applied in order, one commit). To add or
   reword a milestone, edit the `milestones[]` entries of the front matter (a new one starts
   `planned`) and run `project_fix` to regenerate the Milestones section.
 - **Write**: any leader on the goal may change the hand-written text of any file in its folder
