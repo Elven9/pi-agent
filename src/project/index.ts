@@ -6,6 +6,8 @@ import {
   estimateTokens,
   loadProject,
   loadProjectFrom,
+  projectRepos,
+  projectWorktreesDir,
   readAgentsMdFiles,
   renderBlock,
   renderProjectSections,
@@ -137,6 +139,8 @@ export function createProjectContext(options: ProjectContextOptions = {}) {
     /** Block B goes into the prompt unless there is no project and pi loaded context files. */
     const usesBlock = (piContextFiles: number) => project !== undefined || piContextFiles === 0;
     const remote = () => (project?.source.kind === "remote" ? project.source : undefined);
+    /** The project when it is a local folder. */
+    const local = () => (project?.dir !== undefined ? { dir: project.dir, manifest: project.manifest } : undefined);
 
     /** Tell the context view (`/context`) what this extension adds. */
     const announce = () =>
@@ -147,6 +151,10 @@ export function createProjectContext(options: ProjectContextOptions = {}) {
         ...(project?.manifest.skills && { skills: [...project.manifest.skills.include] }),
         ...(project?.dir !== undefined && { folder: project.dir }),
         ...(worktreeDir !== undefined && { worktreeDir }),
+        ...(local() && {
+          ...(projectWorktreesDir(local()!) !== undefined && { worktreesDir: projectWorktreesDir(local()!) }),
+          repos: projectRepos(local()!).map((r) => ({ name: r.name, path: r.path })),
+        }),
       } satisfies ProjectAnnounced);
 
     /**

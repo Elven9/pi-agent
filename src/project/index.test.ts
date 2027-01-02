@@ -116,7 +116,7 @@ test("adds the project sections after pi's own, the same on every prompt", async
 
   // Announced for /context: at session start (not applied yet), then on each prompt.
   const atStart = pi.announced[0] as { sections: string[] };
-  assert.deepEqual(atStart, { project: { name: "demo", dir: project }, block: "", sections: atStart.sections, folder: project });
+  assert.deepEqual(atStart, { project: { name: "demo", dir: project }, block: "", sections: atStart.sections, folder: project, repos: [] });
   // Block B's section names are announced before any prompt (for /context in resumed sessions).
   assert.equal(atStart.sections[0], "project");
   assert.ok(atStart.sections.includes("project_rules"));
@@ -125,6 +125,20 @@ test("adds the project sections after pi's own, the same on every prompt", async
   await pi.command("project");
   assert.match(pi.notices[0], /^Project: demo \(.*\); pi's context files are off\n  <project>  ~\d+ tokens\n/);
   assert.match(pi.notices[0], /Block B total: ~\d+ tokens$/);
+});
+
+test("announces project.yaml's worktrees dir and the repos (absolute paths) for the worktree extension", async () => {
+  const project = await tmp({
+    "project.yaml": "version: 1\nname: demo\nrepos:\n  - { name: core, url: u }\n  - { name: web, url: u2, path: code/web }\nworktrees:\n  dir: .worktrees\n",
+  });
+  const pi = fakePi({ project }, await tmp({}), [], { run: async () => "" });
+  await pi.emit("session_start");
+  const announced = pi.announced[0] as { worktreesDir?: string; repos?: unknown };
+  assert.equal(announced.worktreesDir, join(project, ".worktrees"));
+  assert.deepEqual(announced.repos, [
+    { name: "core", path: join(project, "repos", "core") },
+    { name: "web", path: join(project, "code", "web") },
+  ]);
 });
 
 test("justfiles: the commands section lists each recipe with the full command that runs it", { skip: hasJust ? false : "just is not installed" }, async () => {

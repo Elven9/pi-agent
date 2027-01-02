@@ -10,10 +10,14 @@ import { CliError, type CliRunner, type ProjectSetting } from "./project-source.
  * the git operations behind its tools and `/worktree` command.
  *
  * Folder for new worktrees, first that is set:
- * 1. `worktreeDir` of the `project` entry in settings.json (relative: against a local project's
- *    folder, else the cwd)
- * 2. `worktree.dir`, this extension's own entry in settings.json (relative: against the cwd)
- * 3. `.pi/worktree` in a local project's folder, else in the cwd
+ * 1. `worktreeDir` of the `project` entry in the session's settings.json (relative: against a
+ *    local project's folder, else the cwd)
+ * 2. `worktrees.dir` in the local project's project.yaml (relative: against the project folder)
+ * 3. `worktree.dir`, this extension's own entry in the session's merged settings.json (global
+ *    and cwd; relative: against the cwd)
+ * 4. `worktree.dir` in the target repo's own `<main checkout>/.pi/settings.json` (relative:
+ *    against that repo), read when a worktree is added
+ * 5. `.pi/worktree` in a local project's folder, else in the cwd
  *
  * A worktree goes to `<folder>/<repo>-wt/<branch, "/" replaced by "-">`.
  */
@@ -34,8 +38,11 @@ const WorktreeSettingSchema = Type.Object(
 );
 export type WorktreeSetting = Static<typeof WorktreeSettingSchema>;
 
-/** The `worktree` entry from pi's merged settings; undefined without one. Throws when invalid. */
-export function worktreeSetting(settings: unknown): WorktreeSetting | undefined {
+/**
+ * The `worktree` entry from pi's merged settings (or one settings file, named by `file` in the
+ * error); undefined without one. Throws when invalid.
+ */
+export function worktreeSetting(settings: unknown, file = "settings.json"): WorktreeSetting | undefined {
   const raw = (settings as Record<string, unknown> | undefined)?.[WORKTREE_SETTING];
   if (raw === undefined) return undefined;
   if (!Value.Check(WorktreeSettingSchema, raw)) {
@@ -45,9 +52,27 @@ export function worktreeSetting(settings: unknown): WorktreeSetting | undefined 
         : Value.Errors(WorktreeSettingSchema, raw)
             .filter((e) => e.keyword !== "additionalProperties")
             .map((e) => `${e.instancePath || "/"} ${e.message === "schema is false" ? "is not a known key" : e.message}`);
-    throw new Error(`Invalid "${WORKTREE_SETTING}" in settings.json:\n${errors.join("\n")}`);
+    throw new Error(`Invalid "${WORKTREE_SETTING}" in ${file}:\n${errors.join("\n")}`);
   }
   return raw;
+}
+
+/**
+ * The `worktree` entry of a repo's own `<main checkout>/.pi/settings.json`; undefined without the
+ * file or the entry. Throws, naming the file, when it is not JSON or the entry is invalid.
+ */
+export async function repoWorktreeSetting(main: string): Promise<WorktreeSetting | undefined> {
+  const file = join(main, ".pi", "settings.json");
+  const text = await readFile(file, "utf8").catch(() => undefined);
+  if (text === undefined) return undefined;
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch (err) {
+    throw new Error(`Invalid ${file}: ${(err as Error).message}`);
+  }
+  if (typeof json !== "object" || json === null || Array.isArray(json)) return undefined;
+  return worktreeSetting(json, file);
 }
 
 /** `~` and `~/...` to the home folder; other paths unchanged. */
@@ -64,17 +89,29 @@ export const resolveFrom = (base: string, path: string, home?: string) => resolv
 export function resolveWorktreeDir(o: {
   /** `project.worktreeDir`, already resolved. */
   projectWorktreeDir?: string;
-  /** `worktree.dir` as written in settings.json. */
+  /** `worktrees.dir` of the local project's project.yaml, already resolved. */
+  projectYamlDir?: string;
+  /** `worktree.dir` as written in the session's settings.json. */
   settingDir?: string;
+  /** `worktree.dir` as written in the target repo's `.pi/settings.json`; needs `repo`. */
+  repoSettingDir?: string;
+  /** Main checkout of the target repo. */
+  repo?: string;
   /** A local project's folder. */
   projectFolder?: string;
   cwd: string;
   home?: string;
 }): string {
   if (o.projectWorktreeDir) return o.projectWorktreeDir;
+  if (o.projectYamlDir) return o.projectYamlDir;
   if (o.settingDir) return resolveFrom(o.cwd, o.settingDir, o.home);
+  if (o.repoSettingDir && o.repo) return resolveFrom(o.repo, o.repoSettingDir, o.home);
   return join(o.projectFolder ?? o.cwd, DEFAULT_WORKTREE_DIR);
 }
+
+/** Whether steps 1-3 of the order (top of this file) give the folder, so the repo's own setting is not needed. */
+export const worktreeDirFromSession = (o: { projectWorktreeDir?: string; projectYamlDir?: string; settingDir?: string }) =>
+  Boolean(o.projectWorktreeDir || o.projectYamlDir || o.settingDir);
 
 /** Folder name of a branch's worktree. */
 export const worktreeFolder = (branch: string) => branch.replaceAll("/", "-");
@@ -301,10 +338,11 @@ export async function removeEmptyParent(path: string): Promise<void> {
 }
 
 /**
- * Repositories of the workspace: the one `cwd` is in (if any) and every direct subfolder that is
- * a repository's main checkout (has a `.git` folder), as main-checkout paths, without duplicates.
+ * Repositories of the workspace: the one `cwd` is in (if any), every direct subfolder that is
+ * a repository's main checkout (has a `.git` folder), then the `extra` folders (the local
+ * project's repos) that exist and are a repository's checkout (have a `.git`), as main-checkout paths, without duplicates.
  */
-export async function workspaceRepos(git: Git, cwd: string): Promise<string[]> {
+export async function workspaceRepos(git: Git, cwd: string, extra: readonly string[] = []): Promise<string[]> {
   const repos: string[] = [];
   if (await git.isRepo(cwd)) repos.push(await git.mainCheckout(cwd));
   const entries = await readdir(cwd, { withFileTypes: true }).catch(() => []);
@@ -313,6 +351,12 @@ export async function workspaceRepos(git: Git, cwd: string): Promise<string[]> {
     const dotGit = await stat(join(cwd, e.name, ".git")).catch(() => undefined);
     if (!dotGit?.isDirectory()) continue;
     const dir = await realpath(join(cwd, e.name));
+    if (!repos.includes(dir)) repos.push(dir);
+  }
+  for (const path of extra) {
+    // A plain folder inside another repository (e.g. the project's own) does not count.
+    if (!(await exists(join(path, ".git")))) continue;
+    const dir = await realpathNearest(await git.mainCheckout(path));
     if (!repos.includes(dir)) repos.push(dir);
   }
   return repos;

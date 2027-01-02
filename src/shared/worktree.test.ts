@@ -13,8 +13,10 @@ import {
   parseWorktreeList,
   realpathNearest,
   removeEmptyParent,
+  repoWorktreeSetting,
   resolveWorktreeDir,
   seedSettings,
+  worktreeDirFromSession,
   workspaceRepos,
   worktreePath,
   worktreeSetting,
@@ -45,15 +47,37 @@ test("worktreeSetting: absent, valid, invalid", () => {
   assert.throws(() => worktreeSetting({ worktree: { dir: "" } }), /\/dir/);
 });
 
-test("resolveWorktreeDir: project.worktreeDir, then worktree.dir, then .pi/worktree in the project folder or cwd", () => {
+test("resolveWorktreeDir: project.worktreeDir, project.yaml's worktrees.dir, worktree.dir, the repo's worktree.dir, then .pi/worktree in the project folder or cwd", () => {
   const base = { cwd: "/w", home: "/h" };
-  assert.equal(resolveWorktreeDir({ ...base, projectWorktreeDir: "/p/wt", settingDir: "/s", projectFolder: "/p" }), "/p/wt");
+  const all = { projectWorktreeDir: "/p/wt", projectYamlDir: "/p/.worktrees", settingDir: "/s", repoSettingDir: "rwt", repo: "/r", projectFolder: "/p" };
+  assert.equal(resolveWorktreeDir({ ...base, ...all }), "/p/wt");
+  assert.equal(resolveWorktreeDir({ ...base, ...all, projectWorktreeDir: undefined }), "/p/.worktrees");
+  assert.equal(resolveWorktreeDir({ ...base, ...all, projectWorktreeDir: undefined, projectYamlDir: undefined }), "/s");
+  assert.equal(resolveWorktreeDir({ ...base, repoSettingDir: "rwt", repo: "/r", projectFolder: "/p" }), "/r/rwt");
+  assert.equal(resolveWorktreeDir({ ...base, repoSettingDir: "~/rwt", repo: "/r" }), "/h/rwt");
+  assert.equal(worktreeDirFromSession({ settingDir: "x" }), true);
+  assert.equal(worktreeDirFromSession({}), false);
   assert.equal(resolveWorktreeDir({ ...base, settingDir: "~/wt", projectFolder: "/p" }), "/h/wt");
   assert.equal(resolveWorktreeDir({ ...base, settingDir: "wt", projectFolder: "/p" }), "/w/wt");
   assert.equal(resolveWorktreeDir({ ...base, projectFolder: "/p" }), "/p/.pi/worktree");
   assert.equal(resolveWorktreeDir(base), "/w/.pi/worktree");
   assert.equal(expandHome("~", "/h"), "/h");
   assert.equal(expandHome("~x", "/h"), "~x");
+});
+
+test("repoWorktreeSetting: the repo's .pi/settings.json; none without it; invalid names the file", async () => {
+  const repo = await tmp();
+  assert.equal(await repoWorktreeSetting(repo), undefined);
+  await mkdir(join(repo, ".pi"));
+  const file = join(repo, ".pi", "settings.json");
+  await writeFile(file, JSON.stringify({ project: { type: "local", dir: "/p" } }));
+  assert.equal(await repoWorktreeSetting(repo), undefined);
+  await writeFile(file, JSON.stringify({ worktree: { dir: "../wt" } }));
+  assert.deepEqual(await repoWorktreeSetting(repo), { dir: "../wt" });
+  await writeFile(file, JSON.stringify({ worktree: { folder: "x" } }));
+  await assert.rejects(repoWorktreeSetting(repo), (e: Error) => e.message.startsWith(`Invalid "worktree" in ${file}:\n/folder is not a known key`));
+  await writeFile(file, "{");
+  await assert.rejects(repoWorktreeSetting(repo), (e: Error) => e.message.startsWith(`Invalid ${file}: `));
 });
 
 test("worktreePath and isInside", () => {
@@ -179,4 +203,13 @@ test("workspaceRepos: the cwd's repository and the repositories in its subfolder
   assert.deepEqual(await workspaceRepos(git, join(root, "plain")), [root]);
   const outside = await tmp();
   assert.deepEqual(await workspaceRepos(git, outside), []);
+});
+
+test("workspaceRepos: adds the project's repo folders that are checkouts, without duplicates", async () => {
+  const project = await tmp();
+  const core = await makeRepo(join(project, "repos", "core"));
+  await mkdir(join(project, "repos", "plain"));
+  const cwd = await makeRepo(await tmp());
+  const extra = [core, join(project, "repos", "plain"), join(project, "repos", "missing"), core, cwd];
+  assert.deepEqual(await workspaceRepos(git, cwd, extra), [cwd, core]);
 });
