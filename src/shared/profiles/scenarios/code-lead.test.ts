@@ -11,7 +11,7 @@ const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
 test("code-lead is registered without ask_user, with gopls, depth 1 and roles code-writer, debugger", () => {
   assert.ok(scenarioNames().includes("code-lead"));
   assert.equal(getScenario("code-lead"), codeLead);
-  assert.deepEqual(codeLead.tools, ["codemode", "read", "bash", "edit", "write"]);
+  assert.deepEqual(codeLead.tools, ["codemode", "read", "bash", "edit", "write", "project_fix", "project_update", "project_sync"]);
   assert.ok(!codeLead.tools.includes("ask_user"));
   assert.deepEqual(codeLead.mcpServers, ["gopls"]);
   assert.deepEqual(codeLead.roles, ["code-writer", "debugger"]);

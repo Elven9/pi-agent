@@ -10,7 +10,19 @@ import { sculptorLead } from "./sculptor-lead.ts";
 test("sculptor-lead is registered with ask_user, depth 2 and roles the-sculptor, debugger", () => {
   assert.ok(scenarioNames().includes("sculptor-lead"));
   assert.equal(getScenario("sculptor-lead"), sculptorLead);
-  assert.deepEqual(sculptorLead.tools, ["codemode", "read", "bash", "write", "ask_user"]);
+  assert.deepEqual(sculptorLead.tools, [
+    "codemode",
+    "read",
+    "bash",
+    "write",
+    "ask_user",
+    "project_fix",
+    "project_update",
+    "goal_create",
+    "plan_create",
+    "project_repo_add",
+    "project_sync",
+  ]);
   assert.deepEqual(sculptorLead.roles, ["the-sculptor", "debugger"]);
   assert.equal(sculptorLead.depth, 2);
   assert.equal(sculptorLead.mcpServers, undefined);
