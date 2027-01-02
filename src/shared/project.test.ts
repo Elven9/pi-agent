@@ -6,6 +6,8 @@ import { dirname, join } from "node:path";
 import type { JustCommands } from "./just.ts";
 import {
   loadProject,
+  projectRepos,
+  projectWorktreesDir,
   normalizeText,
   readAgentsMd,
   readAgentsMdFiles,
@@ -25,6 +27,7 @@ async function folder(files: Record<string, string>): Promise<string> {
 
 const MANIFEST = `version: 1
 name: billing-service
+repos: []
 description: |
   Payment and invoicing backend (Node 22, Postgres).
 rules:
@@ -139,7 +142,7 @@ test("rendering is byte-identical across loads and tracks content", async () => 
 });
 
 test("leaves out empty sections; AGENTS.md alone works without a manifest", async () => {
-  const minimal = await loadProject(await folder({ "project.yaml": "version: 1\nname: x\nrules: []\n" }));
+  const minimal = await loadProject(await folder({ "project.yaml": "version: 1\nname: x\nrepos: []\nrules: []\n" }));
   assert.deepEqual(renderProjectSections({ cwd: "/w", project: minimal }), { project: "name: x" });
   assert.deepEqual(renderProjectSections({ cwd: "/w", agentsMd: [{ path: "/w/AGENTS.md", content: "Hi" }] }), {
     agents_md: "path: /w/AGENTS.md\nHi",
@@ -169,15 +172,16 @@ test("loadProject reports every problem", async () => {
   };
   assert.match(await invalid("version: [\n"), /Invalid .*project\.yaml: /);
   assert.match(await invalid("version: 2\nname: x\n"), /\/version/);
-  assert.match(await invalid("version: 1\nname: x\ninstruction: [a]\n"), /\/instruction is not a known key$/);
-  assert.match(await invalid("version: 1\nname: x\ncommands:\n  a: b\n"), /\/commands is no longer supported: put the commands in a justfile/);
-  assert.match(await invalid("version: 1\nname: x\ncli_tools:\n  synotool docs: x\n"), /\/cli_tools: tool "synotool docs" must be an executable name/);
-  assert.match(await invalid("version: 1\nname: x\ncli_tools:\n  t: \"two\\nlines\"\n"), /\/cli_tools\/t/);
-  assert.match(await invalid("version: 1\nname: x\nname: y\n"), /Invalid .*project\.yaml/); // duplicate key
+  assert.match(await invalid("version: 1\nname: x\nrepos: []\ninstruction: [a]\n"), /\/instruction is not a known key$/);
+  assert.match(await invalid("version: 1\nname: x\nrepos: []\ncommands:\n  a: b\n"), /\/commands is no longer supported: put the commands in a justfile/);
+  assert.match(await invalid("version: 1\nname: x\nrepos: []\ncli_tools:\n  synotool docs: x\n"), /\/cli_tools: tool "synotool docs" must be an executable name/);
+  assert.match(await invalid("version: 1\nname: x\nrepos: []\ncli_tools:\n  t: \"two\\nlines\"\n"), /\/cli_tools\/t/);
+  assert.match(await invalid("version: 1\nname: x\nrepos: []\nname: y\n"), /Invalid .*project\.yaml/); // duplicate key
 
   const paths = await invalid(
     `version: 1
 name: x
+repos: []
 workflows:
   - { path: w.md, when: a }
   - { path: missing.md, when: b }
@@ -197,17 +201,91 @@ docs:
 });
 
 test("skills.include: names kept in order; blank, padded and duplicate names are errors", async () => {
-  const ok = await loadProject(await folder({ "project.yaml": "version: 1\nname: x\nskills:\n  include: [golang, agent-browser]\n" }));
+  const ok = await loadProject(await folder({ "project.yaml": "version: 1\nname: x\nrepos: []\nskills:\n  include: [golang, agent-browser]\n" }));
   assert.deepEqual(ok!.manifest.skills, { include: ["golang", "agent-browser"] });
   const bad = await loadProject(
-    await folder({ "project.yaml": 'version: 1\nname: x\nskills:\n  include: [a, " b", a]\n' }),
+    await folder({ "project.yaml": 'version: 1\nname: x\nrepos: []\nskills:\n  include: [a, " b", a]\n' }),
   ).then(
     () => assert.fail("expected an error"),
     (e: Error) => e.message,
   );
   assert.match(bad, /\/skills\/include\/1: " b" must be a skill name/);
   assert.match(bad, /\/skills\/include\/2: skill "a" is already listed/);
-  await assert.rejects(loadProject(await folder({ "project.yaml": "version: 1\nname: x\nskills:\n  exclude: [a]\n" })), /Invalid/);
+  await assert.rejects(loadProject(await folder({ "project.yaml": "version: 1\nname: x\nrepos: []\nskills:\n  exclude: [a]\n" })), /Invalid/);
+});
+
+/** The error message of loading a project.yaml with this text. */
+const loadError = async (yaml: string) =>
+  loadProject(await folder({ "project.yaml": yaml })).then(
+    () => assert.fail("expected an error"),
+    (e: Error) => e.message,
+  );
+
+test("repos is required: without it the error says to add repos (repos: [] for none)", async () => {
+  const message = await loadError("version: 1\nname: x\n");
+  assert.match(message, /\/repos is missing: add `repos:` .*\(`repos: \[\]` when the project has no repos\)/);
+  assert.match(await loadError("version: 1\n"), /\/ must have required properties name\n\/repos is missing/);
+  const empty = await loadProject(await folder({ "project.yaml": "version: 1\nname: x\nrepos: []\n" }));
+  assert.deepEqual(empty!.manifest.repos, []);
+});
+
+test("repos: path defaults to repos/<name>; paths and worktrees.dir resolve against the project folder", async () => {
+  const dir = await folder({
+    "project.yaml": `version: 1
+name: x
+repos:
+  - name: core
+    url: git@github.com:o/core.git
+  - name: web
+    url: https://github.com/o/web
+    path: ./code/web/
+    branch: main
+    sync:
+      clone: ["git clone \\"$PI_REPO_URL\\" \\"$PI_REPO_PATH\\""]
+      update: ["git pull --ff-only"]
+worktrees:
+  dir: .worktrees
+`,
+  });
+  const project = (await loadProject(dir))!;
+  assert.deepEqual(projectRepos({ dir, manifest: project.manifest }), [
+    { name: "core", url: "git@github.com:o/core.git", relPath: "repos/core", path: join(dir, "repos/core") },
+    {
+      name: "web",
+      url: "https://github.com/o/web",
+      relPath: "code/web",
+      path: join(dir, "code/web"),
+      branch: "main",
+      sync: { clone: ['git clone "$PI_REPO_URL" "$PI_REPO_PATH"'], update: ["git pull --ff-only"] },
+    },
+  ]);
+  assert.equal(projectWorktreesDir({ dir, manifest: project.manifest }), join(dir, ".worktrees"));
+  assert.equal(projectWorktreesDir({ dir, manifest: { ...project.manifest, worktrees: { dir: "~/wt" } } }, "/home/me"), "/home/me/wt");
+  assert.equal(projectWorktreesDir({ dir, manifest: { ...project.manifest, worktrees: {} } }), undefined);
+});
+
+test("repos: duplicate names and paths, bad names and paths outside the folder are errors", async () => {
+  const message = await loadError(`version: 1
+name: x
+repos:
+  - { name: a, url: u1 }
+  - { name: a, url: u2, path: other/a }
+  - { name: b, url: u3, path: repos/a/ }
+  - { name: c, url: u4, path: ../c }
+  - { name: "..", url: u5, path: d }
+`);
+  assert.match(message, /\/repos\/1\/name: repo "a" is already listed at \/repos\/0/);
+  assert.match(message, /\/repos\/2\/path: repos\/a\/ is already listed at \/repos\/0\/path/);
+  assert.match(message, /\/repos\/3\/path: \.\.\/c must be a relative path inside the project folder/);
+  assert.match(message, /\/repos\/4\/name: "\.\." is not a valid repo name/);
+  assert.match(await loadError("version: 1\nname: x\nrepos:\n  - { name: 'has space', url: u }\n"), /\/repos\/0\/name/);
+});
+
+test("repos entries and worktrees reject unknown keys; url is required", async () => {
+  assert.match(await loadError("version: 1\nname: x\nrepos:\n  - { name: a, url: u, tag: v1 }\n"), /\/repos\/0\/tag is not a known key/);
+  assert.match(await loadError("version: 1\nname: x\nrepos:\n  - { name: a, url: u, sync: { pull: [x] } }\n"), /\/repos\/0\/sync\/pull is not a known key/);
+  assert.match(await loadError("version: 1\nname: x\nrepos: []\nworktrees:\n  path: x\n"), /\/worktrees\/path is not a known key/);
+  assert.match(await loadError("version: 1\nname: x\nrepos:\n  - { name: a }\n"), /\/repos\/0 must have required properties url/);
 });
 
 test("readAgentsMd reads only <cwd>/AGENTS.md and skips blank files", async () => {

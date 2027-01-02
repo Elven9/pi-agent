@@ -57,6 +57,13 @@ docs:                        # reference material; read on demand
     when: Before changing module boundaries.
 skills:                      # skills for this project, by skill name
   include: [golang, agent-browser]
+repos:                       # required; [] when the project has no repos
+  - name: billing-api        # unique; letters, digits, . _ -
+    url: git@github.com:org/billing-api.git
+    path: repos/billing-api  # optional, default repos/<name>
+    branch: main             # optional, default: the remote's default branch
+worktrees:
+  dir: .worktrees            # optional; folder for new worktrees
 ```
 
 - Only these keys are allowed; any other key is an error.
@@ -64,6 +71,33 @@ skills:                      # skills for this project, by skill name
 - Write `when` as the trigger for reading the file, not as a summary of it.
 - Keep rules short. Move detail into a workflow or doc. The whole project section is re-sent
   every turn.
+
+## Repos and worktrees
+
+The project folder holds the code repos the team works on, each cloned into it and git-ignored
+by the project repo.
+
+- `repos` is required. Each entry needs `name` and `url`. `path` (default `repos/<name>`)
+  is relative to the project folder. Names and paths must be unique.
+- `branch`: the branch to keep up to date. Without it, the remote's default branch.
+- `sync` (optional) replaces the default steps with your own shell commands:
+
+  ```yaml
+  sync:
+    clone: ["git clone --depth 1 \"$PI_REPO_URL\" \"$PI_REPO_PATH\""]  # in the project folder, when the path is missing
+    update: ["git pull --ff-only"]                                       # in the repo folder, when it exists
+  ```
+
+  Each command runs with `sh -c`. They get `PI_REPO_NAME`, `PI_REPO_URL`, `PI_REPO_PATH`
+  (absolute), `PI_REPO_BRANCH` (empty if unset) and `PI_PROJECT_DIR`.
+- `worktrees.dir`: where `worktree_add` creates worktrees, relative to the project folder
+  (`~` is expanded). See `pi --pi-agent-docs worktree` for the full order.
+- The worktree tools accept a repo name as `repo` (e.g. `repo: billing-api`), and
+  `worktree_list` includes the project's cloned repos.
+- The project repo should ignore the repos and the worktree folder, and have a committed `.ignore`
+  with `!/<repo path>/` per repo, so rg and fd search the repos (each repo's own `.gitignore`
+  still applies) but not the worktrees. At startup pi warns when a repo path or the worktree
+  folder is not git-ignored.
 
 ## Skills
 

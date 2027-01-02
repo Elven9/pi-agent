@@ -27,7 +27,7 @@ async function folder(files: Record<string, string>): Promise<string> {
   return dir;
 }
 
-const MANIFEST = "version: 1\nname: x\n";
+const MANIFEST = "version: 1\nname: x\nrepos: []\n";
 /** Runs a listed command (with its recipe and arguments) through the shell, as the agent would, from `cwd`. */
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("JUST_")));
 const sh = (cwd: string, command: string) => execFileSync("sh", ["-c", command], { cwd, env, encoding: "utf8" }).trim();
