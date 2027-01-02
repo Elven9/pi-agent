@@ -50,7 +50,13 @@ function intoSection(body: string, name: string, content: string): string {
   const heading = SECTION_TITLE[name] ?? name;
   const lines = body.split("\n");
   const at = lines.findIndex((l) => new RegExp(`^## +${heading}\\s*$`, "i").test(l));
-  if (at === -1) return `${body.replace(/\s+$/, "")}\n\n## ${heading}\n\n${wrap(name, content)}\n`;
+  if (at === -1) {
+    // Before a later generated section when there is one (Milestones goes above Repos), else at the end.
+    const later = Object.keys(SECTION_TITLE).slice(Object.keys(SECTION_TITLE).indexOf(name) + 1);
+    const before = lines.findIndex((l) => later.some((n) => new RegExp(`^## +${SECTION_TITLE[n]}\\s*$`, "i").test(l)));
+    if (before === -1 || !(name in SECTION_TITLE)) return `${body.replace(/\s+$/, "")}\n\n## ${heading}\n\n${wrap(name, content)}\n`;
+    return [...lines.slice(0, before), `## ${heading}`, "", wrap(name, content), "", ...lines.slice(before)].join("\n");
+  }
   let end = lines.findIndex((l, i) => i > at && /^#{1,2} /.test(l));
   const next = end === -1 ? [] : lines.slice(end);
   if (end === -1) end = lines.length;

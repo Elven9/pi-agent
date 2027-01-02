@@ -111,3 +111,10 @@ test("applyBlocks on a new README starts it with the title; a GOAL.md without th
   );
   assert.equal(applyBlocks(goal, { milestones: "m", repos: "r" }, { kind: "goal" }), goal);
 });
+
+test("applyBlocks adds a missing Milestones section above an existing Repos section", () => {
+  assert.equal(
+    applyBlocks("# G\n\n## Repos\nold\n\n## Decisions\n- d\n", { milestones: "m", repos: "r" }, { kind: "goal" }),
+    "# G\n\n## Milestones\n\n<!-- pi-agent:generated milestones -->\nm\n<!-- /pi-agent:generated -->\n\n## Repos\n\n<!-- pi-agent:generated repos -->\nr\n<!-- /pi-agent:generated -->\n\n## Decisions\n- d\n",
+  );
+});
