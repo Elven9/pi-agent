@@ -7,6 +7,7 @@ This pi install has the pi-agent package. It adds a few flags on top of stock pi
 Print one with `pi --pi-agent-docs <topic>`:
 
 - `project`: give the agent a project's rules, commands, workflows and docs (`--project`).
+- `project-state`: read and change a project folder's goals and plans (`project_state`, `project_update`, … tools).
 - `scenario`: run a top-level session as a leader scenario, with its own prompt, tools and skills (`--scenario`).
 - `subagent`: delegate tasks to background agents that each run a role, or a general pi agent (`subagent_*` tools, `/agent`).
 - `worktree`: create git worktrees and confine a session to one (`worktree_*` tools, `/worktree`).

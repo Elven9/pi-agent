@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import projectContext, { createProjectContext } from "./index.ts";
-import { ENTRY, PROJECT_CHANNEL, PROJECT_READ } from "../shared/protocol.ts";
+import { ENTRY, PROJECT_CHANNEL, PROJECT_READ, PROJECT_REPOS_CHANGED_CHANNEL } from "../shared/protocol.ts";
 import { ALLOW_SETUP_CHANGE_CHANNEL } from "../shared/session-setup.ts";
 import { CliError, execCli, type CliRunner } from "../shared/project-source.ts";
 import type { SyncRunner } from "../shared/project-sync.ts";
@@ -242,6 +242,17 @@ test("/project add clones the repo, appends it to project.yaml and announces the
 
   await pi.command("project", "add core.git");
   assert.match(pi.notices[1], /^\/project add: A repo named core is already in project\.yaml/);
+});
+
+test("repos changed by another extension (project_repo_add) are taken and announced; another folder's are ignored", async () => {
+  const project = await tmp({ "project.yaml": "version: 1\nname: demo\nrepos: []\n" });
+  const pi = fakePi({ project }, project, [], { run: async () => "" });
+  await pi.emit("session_start");
+  const before = pi.announced.length;
+  pi.hear(PROJECT_REPOS_CHANGED_CHANNEL, { folder: "/elsewhere", repos: [{ name: "x", url: "u" }] });
+  assert.equal(pi.announced.length, before);
+  pi.hear(PROJECT_REPOS_CHANGED_CHANNEL, { folder: project, repos: [{ name: "core", url: "u" }] });
+  assert.deepEqual((pi.announced.at(-1) as { repos: unknown }).repos, [{ name: "core", path: join(project, "repos", "core") }]);
 });
 
 test("/project add needs a local project", async () => {

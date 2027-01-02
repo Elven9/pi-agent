@@ -1,3 +1,5 @@
+import type { ProjectManifest } from "./project.ts";
+
 /**
  * Names shared by the extensions: CLI flags, `pi.events` channels and the custom entry types
  * they write to the session file.
@@ -82,6 +84,20 @@ export interface ProjectAnnounced {
   worktreesDir?: string;
   /** A local project's `repos` (absolute paths, cloned or not); undefined for a remote project or none. Read by the worktree extension. */
   repos?: Array<{ name: string; path: string }>;
+}
+
+/**
+ * `pi.events` channel: another extension (project-state's `project_repo_add`) changed the local
+ * project's project.yaml repos. The project extension takes the new list and announces it
+ * (PROJECT_CHANNEL), as after `/project add`. Data: `ProjectReposChanged`.
+ */
+export const PROJECT_REPOS_CHANGED_CHANNEL = "pi-agent.project.repos-changed";
+
+export interface ProjectReposChanged {
+  /** The local project folder whose project.yaml changed. */
+  folder: string;
+  /** project.yaml's repos as loaded after the change. */
+  repos: ProjectManifest["repos"];
 }
 
 /**
