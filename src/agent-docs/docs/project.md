@@ -138,6 +138,37 @@ TUI to add a repo without editing `project.yaml` by hand. Local projects only.
   `project.yaml`, `.gitignore` and `.ignore` yourself: add never commits. The session picks up
   the new repo at once (the worktree tools accept its name).
 
+### /project migrate
+
+The user runs `/project migrate [--dry-run]` in the TUI to move a project folder's state from
+bullet headers into YAML front matter. Local projects only. Files that already have front matter
+are left alone, so a second run changes nothing.
+
+- `plans/<repo>/<codename>/design.md`: `- Codename:`, `- Status:`, `- Target:` and
+  `- Based on:` after the `# ` title become `codename`, `status`, `repo` (the folder name) and
+  `based_on` (split on `; `, notes kept). Target's text is dropped; other bullets stay.
+- `plan/<module>.md`: `role: code-writer` and `status`; the Codename, Status, Design and Main
+  design bullets go.
+- A status that is not draft, ready, implementing, implemented, blocked or dropped is reported and
+  the file skipped.
+- Per-plan READMEs (`plans/<repo>/<codename>/README.md`) are deleted; a table right under a
+  `## Milestones` heading in `plans/README.md` or `plans/<repo>/README.md` is dropped.
+- A `GOAL.md` without front matter gets `status` from `- Status:` and `repos` from its Projects
+  or Repos table (name, need, plan from a `plans/…` link); `milestones` starts empty.
+- Then the generated blocks (`<!-- pi-agent:generated … -->`) of `goals/README.md`,
+  `plans/README.md`, `plans/<repo>/README.md` and each `GOAL.md` are written.
+
+`--dry-run` lists the same report and writes nothing. Review the changes and commit them
+yourself: migrate never commits.
+
+## Project state tools
+
+The agent reads and changes goals and plans (their front matter) with the project state tools:
+`project_state`, `project_check`, `project_fix`, `project_update`, `goal_create`, `plan_create`,
+and `project_repo_add` / `project_sync` (`/project add` and `/project sync` as tools). They work
+with a local project folder in git and commit their own changes. See
+`pi --pi-agent-docs project-state`.
+
 ## Skills
 
 - `skills.include` lists skills by name (frontmatter `name`, else the folder name).
@@ -160,6 +191,7 @@ Commands are `just` recipes, not `project.yaml` entries:
 ## Check it
 
 - In the TUI, run `/project` to see the sections that are sent and their sizes, and
-  `/project sync` to clone or update the repos, `/project add <url>` to add one.
+  `/project sync` to clone or update the repos, `/project add <url>` to add one, and
+  `/project migrate --dry-run` to see what moving plan headers into front matter would change.
 - If `project.yaml` is invalid or missing, or a justfile can't be read, pi prints
   `[pi-agent] <message>` and stops.

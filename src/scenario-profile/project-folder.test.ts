@@ -94,27 +94,63 @@ test("project-folder puts every plan folder under the repo it changes", async ()
   const text = await readSkill();
   assert.match(text, /^\s+<repo>\/\s+a repos\[\]\.name of project\.yaml; always required$/m);
   assert.match(text, /^\s+<codename>\/\s+one change to that repo/m);
-  assert.match(text, /^\s+plan\/<module>\.md\s+the detailed plan one role executes \(header: `Role: <role>`\)$/m);
+  assert.match(text, /^\s+plan\/<module>\.md\s+the detailed plan one role executes \(front matter: `role`, `status`\)$/m);
   assert.match(text, /one `plans\/<repo>\/<codename>\/` per\n\s*repo, each linked from the Design column/);
-  assert.ok(text.includes("(`Goal: ../../../goals/<goal>/`)"));
+  assert.ok(text.includes("(`goal: <goal folder name>`)"));
   assert.ok(text.includes("(`../../plans/<repo>/<codename>/`)"));
   assert.doesNotMatch(text, /\.\.\/\.\.\/plans\/<codename>\/|\[<subfolder>\/\]/);
 });
 
-test("project-folder's GOAL.md template has a Milestones section with checkable items", async () => {
+test("project-folder's GOAL.md template generates the Milestones section between markers", async () => {
   const text = await readSkill();
-  assert.ok(text.includes("## Milestones\n- [ ] <milestone>: <what is true when reached> (repos: <names>)\n"));
+  assert.ok(
+    text.includes(
+      "## Milestones\n<!-- pi-agent:generated milestones -->\n- [ ] <milestone title> (repos: <names>)\n<!-- /pi-agent:generated -->\n",
+    ),
+  );
 });
 
-test("project-folder states the GOAL.md template with a Repos table", async () => {
+test("project-folder's GOAL.md template keeps status, milestones and repos in front matter and generates the Repos table", async () => {
   const text = await readSkill();
-  assert.ok(text.includes("- Status: active | done | dropped"));
-  assert.ok(text.includes("| Repo | What this goal needs there | Design | Status |"));
-  assert.ok(text.includes("| <repos[].name> |"));
+  const template = goalTemplate(text);
+  assert.match(template, /^---\nstatus: active\nmilestones:\n[\s\S]*?\nrepos:\n[\s\S]*?\n---\n# <goal title>\n/);
+  for (const key of ["id:", "title:", "status: planned", "repos: [<repos[].name>]", "name: <repos[].name>", "need:", "plan:"]) {
+    assert.ok(template.includes(key), `front matter lacks ${key}`);
+  }
+  assert.doesNotMatch(template, /^- Status:/m);
+  assert.ok(template.includes("## Repos\n<!-- pi-agent:generated repos -->\n| Repo | Need | Design | Status |\n"));
   assertSectionsInOrder(text);
 });
 
-test("project-folder states the commit message with the Agent: trailer", async () => {
+test("project-folder makes front matter the only home of state, changed through the state tools", async () => {
+  const text = await readSkill();
+  assert.match(text, /State lives in YAML front matter, one home per fact/);
+  for (const row of ["| `goals/<goal>/GOAL.md` | `status`, `milestones[]`, `repos[]` |", "| `plans/<repo>/<codename>/plan/<module>.md` | `role`, `status` |"]) {
+    assert.ok(text.includes(row), row);
+  }
+  assert.match(text, /`plans\/<repo>\/<codename>\/design\.md` \| `codename`, `status`, `repo`, `based_on\[\]`, `goal\?`, `branch\?`/);
+  assert.match(text, /Never hand-edit a `status` \(or `blocked_from`\) or a generated block/);
+  assert.ok(text.includes("`<!-- pi-agent:generated <name> -->`"));
+  for (const tool of ["project_state", "project_check", "project_fix", "project_update", "goal_create", "plan_create", "project_repo_add", "project_sync"]) {
+    assert.ok(text.includes(`\`${tool}\``), tool);
+  }
+  assert.match(text, /\*\*Create\*\*: `goal_create`/);
+  assert.match(text, /\*\*Change state\*\* with `project_update`/);
+  assert.match(text, /The tools commit their own changes/);
+});
+
+test("project-folder lets roles orient with project_state and project_check but never change state", async () => {
+  const text = await readSkill();
+  assert.match(text, /\*\*Roles\*\* \(subagents\) may call `project_state` and `project_check` to orient; they never change\s+project state/);
+});
+
+test("project-folder allows plans/<repo>/survey/ for research and no README inside a plan folder", async () => {
+  const text = await readSkill();
+  assert.match(text, /^\s+survey\/\s+optional: research notes for that repo/m);
+  assert.match(text, /No README inside a plan folder/);
+});
+
+test("project-folder states the commit message of hand-written goal changes with the Agent: trailer", async () => {
   const text = await readSkill();
   assert.match(text, /goal\(<YYYY-MM>-<slug>\): <what changed>\n\n\s*Agent: <scenario> <session id>/);
 });
@@ -134,30 +170,33 @@ test("project-folder's errors cover a repo missing from project.yaml and a missi
   assert.match(text, /^\| Repo clone missing \| ask the user to run `\/project sync`/m);
 });
 
-/** Asserts the GOAL.md template's section headings appear once each, in order. */
-function assertSectionsInOrder(text: string): void {
+/** The GOAL.md template: the skill's first markdown code block. */
+function goalTemplate(text: string): string {
   const template = /```markdown\n([\s\S]*?)\n```/.exec(text);
   assert.ok(template, "the skill has a GOAL.md template block");
-  const headings = [...template[1]!.matchAll(/^## (.+)$/gm)].map((m) => m[1]);
+  return template[1]!;
+}
+
+/** Asserts the GOAL.md template's section headings appear once each, in order. */
+function assertSectionsInOrder(text: string): void {
+  const headings = [...goalTemplate(text).matchAll(/^## (.+)$/gm)].map((m) => m[1]);
   assert.deepEqual(headings, ["Goal", "Done when", "Milestones", "Repos", "Decisions", "Open questions"]);
 }
 
 test("the example GOAL.md follows the template", async () => {
   const text = await readFile(join(exampleGoal, "GOAL.md"), "utf8");
-  const lines = text.split("\n");
-  assert.match(lines[0]!, /^# \S/);
-  assert.equal(lines[1], "");
-  assert.match(lines[2]!, /^- Status: (active|done|dropped)$/);
+  assert.match(text, /^---\nstatus: (active|done|dropped)\nmilestones:\n[\s\S]*?\nrepos:\n[\s\S]*?\n---\n# \S/);
+  assert.match(text, /^## Milestones\n<!-- pi-agent:generated milestones -->\n/m);
   assert.deepEqual(
     [...text.matchAll(/^## (.+)$/gm)].map((m) => m[1]),
     ["Goal", "Done when", "Milestones", "Repos", "Decisions", "Open questions"],
   );
-  assert.ok(text.includes("| Repo | What this goal needs there | Design | Status |\n|---|---|---|---|\n"));
+  assert.ok(text.includes("<!-- pi-agent:generated repos -->\n| Repo | Need | Design | Status |\n|---|---|---|---|\n"));
 });
 
 test("the example goal is indexed and links a design under plans/<repo>/ by relative path", async () => {
   const index = await readFile(join(exampleGoals, "README.md"), "utf8");
-  assert.ok(index.includes("| Goal | What | Status |"));
+  assert.ok(index.includes("| Goal | Title | Status | Milestones |"));
   assert.ok(index.includes("(2027-01-leader-scenarios/GOAL.md)"));
   const goal = await readFile(join(exampleGoal, "GOAL.md"), "utf8");
   const link = /\]\((\.\.\/\.\.\/plans\/pi-agent\/2027-01-north-kestrel\/design\.md)\)/.exec(goal);
@@ -165,11 +204,15 @@ test("the example goal is indexed and links a design under plans/<repo>/ by rela
   await readFile(resolve(exampleGoal, link[1]!), "utf8");
 });
 
-test("the example plan folder sits under its repo and links its goal back", async () => {
+test("the example plan folder sits under its repo and names its goal in front matter", async () => {
   const dir = join(repo, "examples/project/plans/pi-agent/2027-01-north-kestrel");
   const design = await readFile(join(dir, "design.md"), "utf8");
-  const link = /^- Goal: \[[^\]]+\]\((\.\.\/\.\.\/\.\.\/goals\/[^)]+)\)$/m.exec(design);
-  assert.ok(link, "design.md has a Goal line linking ../../../goals/…");
-  await readFile(resolve(dir, link[1]!), "utf8");
+  assert.match(design, /^---\ncodename: 2027-01-north-kestrel\nstatus: \w+\nrepo: pi-agent\n/);
+  const goal = /^goal: (\S+)$/m.exec(design);
+  assert.ok(goal, "design.md front matter has goal:");
+  await readFile(join(exampleGoals, goal[1]!, "GOAL.md"), "utf8");
+  for (const plan of ["registry", "leaders"]) {
+    assert.match(await readFile(join(dir, "plan", `${plan}.md`), "utf8"), /^---\nrole: code-writer\nstatus: \w+\n---\n/);
+  }
   await assert.rejects(readFile(join(repo, "examples/project/plans/2027-01-north-kestrel/design.md"), "utf8"));
 });

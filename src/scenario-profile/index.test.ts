@@ -8,7 +8,7 @@ import scenarioProfile from "./index.ts";
 import { keepSkill, scenarioActiveTools, scenarioRules, skillActive } from "./profile.ts";
 import { GLOBAL_RULES, GLOBAL_RULES_PRECEDENCE, globalRulesSection } from "./global-rules.ts";
 import { ENTRY, PROJECT_CHANNEL, ROLE_CHANNEL, SCENARIO_CHANNEL, SKILLS_CHANNEL } from "../shared/protocol.ts";
-import { defineScenario, getRole, type Registry } from "../shared/profiles/index.ts";
+import { defineScenario, getRole, getScenario, profileNames, roleNames, scenarioNames, type Registry } from "../shared/profiles/index.ts";
 import { LEAD, RULED_LEAD, SUBAGENT, TEST_REGISTRY } from "./test-profiles.ts";
 import { chmod } from "node:fs/promises";
 import type { McpEnv } from "../shared/mcp-servers.ts";
@@ -178,6 +178,59 @@ test("GLOBAL_RULES: rules/global.md, trimmed, without the precedence line", () =
   assert.ok(!GLOBAL_RULES.includes(GLOBAL_RULES_PRECEDENCE));
   assert.ok(GLOBAL_RULES !== "" && GLOBAL_RULES === GLOBAL_RULES.trim());
   assert.match(GLOBAL_RULES, /## Preferred tools\n.*\n- rg over grep\n- fd over find/);
+});
+
+test("GLOBAL_RULES: a Project folder section with the skill, commit, layout and state rules", () => {
+  const section = GLOBAL_RULES.slice(GLOBAL_RULES.indexOf("## Project folder"));
+  assert.ok(GLOBAL_RULES.indexOf("## Preferred tools") < GLOBAL_RULES.indexOf("## Project folder"));
+  assert.match(section, /follow the `project-folder` skill/);
+  assert.match(section, /Code lives in `repos\/<name>` and its worktrees: commit code only in the repo you work in, never in the project repo or another repo unless the task names it\./);
+  assert.match(section, /`goals\/<goal>\/`/);
+  assert.match(section, /`plans\/<repo>\/<codename>\/`/);
+  assert.match(section, /`based_on` names a repo commit as `<repo>@<sha>`/);
+  assert.match(section, /never edit it by hand/);
+  assert.match(section, /Orient with `project_state` \/ `project_check`/);
+  assert.match(section, /a subagent reports to its leader instead/);
+});
+
+const REAL_REGISTRY: Registry = { scenarioNames, roleNames, profileNames, getScenario, getRole };
+const REAL_GLOBAL_RULES = globalRulesSection(GLOBAL_RULES);
+
+test("the real global rules reach a session without a scenario", () => {
+  const pi = fakePi({}, [], GLOBAL_RULES, SKILLS, { registry: REAL_REGISTRY });
+  pi.emit("session_start");
+  const options = promptOptions();
+  pi.emit("before_agent_start", { systemPromptOptions: options });
+  assert.equal(options.sections.global_rules, REAL_GLOBAL_RULES);
+  assert.match(options.sections.global_rules, /## Project folder/);
+});
+
+test("the real global rules reach every scenario", () => {
+  assert.ok(scenarioNames().length > 0);
+  for (const name of scenarioNames()) {
+    const pi = fakePi({ scenario: name }, [], GLOBAL_RULES, SKILLS, { registry: REAL_REGISTRY });
+    pi.emit("session_start");
+    assert.equal(pi.shutdown, false, name);
+    const options = promptOptions();
+    pi.emit("before_agent_start", { systemPromptOptions: options });
+    assert.equal(options.customPrompt, getScenario(name).systemPrompt, name);
+    assert.equal(options.sections.global_rules, REAL_GLOBAL_RULES, name);
+    assert.match(options.sections.global_rules, /## Project folder/, name);
+  }
+});
+
+test("the real global rules reach every role of a subagent", () => {
+  assert.ok(roleNames().length > 0);
+  for (const name of roleNames()) {
+    const pi = fakePi({ role: name }, [], GLOBAL_RULES, SKILLS, { registry: REAL_REGISTRY, env: SUBAGENT });
+    pi.emit("session_start");
+    assert.equal(pi.shutdown, false, name);
+    const options = promptOptions();
+    pi.emit("before_agent_start", { systemPromptOptions: options });
+    assert.equal(options.customPrompt, getRole(name).systemPrompt, name);
+    assert.equal(options.sections.global_rules, REAL_GLOBAL_RULES, name);
+    assert.match(options.sections.global_rules, /## Project folder/, name);
+  }
 });
 
 test("unknown scenario: records an error entry and shuts down", () => {

@@ -10,7 +10,19 @@ import { sculptorLead } from "./sculptor-lead.ts";
 test("sculptor-lead is registered with ask_user, depth 2 and roles the-sculptor, debugger", () => {
   assert.ok(scenarioNames().includes("sculptor-lead"));
   assert.equal(getScenario("sculptor-lead"), sculptorLead);
-  assert.deepEqual(sculptorLead.tools, ["codemode", "read", "bash", "write", "ask_user"]);
+  assert.deepEqual(sculptorLead.tools, [
+    "codemode",
+    "read",
+    "bash",
+    "write",
+    "ask_user",
+    "project_fix",
+    "project_update",
+    "goal_create",
+    "plan_create",
+    "project_repo_add",
+    "project_sync",
+  ]);
   assert.deepEqual(sculptorLead.roles, ["the-sculptor", "debugger"]);
   assert.equal(sculptorLead.depth, 2);
   assert.equal(sculptorLead.mcpServers, undefined);
@@ -22,20 +34,29 @@ test("sculptor-lead's prompt has its seven sections in order", () => {
   const headings = [...p.matchAll(/^## (.+)$/gm)].map((m) => m[1]);
   assert.deepEqual(headings, ["How you work", "How to ask", "Delegating", "Goals", "Recording the design", "Skills"]);
   assert.ok(p.indexOf("You are a design lead") < p.indexOf("## How you work"));
-  assert.match(p, /Follow the `project-folder` skill/);
 });
 
-test("sculptor-lead keeps one resident per repo of the project and designs in its plans/<repo>/", () => {
+test("sculptor-lead keeps one resident per repo of the project", () => {
   const p = sculptorLead.systemPrompt;
   assert.match(p, /one resident per repo you are working on \(label: the repo name, `cwd`: its path in the\s+project folder, `project`: the project folder\)/);
   assert.match(p, /A repo not yet in the project: ask the\s+user to run `\/project add <url>`/);
-  assert.match(p, /per-repo designs and their plans go in\s+the project's `plans\/<repo>\/<codename>\/`, one folder per repo/);
-  assert.match(p, /`<repo>@<commit>`/);
 });
 
-test("sculptor-lead keeps a goal's project-wide design and milestones in the goal folder", () => {
+test("sculptor-lead creates goals and plans and changes state only through the state tools", () => {
   const p = sculptorLead.systemPrompt;
-  assert.match(p, /A goal's project-wide design goes in\s+`goals\/<goal>\/design\.md` and its milestones in `GOAL\.md`/);
+  assert.match(p, /Orient with `project_state`/);
+  assert.match(p, /Start a goal with `goal_create` and each per-repo design with `plan_create`/);
+  assert.match(p, /Change milestones, statuses, decisions and a goal's repo rows with `project_update`\./);
+  assert.match(p, /check drift\s+with `project_check` and repair the mechanical part with `project_fix`/);
+  assert.match(p, /commit your hand-written text \(Decisions prose, design bodies\) yourself/);
+  assert.match(p, /when a design is `ready` \(set when the user says so\), tell\s+the user to run `code-lead` on it/);
+});
+
+test("sculptor-lead leaves the project-folder layout and hand-edit rule to the global rules", () => {
+  const p = sculptorLead.systemPrompt;
+  assert.doesNotMatch(p, /Follow the `project-folder` skill/);
+  assert.doesNotMatch(p, /goals\/<goal>\/design\.md|plans\/<repo>\/<codename>\/|<repo>@<commit>/);
+  assert.doesNotMatch(p, /by hand/);
 });
 
 test("sculptor-lead's prompt has no subagent section", () => {
@@ -95,12 +116,25 @@ test("design-docs puts a goal's project-wide design in goals/<goal>/design.md, n
   assert.ok(skill.includes("project-wide design in `goals/<goal>/design.md`"));
 });
 
-test("design-docs plans name the role that executes them with a Role: header", async () => {
+test("design-docs plans name the role that executes them in front matter", async () => {
   const skill = await readFile(join(SKILLS, "sculptor-lead/design-docs/SKILL.md"), "utf8");
-  assert.match(skill, /Every plan starts with the same codename, its own status, `Role: <role>` \(who executes it:\s+`code-writer` unless the plan names another role\)/);
-  assert.match(skill, /^- Goal: <link to the goal it belongs to; omit when none>$/m);
+  assert.match(skill, /Every plan starts with front matter holding `role` \(who executes it: `code-writer` unless\s+the plan names another role\) and its own `status`/);
+  assert.match(skill, /^\s*role: code-writer$/m);
   const ref = await readDesignRepo();
-  assert.match(ref, /Each plan names who executes it with `Role: <role>` in its header/);
+  assert.match(ref, /Each plan names who executes it with `role: <role>` in its front matter/);
   const issue = await readFile(join(SKILLS, "sculptor-lead/design-docs/references/issue.md"), "utf8");
-  assert.match(issue, /its\s+`Role:`/);
+  assert.match(issue, /its\s+`role` and `status`/);
+});
+
+test("design-docs opens a design with front matter and changes status only through the state tools", async () => {
+  const skill = await readFile(join(SKILLS, "sculptor-lead/design-docs/SKILL.md"), "utf8");
+  assert.match(skill, /^---\ncodename: 2026-12-amber-falcon\nstatus: draft\nrepo: .+\ngoal: .+\nbased_on:\n  - <repo>@<commit sha>\n/m);
+  assert.doesNotMatch(skill, /^- (Codename|Status|Target|Based on|Goal):/m);
+  assert.match(skill, /start a design with `plan_create`/);
+  assert.match(skill, /change every status with `project_update`; never edit `status` by\s+hand/);
+  const ref = await readDesignRepo();
+  assert.match(ref, /Start a design with `plan_create`/);
+  assert.match(ref, /Statuses change only with `project_update`/);
+  assert.match(ref, /The state tools \(`plan_create`, `project_update`, `project_fix`\) commit their own changes\./);
+  assert.match(ref, /^plans\/<repo>\/survey\/\s+optional research notes/m);
 });

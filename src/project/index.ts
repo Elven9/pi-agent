@@ -1,7 +1,15 @@
 import { resolve } from "node:path";
 import { truncateHead, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { ENTRY, PROJECT_CHANNEL, PROJECT_FLAG, PROJECT_READ, type ProjectAnnounced } from "../shared/protocol.ts";
+import {
+  ENTRY,
+  PROJECT_CHANNEL,
+  PROJECT_FLAG,
+  PROJECT_READ,
+  PROJECT_REPOS_CHANGED_CHANNEL,
+  type ProjectAnnounced,
+  type ProjectReposChanged,
+} from "../shared/protocol.ts";
 import {
   estimateTokens,
   loadProject,
@@ -40,6 +48,7 @@ import {
   type SyncRunner,
 } from "../shared/project-sync.ts";
 import { addRepo, formatAddReport } from "../shared/project-add.ts";
+import { formatMigrateReport, migrateProject } from "../shared/project-state/migrate.ts";
 import { splitSystemPrompt } from "./cache-split.ts";
 import { abortSession } from "../shared/abort.ts";
 import {
@@ -91,6 +100,7 @@ const PROJECT_USAGE = [
   "/project: show the project context and its size",
   "/project sync [name ...]: clone or update the project's repos",
   "/project add <remote> [--name <name>] [--branch <branch>] [--path <path>]: clone a repo and add it to project.yaml",
+  "/project migrate [--dry-run]: move plan and goal bullet headers into front matter and regenerate the indexes (not committed)",
 ].join("\n");
 
 const ADD_OPTIONS = ["--name", "--branch", "--path"] as const;
@@ -98,14 +108,23 @@ const ADD_OPTIONS = ["--name", "--branch", "--path"] as const;
 export type ProjectCommand =
   | { sub: "show" }
   | { sub: "sync"; names: string[] }
-  | { sub: "add"; remote: string; name?: string; branch?: string; path?: string };
+  | { sub: "add"; remote: string; name?: string; branch?: string; path?: string }
+  | { sub: "migrate"; dryRun: boolean };
 
-/** `/project` arguments: no subcommand (the context), `sync` with repo names or `add` with a remote. Throws on anything else. */
+/**
+ * `/project` arguments: no subcommand (the context), `sync` with repo names, `add` with a remote or
+ * `migrate [--dry-run]`. Throws on anything else.
+ */
 export function parseProjectCommand(args: string): ProjectCommand {
   const words = args.trim().split(/\s+/).filter(Boolean);
   const sub = words.shift();
   if (sub === undefined) return { sub: "show" };
   if (sub === "sync") return { sub, names: [...new Set(words)] };
+  if (sub === "migrate") {
+    const unknown = words.filter((w) => w !== "--dry-run");
+    if (unknown.length) throw new Error(`/project migrate takes only --dry-run, got ${unknown.join(" ")}`);
+    return { sub, dryRun: words.length > 0 };
+  }
   if (sub === "add") {
     const options: { name?: string; branch?: string; path?: string } = {};
     const remotes: string[] = [];
@@ -153,6 +172,8 @@ export function parseProjectCommand(args: string): ProjectCommand {
  * `/project add <remote> [--name] [--branch] [--path]` clones a repo, appends its entry to
  * project.yaml (comments and formatting kept), adds its ignore entries and updates the session's
  * repos (shared/project-add.ts).
+ * `/project migrate [--dry-run]` converts a project folder's plan and goal bullet headers to front
+ * matter and regenerates the indexes, reporting per file; it never commits (shared/project-state/migrate.ts).
  *
  * pi places extension sections after skills and `<cwd>`, which is where block B belongs.
  * Must load after the scenario-profile extension (its `<rules>` section belongs in block A);
@@ -418,6 +439,33 @@ export function createProjectContext(options: ProjectContextOptions = {}) {
       }
     };
 
+    /** Another extension changed project.yaml's repos (project_repo_add): take the new list, as after /project add. */
+    pi.events.on(PROJECT_REPOS_CHANGED_CHANNEL, (data) => {
+      const changed = data as ProjectReposChanged;
+      if (!project || local()?.dir !== changed.folder) return;
+      project = { ...project, manifest: { ...project.manifest, repos: changed.repos } };
+      announce();
+    });
+
+    /** `/project migrate`: bullet headers to front matter, per-plan READMEs removed, indexes generated; the user commits. */
+    const migrate = async (dryRun: boolean, ctx: { ui: { notify(message: string, level?: "info" | "warning" | "error"): void } }) => {
+      if (!project) {
+        ctx.ui.notify("No project: /project migrate needs a local project folder (--project <dir>).", "error");
+        return;
+      }
+      const p = local();
+      if (!p) {
+        ctx.ui.notify(`${project.source.label} is a remote project: /project migrate works only with a local project folder.`, "warning");
+        return;
+      }
+      try {
+        const result = await migrateProject(p.dir, projectRepos(p), { dryRun });
+        ctx.ui.notify(formatMigrateReport(result), result.entries.some((e) => e.action === "skipped") ? "warning" : "info");
+      } catch (err) {
+        ctx.ui.notify(`/project migrate: ${(err as Error).message}`, "error");
+      }
+    };
+
     // Interactive quit stops the TUI before emitting session_shutdown.
     pi.on("session_shutdown", () => {
       if (startupError === undefined) return;
@@ -447,15 +495,17 @@ export function createProjectContext(options: ProjectContextOptions = {}) {
     pi.registerCommand("project", {
       description:
         "Show the project context in the system prompt (block B) and its size; /project sync [name ...] clones or updates the project's repos; " +
-        "/project add <remote> [--name <name>] [--branch <branch>] [--path <path>] clones a repo and adds it to project.yaml",
+        "/project add <remote> [--name <name>] [--branch <branch>] [--path <path>] clones a repo and adds it to project.yaml; " +
+        "/project migrate [--dry-run] moves plan and goal bullet headers into front matter",
       getArgumentCompletions: (prefix) => {
         if (!prefix.includes(" ")) {
-          const subs = ["sync", "add"].filter((s) => s.startsWith(prefix)).map((s) => ({ value: `${s} `, label: s }));
+          const subs = ["sync", "add", "migrate"].filter((s) => s.startsWith(prefix)).map((s) => ({ value: `${s} `, label: s }));
           return subs.length ? subs : null;
         }
         const cut = prefix.lastIndexOf(" ");
         const head = prefix.slice(0, cut + 1);
         const word = prefix.slice(cut + 1);
+        if (/^migrate\s/.test(prefix)) return "--dry-run".startsWith(word) && !head.includes("--dry-run") ? [{ value: `${head}--dry-run`, label: "--dry-run" }] : null;
         if (/^add\s/.test(prefix)) {
           if (!word.startsWith("-")) return null;
           const typed = head.trim().split(/\s+/);
@@ -484,6 +534,10 @@ export function createProjectContext(options: ProjectContextOptions = {}) {
         }
         if (parsed.sub === "add") {
           await add(parsed, ctx);
+          return;
+        }
+        if (parsed.sub === "migrate") {
+          await migrate(parsed.dryRun, ctx);
           return;
         }
         const piContextFiles = ctx.getSystemPromptOptions().contextFiles?.length ?? 0;

@@ -1,11 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import projectContext, { createProjectContext } from "./index.ts";
-import { ENTRY, PROJECT_CHANNEL, PROJECT_READ } from "../shared/protocol.ts";
+import { ENTRY, PROJECT_CHANNEL, PROJECT_READ, PROJECT_REPOS_CHANGED_CHANNEL } from "../shared/protocol.ts";
 import { ALLOW_SETUP_CHANGE_CHANNEL } from "../shared/session-setup.ts";
 import { CliError, execCli, type CliRunner } from "../shared/project-source.ts";
 import type { SyncRunner } from "../shared/project-sync.ts";
@@ -223,7 +223,7 @@ test("/project add clones the repo, appends it to project.yaml and announces the
   const pi = fakePi({ project }, root, [], { run: async () => "" });
   await pi.emit("session_start");
 
-  assert.deepEqual(pi.completions("project", ""), [{ value: "sync ", label: "sync" }, { value: "add ", label: "add" }]);
+  assert.deepEqual(pi.completions("project", ""), [{ value: "sync ", label: "sync" }, { value: "add ", label: "add" }, { value: "migrate ", label: "migrate" }]);
   assert.deepEqual(pi.completions("project", "add x --name n --"), [
     { value: "add x --name n --branch ", label: "--branch" },
     { value: "add x --name n --path ", label: "--path" },
@@ -244,11 +244,50 @@ test("/project add clones the repo, appends it to project.yaml and announces the
   assert.match(pi.notices[1], /^\/project add: A repo named core is already in project\.yaml/);
 });
 
+test("repos changed by another extension (project_repo_add) are taken and announced; another folder's are ignored", async () => {
+  const project = await tmp({ "project.yaml": "version: 1\nname: demo\nrepos: []\n" });
+  const pi = fakePi({ project }, project, [], { run: async () => "" });
+  await pi.emit("session_start");
+  const before = pi.announced.length;
+  pi.hear(PROJECT_REPOS_CHANGED_CHANNEL, { folder: "/elsewhere", repos: [{ name: "x", url: "u" }] });
+  assert.equal(pi.announced.length, before);
+  pi.hear(PROJECT_REPOS_CHANGED_CHANNEL, { folder: project, repos: [{ name: "core", url: "u" }] });
+  assert.deepEqual((pi.announced.at(-1) as { repos: unknown }).repos, [{ name: "core", path: join(project, "repos", "core") }]);
+});
+
 test("/project add needs a local project", async () => {
   const remote = fakePi({}, await tmp({}), [], { settings: SETTINGS, run: fakeGh(REMOTE_FILES, []) });
   await remote.emit("session_start");
   await remote.command("project", "add git@h:o/x.git");
   assert.deepEqual(remote.notices, ["https://github.com/acme/proj@v1.0.0 is a remote project: /project add works only with a local project folder."]);
+});
+
+test("/project migrate converts bullet headers to front matter; --dry-run writes nothing; bad arguments are errors", async () => {
+  const design = "# core: x\n\n- Codename: 2027-01-x\n- Status: ready\n- Target: core\n- Based on: core@abcdef1\n\nBody.\n";
+  const project = await tmp({ "project.yaml": "version: 1\nname: demo\nrepos:\n  - { name: core, url: unused }\n" });
+  await mkdir(join(project, "plans", "core", "2027-01-x"), { recursive: true });
+  await writeFile(join(project, "plans", "core", "2027-01-x", "design.md"), design);
+  const pi = fakePi({ project }, project, [], { run: async () => "" });
+  await pi.emit("session_start");
+  assert.deepEqual(pi.completions("project", "migrate "), [{ value: "migrate --dry-run", label: "--dry-run" }]);
+
+  await pi.command("project", "migrate --force");
+  assert.match(pi.notices[0], /^\/project migrate takes only --dry-run, got --force\n\/project: show/);
+
+  await pi.command("project", "migrate --dry-run");
+  assert.match(pi.notices[1], /, dry run \(nothing written\):\n  plans\/core\/2027-01-x\/design\.md: converted: /);
+  assert.equal(await readFile(join(project, "plans", "core", "2027-01-x", "design.md"), "utf8"), design);
+
+  await pi.command("project", "migrate");
+  assert.match(pi.notices[2], /file\(s\) changed\. Review and commit them in the project repo\.$/);
+  assert.match(await readFile(join(project, "plans", "core", "2027-01-x", "design.md"), "utf8"), /^---\ncodename: 2027-01-x\nstatus: ready\nrepo: core\n/);
+});
+
+test("/project migrate needs a local project", async () => {
+  const remote = fakePi({}, await tmp({}), [], { settings: SETTINGS, run: fakeGh(REMOTE_FILES, []) });
+  await remote.emit("session_start");
+  await remote.command("project", "migrate");
+  assert.deepEqual(remote.notices, ["https://github.com/acme/proj@v1.0.0 is a remote project: /project migrate works only with a local project folder."]);
 });
 
 test("/project sync needs a local project", async () => {

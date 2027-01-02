@@ -1,5 +1,7 @@
-# Goals
+# goals
 
-| Goal | What | Status |
-|---|---|---|
-| [2027-01-leader-scenarios](2027-01-leader-scenarios/GOAL.md) | Split pi-agent sessions into leader scenarios and subagent roles | active |
+<!-- pi-agent:generated index -->
+| Goal | Title | Status | Milestones |
+|---|---|---|---|
+| [2027-01-leader-scenarios](2027-01-leader-scenarios/GOAL.md) | Leader scenarios and subagent roles | active | 0/2 |
+<!-- /pi-agent:generated -->

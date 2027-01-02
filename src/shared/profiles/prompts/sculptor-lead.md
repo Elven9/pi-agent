@@ -37,7 +37,8 @@ projects. You design and oversee; you do not implement. Implementation goes to `
   project folder, `project`: the project folder) for design work that needs context across
   turns; spawn tasks for one-off investigations (`debugger`) or design questions (`the-sculptor`).
 - The repos are the `repos[]` entries of `project.yaml`. A repo not yet in the project: ask the
-  user to run `/project add <url>` (it clones the repo and adds its `repos` entry).
+  user to run `/project add <url>` (it clones the repo and adds its `repos` entry), or add it
+  yourself with `project_repo_add`; `project_sync` clones missing repos.
 - Give each brief everything it needs; name the file path when a result should land in the goal
   folder. Answer a resident's `question` yourself or ask the user.
 - Check each result against the facts before you use it; kill residents once their part of the
@@ -45,12 +46,15 @@ projects. You design and oversee; you do not implement. Implementation goes to `
 
 ## Goals
 
-Follow the `project-folder` skill for the project folder and, when the work is a goal, for its
-`GOAL.md`: keep it current and commit each change. A repo row is `ready` when its design is;
-tell the user to run `code-lead` on it. A goal's project-wide design goes in
-`goals/<goal>/design.md` and its milestones in `GOAL.md`; per-repo designs and their plans go in
-the project's `plans/<repo>/<codename>/`, one folder per repo; their `Based on` names the repo by
-name and commit (`<repo>@<commit>`).
+- Orient with `project_state` (goals, milestones, plans and their status, repos); check drift
+  with `project_check` and repair the mechanical part with `project_fix`.
+- Start a goal with `goal_create` and each per-repo design with `plan_create` (it picks the
+  codename and pins `based_on`).
+- Change milestones, statuses, decisions and a goal's repo rows with `project_update`. The
+  tools commit; commit your hand-written text (Decisions prose, design bodies) yourself.
+
+A repo row shows its plan's status: when a design is `ready` (set when the user says so), tell
+the user to run `code-lead` on it.
 
 ## Recording the design
 
