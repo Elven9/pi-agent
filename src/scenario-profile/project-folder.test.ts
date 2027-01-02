@@ -55,7 +55,7 @@ test("project-folder states the project folder layout with repos, ignore files, 
   assert.match(text, /^\s*\.gitignore\s+/m);
   assert.match(text, /^\s*\.ignore\s+one `!\/repos\/<name>\/` line per repo/m);
   assert.match(text, /^\s*goals\/\s+goals/m);
-  assert.match(text, /^\s*plans\/\s+design docs/m);
+  assert.match(text, /^\s*plans\/\s+plans: how, for one repo: <repo>\/<codename>\/design\.md \+ plan\/<module>\.md/m);
   assert.match(text, /^\s*workflows\/\s+/m);
   assert.match(text, /^\s*repos\/<name>\/\s+git clones/m);
   assert.match(text, /create each folder on first use/);
@@ -82,6 +82,28 @@ test("project-folder states the goal layout", async () => {
   for (const entry of ["README.md", "<YYYY-MM>-<slug>/", "GOAL.md", "results/", "<YYYY-MM-DD>-<who>-<slug>.md"]) {
     assert.ok(text.includes(entry), `goal layout lacks ${entry}`);
   }
+});
+
+test("project-folder keeps a goal's project-wide design in design.md of the goal folder", async () => {
+  const text = await readSkill();
+  assert.match(text, /^\s+design\.md\s+optional: the goal's project-wide design \(architecture across\n\s+repos, contracts between them, setup, rollout\); fixed name$/m);
+  assert.match(text, /The project-wide design, when the goal needs one, is `design\.md` next to `GOAL\.md`/);
+});
+
+test("project-folder puts every plan folder under the repo it changes", async () => {
+  const text = await readSkill();
+  assert.match(text, /^\s+<repo>\/\s+a repos\[\]\.name of project\.yaml; always required$/m);
+  assert.match(text, /^\s+<codename>\/\s+one change to that repo/m);
+  assert.match(text, /^\s+plan\/<module>\.md\s+the detailed plan one role executes \(header: `Role: <role>`\)$/m);
+  assert.match(text, /one `plans\/<repo>\/<codename>\/` per\n\s*repo, each linked from the Design column/);
+  assert.ok(text.includes("(`Goal: ../../../goals/<goal>/`)"));
+  assert.ok(text.includes("(`../../plans/<repo>/<codename>/`)"));
+  assert.doesNotMatch(text, /\.\.\/\.\.\/plans\/<codename>\/|\[<subfolder>\/\]/);
+});
+
+test("project-folder's GOAL.md template has a Milestones section with checkable items", async () => {
+  const text = await readSkill();
+  assert.ok(text.includes("## Milestones\n- [ ] <milestone>: <what is true when reached> (repos: <names>)\n"));
 });
 
 test("project-folder states the GOAL.md template with a Repos table", async () => {
@@ -117,7 +139,7 @@ function assertSectionsInOrder(text: string): void {
   const template = /```markdown\n([\s\S]*?)\n```/.exec(text);
   assert.ok(template, "the skill has a GOAL.md template block");
   const headings = [...template[1]!.matchAll(/^## (.+)$/gm)].map((m) => m[1]);
-  assert.deepEqual(headings, ["Goal", "Done when", "Repos", "Decisions", "Open questions"]);
+  assert.deepEqual(headings, ["Goal", "Done when", "Milestones", "Repos", "Decisions", "Open questions"]);
 }
 
 test("the example GOAL.md follows the template", async () => {
@@ -128,17 +150,26 @@ test("the example GOAL.md follows the template", async () => {
   assert.match(lines[2]!, /^- Status: (active|done|dropped)$/);
   assert.deepEqual(
     [...text.matchAll(/^## (.+)$/gm)].map((m) => m[1]),
-    ["Goal", "Done when", "Repos", "Decisions", "Open questions"],
+    ["Goal", "Done when", "Milestones", "Repos", "Decisions", "Open questions"],
   );
   assert.ok(text.includes("| Repo | What this goal needs there | Design | Status |\n|---|---|---|---|\n"));
 });
 
-test("the example goal is indexed and links a design under plans/ by relative path", async () => {
+test("the example goal is indexed and links a design under plans/<repo>/ by relative path", async () => {
   const index = await readFile(join(exampleGoals, "README.md"), "utf8");
   assert.ok(index.includes("| Goal | What | Status |"));
   assert.ok(index.includes("(2027-01-leader-scenarios/GOAL.md)"));
   const goal = await readFile(join(exampleGoal, "GOAL.md"), "utf8");
-  const link = /\]\((\.\.\/\.\.\/plans\/[^)]+)\)/.exec(goal);
-  assert.ok(link, "GOAL.md links ../../plans/…");
+  const link = /\]\((\.\.\/\.\.\/plans\/pi-agent\/2027-01-north-kestrel\/design\.md)\)/.exec(goal);
+  assert.ok(link, "GOAL.md links ../../plans/pi-agent/2027-01-north-kestrel/design.md");
   await readFile(resolve(exampleGoal, link[1]!), "utf8");
+});
+
+test("the example plan folder sits under its repo and links its goal back", async () => {
+  const dir = join(repo, "examples/project/plans/pi-agent/2027-01-north-kestrel");
+  const design = await readFile(join(dir, "design.md"), "utf8");
+  const link = /^- Goal: \[[^\]]+\]\((\.\.\/\.\.\/\.\.\/goals\/[^)]+)\)$/m.exec(design);
+  assert.ok(link, "design.md has a Goal line linking ../../../goals/…");
+  await readFile(resolve(dir, link[1]!), "utf8");
+  await assert.rejects(readFile(join(repo, "examples/project/plans/2027-01-north-kestrel/design.md"), "utf8"));
 });

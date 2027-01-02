@@ -23,7 +23,7 @@ test("code-lead's prompt has no template placeholders or front matter", () => {
   const p = codeLead.systemPrompt;
   for (const placeholder of ["$1", "$2", "${@:3}", "$@", "$ARGUMENTS"]) assert.ok(!p.includes(placeholder), placeholder);
   assert.doesNotMatch(p, /^---/);
-  assert.match(p, /^You lead a team of code-writer subagents\. Implement the design the user or the job names \(a design folder or an issue URL\)/);
+  assert.match(p, /^You lead a team of code-writer subagents\. Implement the design the user or the job names \(a plan folder `plans\/<repo>\/<codename>\/` or an issue URL\)/);
   assert.match(p, /If the user or the job asks for a pull request \(`pr`\), finish with one; otherwise merge into the main branch yourself\./);
   assert.match(p, /follow the `project-folder` skill: set the target repo's row status on its Repos table \(`implementing`, `done`, `blocked`\)/);
   assert.match(p, /The target repo is a `repos\[\]` entry of the project/);
@@ -31,6 +31,16 @@ test("code-lead's prompt has no template placeholders or front matter", () => {
   assert.match(p, /`cwd`: the worktree path `worktree_add` returned/);
   assert.match(p, /never commit code in the project repo/);
   assert.match(p, /Report to the user \(or the job\)/);
+});
+
+test("code-lead takes the target repo from the plan folder's <repo> name", () => {
+  assert.match(codeLead.systemPrompt, /The target repo is the `<repo>` folder name \(and the repo\s+in `Based on`\)/);
+});
+
+test("code-lead routes each plan to the role its Role: names and reports unspawnable roles as blockers", () => {
+  const p = codeLead.systemPrompt;
+  assert.match(p, /subagent of the role its plan's `Role:` names \(`code-writer` when it names none\)/);
+  assert.match(p, /A plan whose `Role:`\s+names a role you can't spawn is not run: report it as a blocker for that plan/);
 });
 
 test("the lead-code-writer prompt template is gone, so /lead-code-writer is no command", () => {

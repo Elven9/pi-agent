@@ -13,11 +13,12 @@ the-sculptor, debugger) run only as subagents, spawned by a leader: see
 - `sculptor-lead`: design lead. Works with you on designs and on goals that span several
   repos; keeps a `the-sculptor` resident per repo of the project and spawns `debugger` tasks; it does not
   implement. Its skills are started by you only (`/skill:design-docs` for design docs and module
-  plans named by codename, kept in `plans/` of the project folder); it suggests one when it fits.
+  plans named by codename, kept in `plans/<repo>/<codename>/` of the project folder, with a goal's
+  project-wide design in `goals/<goal>/design.md`); it suggests one when it fits.
   In the terminal it asks module- and detail-level questions with `ask_user`, a dialog where you
   pick an option with the arrow keys, add a note to it or type your own answer.
-- `code-lead`: implements a finalized design (a design folder or an issue URL) by leading
-  `code-writer` tasks on a feature branch in worktrees of the target repo, then reviews, tests and merges it, or opens a pull
+- `code-lead`: implements a finalized design (a plan folder `plans/<repo>/<codename>/` or an
+  issue URL) by leading `code-writer` tasks (or the role a plan's `Role:` names) on a feature branch in worktrees of the target repo, then reviews, tests and merges it, or opens a pull
   request when asked (`pr`). It has no `ask_user` and reports obstacles instead, so it also runs
   unattended.
 
@@ -31,7 +32,7 @@ on that design.
 
 ```sh
 pi --scenario sculptor-lead --project ~/myplan
-pi -p --scenario code-lead --project ./my-project "Implement the design in plans/2027-01-north-kestrel, open a pr"
+pi -p --scenario code-lead --project ./my-project "Implement the design in plans/pi-agent/2027-01-north-kestrel, open a pr"
 ```
 
 - An unknown name stops pi and lists the known names.

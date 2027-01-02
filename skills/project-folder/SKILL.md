@@ -16,8 +16,8 @@ everything the team needs; create each folder on first use:
   .gitignore     one line per repo path and the worktree folder: git ignores them
   .ignore        one `!/repos/<name>/` line per repo: rg and fd search the repos (the worktree folder stays hidden)
   AGENTS.md      project rules
-  goals/         goals (below)
-  plans/         design docs: [<subfolder>/]<codename>/design.md + plan/<module>.md (design-docs skill, design-repo layout)
+  goals/         goals: why and what, across repos (below)
+  plans/         plans: how, for one repo: <repo>/<codename>/design.md + plan/<module>.md (below)
   workflows/     runbooks
   repos/<name>/  git clones of the code repos (path: default repos/<name>), each with its own history
   .worktrees/    the worktree folder (worktrees.dir, e.g. .worktrees): <repo>-wt/<branch>/
@@ -41,6 +41,8 @@ everything the team needs; create each folder on first use:
   README.md                      index: | Goal | What | Status |, one row per goal
   <YYYY-MM>-<slug>/              one goal; slug: 2–5 kebab-case words saying what it is
     GOAL.md                      required
+    design.md                    optional: the goal's project-wide design (architecture across
+                                 repos, contracts between them, setup, rollout); fixed name
     results/                     optional: reports worth keeping
       <YYYY-MM-DD>-<who>-<slug>.md   who: scenario name or agent ID (a3)
     …                            any other files a leader wants
@@ -59,10 +61,13 @@ everything the team needs; create each folder on first use:
 ## Done when
 - <checkable criterion>
 
+## Milestones
+- [ ] <milestone>: <what is true when reached> (repos: <names>)
+
 ## Repos
 | Repo | What this goal needs there | Design | Status |
 |---|---|---|---|
-| <repos[].name> | <one line> | <plans/… path, issue URL, or —> | todo \| designing \| ready \| implementing \| done \| blocked |
+| <repos[].name> | <one line> | <../../plans/<repo>/<codename>/, issue URL, or —> | todo \| designing \| ready \| implementing \| done \| blocked |
 
 ## Decisions
 - <decision>: <reason>
@@ -71,6 +76,27 @@ everything the team needs; create each folder on first use:
 - <question>
 ```
 
+The project-wide design, when the goal needs one, is `design.md` next to `GOAL.md` (see the
+`design-docs` skill); `GOAL.md` links it instead of repeating it.
+
+## Plans
+
+```
+<project folder>/plans/
+  <repo>/                        a repos[].name of project.yaml; always required
+    <codename>/                  one change to that repo (<YYYY-MM>-<adjective>-<noun>)
+      design.md                  repo-level design: header, goal, scope, architecture, plan table
+      plan/<module>.md           the detailed plan one role executes (header: `Role: <role>`)
+```
+
+- A goal holds the why and what across repos (`GOAL.md`, milestones, `design.md`); a plan
+  folder holds the how for one repo. Project-wide design, setup and rollout stay in the goal.
+- A goal touching several repos: its `design.md` first, then one `plans/<repo>/<codename>/` per
+  repo, each linked from the Design column of the Repos table.
+- A plan's `design.md` names its goal (`Goal: ../../../goals/<goal>/`) when it belongs to one;
+  a plan without a goal is fine.
+- Full format, headers and commit rules: the `design-docs` skill (design-repo layout).
+
 ## Rules
 
 - **Which goal**: the one the user or the job prompt names (path or name). Without one, list
@@ -78,7 +104,7 @@ everything the team needs; create each folder on first use:
 - **Create**: pick `<YYYY-MM>-<slug>` not yet in `goals/`, write `GOAL.md` from the template,
   add its row to `goals/README.md` (create it if missing), commit.
 - **Write**: any leader on the goal may change any file in its folder. Keep `GOAL.md` current:
-  status, repo rows and decisions as they change; the rest is free.
+  status, milestones, repo rows and decisions as they change; the rest is free.
 - **Results**: a report worth keeping goes to `results/`, written by the leader (roles write
   there only when the brief names the path; the leader still commits it).
 - **Status**: `done` when every Done-when criterion holds; `dropped` with a one-line reason in
@@ -92,8 +118,9 @@ everything the team needs; create each folder on first use:
   ```
   On a failed commit because another agent holds the index (`index.lock`), wait a few seconds
   and retry, up to 3 times, then report it. Never push, rebase or rewrite history unless told.
-- **Not a goal folder's job**: designs go to `plans/` of the project folder (or an issue), code
-  to `repos/<name>`; `GOAL.md` links to them by relative path (`../../plans/<codename>/`) or URL.
+- **Not a goal folder's job**: per-repo designs and plans go to `plans/<repo>/<codename>/` (or
+  an issue), code to `repos/<name>`; `GOAL.md` links to them by relative path
+  (`../../plans/<repo>/<codename>/`) or URL.
 
 ## Errors
 

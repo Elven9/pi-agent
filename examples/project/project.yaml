@@ -14,7 +14,8 @@ rules:
 # Commands are not listed here: they are the recipes in ./justfile (run with `just <recipe>`).
 
 # Code repos the project works on, cloned into repos/<name>/ by `/project sync` (git-ignored by
-# the project repo). This repo is its own project, so there are none. An entry looks like:
+# the project repo). This repo is its own project, so there are none; its plans still go under
+# plans/pi-agent/ (plans/<repo>/<codename>/). An entry looks like:
 #   - name: jarvis-core
 #     url: git@github.com:Elven9/jarvis-core.git
 #     branch: main            # optional; default: the remote's default branch

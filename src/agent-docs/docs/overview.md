@@ -25,7 +25,7 @@ Print one with `pi --pi-agent-docs <topic>`:
 
 ```sh
 pi --pi-agent-docs scenario                                   # pick a scenario
-pi -p --scenario code-lead --project ./my-project "Implement the design in plans/2027-01-north-kestrel"
+pi -p --scenario code-lead --project ./my-project "Implement the design in plans/pi-agent/2027-01-north-kestrel"
 pi --scenario sculptor-lead --project ~/myplan                 # design with you, in the TUI
 ```
 

@@ -6,8 +6,8 @@ user gives the issue (URL or number); ask for it if not.
 ## Comments
 
 - **Main comment**: the whole `design.md` (header, goal, scope, architecture, plan table).
-- **One comment per module plan**: the plan, starting with `Codename`, its status and a link
-  to the main comment.
+- **One comment per module plan**: the plan, starting with `Codename`, its status, its
+  `Role:` and a link to the main comment.
 - After you post the plans, update the plan table in the main comment with a link to each plan
   comment.
 - Update comments in place when the design changes; do not post new copies. Post a new comment

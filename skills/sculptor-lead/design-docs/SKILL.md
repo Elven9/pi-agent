@@ -27,12 +27,17 @@ Every main design opens with this header:
 - Status: draft | ready | implemented
 - Target: <repo (and path) the design changes>
 - Based on: <repo>@<commit sha>; design 2026-11-quiet-otter@<commit sha>
+- Goal: <link to the goal it belongs to; omit when none>
 ```
+
+A design changes one repo. Work that spans several repos is a goal (`project-folder` skill):
+its project-wide design comes first, then one design per repo.
 
 - `Based on` lists what the design builds on: a commit of the target (`git rev-parse HEAD`
   when you read it), and other designs it extends or replaces, pinned to the commit (or comment
   revision) you read. Give at least one entry, and update it when you re-read a newer state.
-- Every plan starts with the same codename, its own status and a link to the main design.
+- Every plan starts with the same codename, its own status, `Role: <role>` (who executes it:
+  `code-writer` unless the plan names another role) and a link to the main design.
 - `ready` is set only when the user says so. When you think a plan or the design is ready (no open
   questions, exact interfaces, acceptance criteria that can be checked), say so and ask.
 
@@ -54,7 +59,7 @@ clear), then read its reference and follow it:
 
 | Layout      | Where the design lives                                          | Reference                  |
 | ----------- | --------------------------------------------------------------- | -------------------------- |
-| Design repo | `plans/` of the project folder; one folder per design, committed as it grows | `references/design-repo.md` |
+| Design repo | `plans/<repo>/<codename>/` of the project folder, committed as it grows; project-wide design in `goals/<goal>/design.md` | `references/design-repo.md` |
 | Issue       | Comments of a GitHub or Synology WorkPlus issue                 | `references/issue.md`       |
 
 Both hold the same content:
@@ -63,7 +68,7 @@ Both hold the same content:
   boundary (in scope / out of scope), architecture (modules, how they connect, the one question
   each answers), key behaviors, decisions and open questions. It has a table linking every module
   plan (mark the ones not drafted yet).
-- **Module plans**: one per module. Sections: Responsibility (what it does and does not do),
+- **Module plans**: one per module or task, the detailed plan its role executes. Sections: Responsibility (what it does and does not do),
   Interface (exact type and function definitions), Behavior, Errors (error, meaning, what the
   caller does), Decisions, Implementation plan (ordered steps, each ending in something that can
   be built and tested), Acceptance criteria (checks and edge cases that prove the module works)
