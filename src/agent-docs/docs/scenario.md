@@ -21,7 +21,7 @@ the-sculptor, debugger) run only as subagents, spawned by a leader: see
   request when asked (`pr`). It has no `ask_user` and reports obstacles instead, so it also runs
   unattended.
 
-Both follow the shared `goal-folder` skill when the work is a goal (`goals/` of the
+Both follow the shared `project-folder` skill when the work is a goal (`goals/` of the
 `--project` folder): sculptor-lead sets a project's row to `ready` when its design is; you then run
 `code-lead` on that design.
 

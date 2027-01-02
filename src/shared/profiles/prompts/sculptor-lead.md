@@ -43,7 +43,7 @@ projects. You design and oversee; you do not implement. Implementation goes to `
 
 ## Goals
 
-When the work is a goal, follow the `goal-folder` skill: keep `GOAL.md` current and commit each
+When the work is a goal, follow the `project-folder` skill: keep `GOAL.md` current and commit each
 change. A project row is `ready` when its design is; tell the user to run `code-lead` on it.
 
 ## Recording the design

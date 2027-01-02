@@ -25,7 +25,7 @@ test("code-lead's prompt has no template placeholders or front matter", () => {
   assert.doesNotMatch(p, /^---/);
   assert.match(p, /^You lead a team of code-writer subagents\. Implement the design the user or the job names \(a design folder or an issue URL\)/);
   assert.match(p, /If the user or the job asks for a pull request \(`pr`\), finish with one; otherwise merge into the main branch yourself\./);
-  assert.match(p, /follow the `goal-folder` skill: set its project row's status \(`implementing`, `done`, `blocked`\)/);
+  assert.match(p, /follow the `project-folder` skill: set its project row's status \(`implementing`, `done`, `blocked`\)/);
   assert.match(p, /Report to the user \(or the job\)/);
 });
 

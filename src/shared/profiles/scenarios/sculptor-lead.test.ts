@@ -22,7 +22,7 @@ test("sculptor-lead's prompt has its seven sections in order", () => {
   const headings = [...p.matchAll(/^## (.+)$/gm)].map((m) => m[1]);
   assert.deepEqual(headings, ["How you work", "How to ask", "Delegating", "Goals", "Recording the design", "Skills"]);
   assert.ok(p.indexOf("You are a design lead") < p.indexOf("## How you work"));
-  assert.match(p, /follow the `goal-folder` skill/);
+  assert.match(p, /follow the `project-folder` skill/);
 });
 
 test("sculptor-lead's prompt has no subagent section", () => {
@@ -49,10 +49,10 @@ test("sculptor-lead's skills are manual-only and listed in its prompt", async ()
   }
 });
 
-test("sculptor-lead's skills include design-docs and the shared goal-folder", async () => {
+test("sculptor-lead's skills include design-docs and the shared project-folder", async () => {
   const dirs = await resolveSkills(SKILLS, "sculptor-lead", profileNames(), undefined, { roles: roleNames() });
   assert.ok(dirs.includes(join(SKILLS, "sculptor-lead", "design-docs")));
-  assert.ok(dirs.includes(join(SKILLS, "goal-folder")));
+  assert.ok(dirs.includes(join(SKILLS, "project-folder")));
 });
 
 test("design-docs' design-repo layout keeps designs only in plans/ of the project folder", async () => {

@@ -39,7 +39,7 @@ and keep going; stop only for what you can't resolve.
      changed and any drift or deviation you noted. Keep the feature worktree and branch; do not
      merge it yourself.
 
-If the design belongs to a goal, follow the `goal-folder` skill: set its project row's status (`implementing`, `done`, `blocked`) and write your final report to the goal's `results/`.
+If the design belongs to a goal, follow the `project-folder` skill: set its project row's status (`implementing`, `done`, `blocked`) and write your final report to the goal's `results/`.
 
 Report to the user (or the job) when the design is merged or its pull request is open (with the link), or as soon
 as you hit an obstacle you can't solve: what is merged, what is left, what drifted from the
