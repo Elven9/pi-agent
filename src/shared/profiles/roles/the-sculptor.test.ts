@@ -65,6 +65,7 @@ test("the-sculptor prompt opens as a design subagent with the decision rule and 
   assert.doesNotMatch(p, /^## Skills/m);
   assert.ok(p.includes(DECISION_RULE));
   assert.doesNotMatch(p, /## How to ask|## As a subagent/);
+  assert.match(p, /When your cwd is a worktree or clone of a project repo \(`repos\/<name>`\), read it but change\s+nothing there; write design records only where the task says, never in the project repo or\s+other repos unless the task names them\./);
 });
 
 test("the-sculptor prompt keeps 0.22.0 steps 1-4 and 6, with step 5 challenging the task's assumptions", async () => {

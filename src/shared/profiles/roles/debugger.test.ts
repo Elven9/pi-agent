@@ -52,6 +52,7 @@ test("debugger prompt opens as a subagent with the decision rule and never addre
   assert.ok(p.startsWith("You are a debugger subagent. Your leader gives you a task; you do it and report back. No human reads along."));
   assert.ok(p.includes("If the task asks for information or facts, gather and report them without looking for a root cause; if it asks why something goes wrong, also propose its potential root cause."));
   assert.ok(p.includes("If a project is enabled, read its workflows and docs that apply to the task before you start."));
+  assert.ok(p.includes("When your cwd is a worktree or clone of a project repo (`repos/<name>`), it holds the code under investigation; change nothing there, in the project repo or in other repos."));
   assert.doesNotMatch(p, /ask_user/);
   assert.doesNotMatch(p, /the user/i);
   assert.doesNotMatch(p, /^## Skills/m);

@@ -1,8 +1,10 @@
 # Layout: design repo
 
 The designs live in the `plans/` folder of the project folder (the git repo with
-`project.yaml`, next to `goals/`), separate from the code they change. You run in that repo
-(the working directory); the target repo is only read. Create `plans/` on first use.
+`project.yaml`, next to `goals/`), separate from the code they change. The target is a repo of
+the project, cloned at its path (default `repos/<name>`, see the `project-folder` skill). You run
+in the project folder (the working directory); the target repo is only read. Create `plans/` on
+first use.
 
 ## Files
 
@@ -18,8 +20,8 @@ plans/[<subfolder>/]<codename>/
 - Find existing designs by their `design.md` files (`fd -g design.md plans`) and read the
   header of each to see codename, status and base.
 - The plan table in `design.md` links each plan with a relative path (`plan/<module>.md`).
-- Read the target at the commit in `Based on` (`git -C <target> show <sha>:<path>`, or its
-  current `HEAD` when you pin a new base).
+- Read the target at the commit in `Based on` (`git -C repos/<name> show <sha>:<path>`, or its
+  current `HEAD` when you pin a new base); `Based on` names it `<name>@<sha>`.
 
 ## Commits
 
