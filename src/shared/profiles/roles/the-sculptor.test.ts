@@ -99,3 +99,7 @@ test("the-sculptor leaves the project-folder and project-state rules to the glob
   assert.doesNotMatch(p, /worktree or clone of a project repo/);
   assert.doesNotMatch(p, /project_state|project_check/);
 });
+
+test("the-sculptor runs in its cwd without cd-ing into it", () => {
+  assert.match(theSculptor.systemPrompt, /You already run in your cwd: run commands there directly, without `cd` into it, and use paths relative to it\./);
+});

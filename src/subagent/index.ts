@@ -1244,11 +1244,13 @@ function registerLeader(pi: ExtensionAPI, options: SubagentOptions, middle?: Mid
       promptGuidelines: middle
         ? [
             `Use \`${TOOL.spawn}\` to delegate self-contained parts of your task that can run in parallel. Give each everything it needs: the subagent cannot ask you questions.`,
+            `A subagent starts in its \`cwd\` (e.g. the worktree path from worktree_add): say in the task that it works in its cwd and use paths relative to it; don't tell it to work in an absolute path, or it will \`cd\` into it before every command.`,
             `Subagent results arrive by themselves as \`[subagent aN]\` messages and start your next turn; do not poll: end your turn to wait. Call \`${SEND_TO_LEADER}\` only after all your subagents ended (or kill them with \`${TOOL.kill}\`).`,
             depthGuideline,
           ]
         : [
             `Use \`${TOOL.spawn}\` to delegate self-contained tasks that can run in parallel with your own work. Give the task everything it needs: the subagent cannot ask you questions.`,
+            `A subagent starts in its \`cwd\` (e.g. the worktree path from worktree_add): say in the task that it works in its cwd and use paths relative to it; don't tell it to work in an absolute path, or it will \`cd\` into it before every command.`,
             `Subagent results arrive by themselves as \`[subagent aN]\` messages; do not poll or wait for them. Look results up again with \`${TOOL.get}\` / \`${TOOL.grep}\`.`,
             `Spawn a resident (\`kind: "resident"\`) for an ongoing role that needs its context across several tasks (e.g. a reviewer you will ask again); use a task (the default) for one-off work.`,
             `A resident's messages arrive as \`[subagent aN.M]\`; answer a \`question\` with \`${TOOL.send}\`. Kill residents you no longer need with \`${TOOL.kill}\`; \`${TOOL.list}\` lists them.`,

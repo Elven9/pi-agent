@@ -91,3 +91,7 @@ test("debugger leaves the project-folder and project-state rules to the global r
   assert.doesNotMatch(p, /worktree or clone of a project repo/);
   assert.doesNotMatch(p, /project_state|project_check/);
 });
+
+test("debugger runs in its cwd without cd-ing into it", () => {
+  assert.match(debuggerRole.systemPrompt, /You already run in your cwd: run commands there directly, without `cd` into it, and use paths relative to it\./);
+});
