@@ -88,7 +88,7 @@ export function errorTail(err: unknown, lines = 5): string {
 }
 
 /** Whether `path` is the top folder of a git checkout (not just a folder inside another repo). */
-async function isCheckout(run: SyncRunner, path: string): Promise<boolean> {
+export async function isCheckout(run: SyncRunner, path: string): Promise<boolean> {
   try {
     const top = (await run("git", ["-C", path, "rev-parse", "--show-toplevel"])).trim();
     return (await realpath(top)) === (await realpath(path));

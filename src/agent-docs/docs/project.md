@@ -116,6 +116,28 @@ removed) to `.gitignore` (`/<repo path>/` per repo, and `/<worktrees.dir>/` when
 the project folder) and `.ignore` (`!/<repo path>/` per repo). Commit them yourself: sync never
 commits. One summary lists each repo as cloned, updated, fetched or FAILED.
 
+### /project add
+
+The user runs `/project add <remote> [--name <name>] [--branch <branch>] [--path <path>]` in the
+TUI to add a repo without editing `project.yaml` by hand. Local projects only.
+
+- `<remote>`: an ssh (`git@host:owner/repo.git`, `ssh://...`), https or `file://` URL, or a
+  local path (made absolute against the session's folder).
+- `--name`: default the remote's last path segment without `.git`. `--path`: default
+  `repos/<name>`, relative and inside the project folder. `--branch`: cloned and written as `branch`.
+- Refused, with nothing changed, when the name, path or url (compared without a trailing `.git`
+  and `/`) is already in `repos`, or the path exists and is not a checkout of that remote. A path
+  that already is a checkout whose `origin` is the remote is adopted (not cloned again).
+- Clones first (`git clone [--branch <branch>] <url> <path>`); a failed clone leaves
+  `project.yaml` untouched and shows git's error.
+- Then appends the entry to `repos` (only `name`, `url`, `path` when not the default, `branch`
+  when given). The rest of the file stays byte for byte: comments, quoting and key order. `[]`
+  becomes a block list; a list of flow maps gets a flow map. If the file no longer validates, it is
+  restored.
+- Then the repo's `.gitignore` / `.ignore` lines are added (as sync does). Commit
+  `project.yaml`, `.gitignore` and `.ignore` yourself: add never commits. The session picks up
+  the new repo at once (the worktree tools accept its name).
+
 ## Skills
 
 - `skills.include` lists skills by name (frontmatter `name`, else the folder name).
@@ -138,6 +160,6 @@ Commands are `just` recipes, not `project.yaml` entries:
 ## Check it
 
 - In the TUI, run `/project` to see the sections that are sent and their sizes, and
-  `/project sync` to clone or update the repos.
+  `/project sync` to clone or update the repos, `/project add <url>` to add one.
 - If `project.yaml` is invalid or missing, or a justfile can't be read, pi prints
   `[pi-agent] <message>` and stops.
