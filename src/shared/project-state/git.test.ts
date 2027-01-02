@@ -58,6 +58,55 @@ test("branchMerged: a local or origin branch that is an ancestor of the target",
   assert.equal(await branchMerged(clone, "feat/y", "main"), true);
 });
 
+test("branchMerged: a fresh branch without own commits is not merged once main moves on", async () => {
+  const { clone } = await cloned();
+  git(clone, "branch", "feat/fresh");
+  await commit(clone, "m.txt");
+  assert.equal(await branchMerged(clone, "feat/fresh", "main"), false);
+});
+
+test("branchMerged: a branch merged with --no-ff is merged", async () => {
+  const { clone } = await cloned();
+  git(clone, "checkout", "-q", "-b", "feat/noff");
+  await commit(clone, "n.txt");
+  git(clone, "checkout", "-q", "main");
+  await commit(clone, "m.txt");
+  git(clone, "merge", "-q", "--no-ff", "-m", "merge", "feat/noff");
+  assert.equal(await branchMerged(clone, "feat/noff", "main"), true);
+});
+
+test("branchMerged: a branch fast-forwarded into main after a commit of its own is merged", async () => {
+  const { clone } = await cloned();
+  git(clone, "checkout", "-q", "-b", "feat/ff");
+  await commit(clone, "f.txt");
+  git(clone, "checkout", "-q", "main");
+  git(clone, "merge", "-q", "--ff-only", "feat/ff");
+  await commit(clone, "m.txt");
+  assert.equal(await branchMerged(clone, "feat/ff", "main"), true);
+});
+
+test("branchMerged: a remote-only branch merged with --no-ff is merged", async () => {
+  const { clone, src, root } = await cloned();
+  git(src, "checkout", "-q", "-b", "feat/remote");
+  await commit(src, "r.txt");
+  git(src, "checkout", "-q", "main");
+  git(src, "merge", "-q", "--no-ff", "-m", "merge r", "feat/remote");
+  git(src, "push", "-q", join(root, "origin.git"), "main", "feat/remote");
+  git(clone, "fetch", "-q");
+  assert.equal(await branchMerged(clone, "feat/remote", "main"), true);
+});
+
+test("branchMerged: a remote-only branch fast-forwarded into main does not count (no reflog to tell its start)", async () => {
+  const { clone, src, root } = await cloned();
+  git(src, "checkout", "-q", "-b", "feat/rff");
+  await commit(src, "r.txt");
+  git(src, "checkout", "-q", "main");
+  git(src, "merge", "-q", "--ff-only", "feat/rff");
+  git(src, "push", "-q", join(root, "origin.git"), "main", "feat/rff");
+  git(clone, "fetch", "-q");
+  assert.equal(await branchMerged(clone, "feat/rff", "main"), false);
+});
+
 test("commitExists: true for a commit of the clone, false for an unknown sha", async () => {
   const { clone, first } = await cloned();
   assert.equal(await commitExists(clone, first), true);

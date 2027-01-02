@@ -40,22 +40,48 @@ const refExists = (run: SyncRunner, repoPath: string, ref: string) =>
   run("git", ["-C", repoPath, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`]).then(() => true, () => false);
 
 /**
- * Whether `branch` (the local branch or origin/<branch>) is an ancestor of `into` (the local
- * branch or origin/<into>, so a merge not pulled yet counts). False when either doesn't exist.
+ * Whether `branch` (the local branch or origin/<branch>) is merged into `into` (the local branch
+ * or origin/<into>, so a merge not pulled yet counts). False when either doesn't exist.
+ *
+ * Being an ancestor is not enough: a branch just created, with no commits of its own, becomes an
+ * ancestor of `into` as soon as `into` moves on. So the tip must be an ancestor of `into` AND
+ * the branch must have its own work, shown by either
+ * - a merge commit on `into`'s first-parent history with the tip as a non-first parent, or
+ * - the tip on `into`'s first-parent history (a fast-forward) and different from the commit the
+ *   branch was created at: the oldest entry of the local branch's reflog. Without that reflog
+ *   (e.g. only origin/<branch> exists) only the merge-commit form counts.
  */
 export async function branchMerged(repoPath: string, branch: string, into: string, run: SyncRunner = execSyncCommand): Promise<boolean> {
+  const git = (...args: string[]) => run("git", ["-C", repoPath, ...args]);
   const existing = async (name: string) => {
     const refs: string[] = [];
     for (const ref of [`refs/heads/${name}`, `refs/remotes/origin/${name}`]) if (await refExists(run, repoPath, ref)) refs.push(ref);
     return refs;
   };
   const targets = await existing(into);
-  for (const ref of targets.length ? await existing(branch) : []) {
+  const refs = targets.length ? await existing(branch) : [];
+  if (refs.length === 0) return false;
+  const createdAt = refs.includes(`refs/heads/${branch}`) ? await creationCommit(run, repoPath, `refs/heads/${branch}`) : undefined;
+  for (const ref of refs) {
+    const tip = (await git("rev-parse", `${ref}^{commit}`)).trim();
     for (const target of targets) {
-      if (await run("git", ["-C", repoPath, "merge-base", "--is-ancestor", ref, target]).then(() => true, () => false)) return true;
+      if (!(await git("merge-base", "--is-ancestor", tip, target).then(() => true, () => false))) continue;
+      // Merge commits that have the tip as a parent are descendants of the tip: only tip..target.
+      const merges = await git("rev-list", "--first-parent", "--merges", "--parents", `${tip}..${target}`);
+      if (merges.split("\n").some((line) => line.trim().split(/\s+/).slice(2).includes(tip))) return true;
+      if (createdAt === undefined || createdAt === tip) continue;
+      const firstParents = await git("rev-list", "--first-parent", target);
+      if (firstParents.split("\n").some((sha) => sha.trim() === tip)) return true;
     }
   }
   return false;
+}
+
+/** The commit a local branch was created at: the oldest entry of its reflog; undefined without one. */
+async function creationCommit(run: SyncRunner, repoPath: string, ref: string): Promise<string | undefined> {
+  const out = await run("git", ["-C", repoPath, "reflog", "show", "--format=%H", ref]).then((o) => o, () => "");
+  const shas = out.split("\n").map((s) => s.trim()).filter(Boolean);
+  return shas.at(-1);
 }
 
 /** Whether `sha` names a commit in the clone. */

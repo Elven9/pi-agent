@@ -100,6 +100,13 @@ test("status-merged: a ready design whose feat/<codename> branch is merged into 
   ]);
 });
 
+test("status-merged: a just-created plan branch without own commits is not merged after main moves on", async () => {
+  const { dir, core, repos } = await cleanProject();
+  git(core, "branch", "feat/2027-01-a");
+  await commit(core, "other.txt");
+  assert.deepEqual(await check(dir, repos), []);
+});
+
 test("status-merged uses the design's branch when set", async () => {
   const { dir, core, repos } = await cleanProject();
   await edit(dir, DESIGN, "goal: 2027-01-g", "goal: 2027-01-g\nbranch: work/a");
