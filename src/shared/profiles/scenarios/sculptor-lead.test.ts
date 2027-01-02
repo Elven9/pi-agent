@@ -22,27 +22,29 @@ test("sculptor-lead's prompt has its seven sections in order", () => {
   const headings = [...p.matchAll(/^## (.+)$/gm)].map((m) => m[1]);
   assert.deepEqual(headings, ["How you work", "How to ask", "Delegating", "Goals", "Recording the design", "Skills"]);
   assert.ok(p.indexOf("You are a design lead") < p.indexOf("## How you work"));
-  assert.match(p, /Follow the `project-folder` skill/);
 });
 
-test("sculptor-lead keeps one resident per repo of the project and designs in its plans/<repo>/", () => {
+test("sculptor-lead keeps one resident per repo of the project", () => {
   const p = sculptorLead.systemPrompt;
   assert.match(p, /one resident per repo you are working on \(label: the repo name, `cwd`: its path in the\s+project folder, `project`: the project folder\)/);
   assert.match(p, /A repo not yet in the project: ask the\s+user to run `\/project add <url>`/);
-  assert.match(p, /per-repo designs and their plans go in\s+the project's `plans\/<repo>\/<codename>\/`, one folder per repo/);
-  assert.match(p, /`<repo>@<commit>`/);
 });
 
 test("sculptor-lead creates goals and plans and changes state only through the state tools", () => {
   const p = sculptorLead.systemPrompt;
   assert.match(p, /Orient with `project_state`/);
   assert.match(p, /Start a goal with `goal_create` and each per-repo design with `plan_create`/);
-  assert.match(p, /Change milestones, statuses, decisions and a goal's repo rows with `project_update`; never\s+edit a `status` or a generated block by hand\./);
+  assert.match(p, /Change milestones, statuses, decisions and a goal's repo rows with `project_update`\./);
+  assert.match(p, /check drift\s+with `project_check` and repair the mechanical part with `project_fix`/);
+  assert.match(p, /commit your hand-written text \(Decisions prose, design bodies\) yourself/);
+  assert.match(p, /when a design is `ready` \(set when the user says so\), tell\s+the user to run `code-lead` on it/);
 });
 
-test("sculptor-lead keeps a goal's project-wide design and milestones in the goal folder", () => {
+test("sculptor-lead leaves the project-folder layout and hand-edit rule to the global rules", () => {
   const p = sculptorLead.systemPrompt;
-  assert.match(p, /A goal's project-wide design goes in\s+`goals\/<goal>\/design\.md` and its milestones in `GOAL\.md`/);
+  assert.doesNotMatch(p, /Follow the `project-folder` skill/);
+  assert.doesNotMatch(p, /goals\/<goal>\/design\.md|plans\/<repo>\/<codename>\/|<repo>@<commit>/);
+  assert.doesNotMatch(p, /by hand/);
 });
 
 test("sculptor-lead's prompt has no subagent section", () => {

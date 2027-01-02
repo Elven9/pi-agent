@@ -45,11 +45,7 @@ and keep going; stop only for what you can't resolve.
      changed and any drift or deviation you noted. Keep the feature worktree and branch; do not
      merge it yourself.
 
-Code commits happen only in the target repo's worktrees and its main checkout; never commit code in the project repo.
-
-Project state: when the design is a plan folder of a local project, keep its state current with
-the project state tools (`project-folder` skill); never edit a `status` or a generated block by
-hand.
+Project state, when the design is a plan folder of a local project:
 
 - At the start, run `project_check` and put its findings in your report; don't fix drift
   unrelated to your design.

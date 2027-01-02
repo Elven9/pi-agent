@@ -28,8 +28,13 @@ test("code-lead's prompt has no template placeholders or front matter", () => {
   assert.match(p, /The target repo is a `repos\[\]` entry of the project/);
   assert.match(p, /`worktree_add` with `repo` set to the target repo's name/);
   assert.match(p, /`cwd`: the worktree path `worktree_add` returned/);
-  assert.match(p, /never commit code in the project repo/);
   assert.match(p, /Report to the user \(or the job\)/);
+});
+
+test("code-lead leaves the commit-location and hand-edit rules to the global rules", () => {
+  const p = codeLead.systemPrompt;
+  assert.doesNotMatch(p, /never commit code in the project repo/);
+  assert.doesNotMatch(p, /by\s+hand/);
 });
 
 test("code-lead takes the target repo from the plan folder's <repo> name", () => {
@@ -44,7 +49,6 @@ test("code-lead checks drift at start and reports it without fixing unrelated dr
 
 test("code-lead marks modules and the design implementing and implemented with project_update as they merge", () => {
   const p = codeLead.systemPrompt;
-  assert.match(p, /never edit a `status` or a generated block by\s+hand/);
   assert.match(p, /Mark progress with `project_update` as it happens: the design `implementing` when you create\s+the feature branch/);
   assert.match(p, /each module plan `implementing` when its task starts and `implemented`\s+when its task branch is merged into the feature branch/);
   assert.match(p, /the design `implemented` when the\s+feature branch is merged into the main branch \(modules first/);
