@@ -14,12 +14,12 @@ no other grouping. Designs live nowhere else:
 
 ```
 plans/<repo>/<codename>/
-  design.md            repo-level design: front matter, goal, scope, architecture within the repo, plan table
+  design.md            repo-level design: front matter, goal, scope, architecture within the repo, Module plans (generated)
   plan/<module>.md     one detailed plan per module or task, executed by the role in its front matter `role`
 plans/<repo>/survey/   optional research notes for the repo (not a design, no front matter)
 ```
 
-- Start a design with `plan_create` (`repo`, `title`, `goal`, `modules` with their `role`;
+- Start a design with `plan_create` (`repo`, `title`, `goal`, `modules` with their `role` and `summary`;
   `codename` and `based_on` default to a free codename and `<repo>@<HEAD of the clone>`). It
   writes `design.md` and `plan/<module>.md` with front matter (status `draft`), adds the plan
   to the goal's `repos[]` and commits. Then fill in the bodies by hand.
@@ -27,10 +27,14 @@ plans/<repo>/survey/   optional research notes for the repo (not a design, no fr
   `design.md` files (`fd -g design.md plans`) and their front matter.
 - `repo` and `codename` equal the folder names. `goal` is the goal folder name when the design
   belongs to a goal; a design without a goal has no `goal` key.
-- The plan table in `design.md` links each plan with a relative path (`plan/<module>.md`).
+- The Module plans table of `design.md` is a generated block (`<!-- pi-agent:generated modules -->`:
+  Module | Summary | Role | Status, one row per `plan/<module>.md`, linked): never write a module
+  table by hand or edit the block. Describe each module in its plan's front matter `summary`: one
+  line, what the module is or the one question it answers. Text around the block (build order,
+  notes) is yours.
 - Each plan names who executes it with `role: <role>` in its front matter (`code-writer` for
   code changes; other roles for other kinds of tasks). A plan added later gets its front matter
-  by hand (`role`, `status: draft`).
+  by hand (`role`, `status: draft`, `summary`); `project_fix` then adds its row.
 - Read the target at the commit in `based_on` (`git -C repos/<name> show <sha>:<path>`, or its
   current `HEAD` when you pin a new base); `based_on` names it `<name>@<sha>`.
 - Statuses change only with `project_update` (`target: {plan: "<repo>/<codename>"}`, or with

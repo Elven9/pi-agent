@@ -1,6 +1,7 @@
 ---
 role: code-writer
 status: implemented
+summary: "`WithPool` for `Push` and `Subscribe`; `Push` checks the target consumer exists"
 ---
 # client
 

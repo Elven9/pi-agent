@@ -2,7 +2,8 @@ import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 import type { ProjectRepo } from "../project.ts";
 import { parseFrontMatter, setFrontMatter } from "./front-matter.ts";
-import { renderIndexes } from "./generated.ts";
+import { CLOSE_MARKER, openMarker, renderIndexes } from "./generated.ts";
+import { moduleBlockOrder, moduleTables, type ModuleRow } from "./module-table.ts";
 import { CODENAME_PATTERN, loadProjectState, readIfExists, type FileReader } from "./load.ts";
 import { GOAL_STATUSES, PLAN_STATUSES } from "./schemas.ts";
 
@@ -19,8 +20,16 @@ import { GOAL_STATUSES, PLAN_STATUSES } from "./schemas.ts";
  * 5. GOAL.md without front matter: status from `- Status:`, repos from the `## Projects` /
  *    `## Repos` table (name, need, plan from a plans/… link; the section becomes `## Repos`),
  *    milestones [].
- * 6. Every generated block is regenerated.
- * Files that already have front matter are left alone, so a second run changes nothing. Never commits.
+ * 6. Module tables, also in designs that already have front matter: the hand-made module tables
+ *    of a design.md (module-table.ts) are replaced by its generated `modules` block (the one
+ *    under "## Module plans" / "## Modules", else the first; the others are removed). Each row's
+ *    descriptive cells (not the module name, plan link, status or role; of a "name: description"
+ *    module cell the part after the first ": ") joined with " — " become the plan's `summary`
+ *    unless it has one. A status or role that differs from the plan's front matter is reported;
+ *    the front matter wins. Rows naming a missing plan file keep the tables (reported, skipped).
+ * 7. Every generated block is regenerated.
+ * Files that already have front matter are not converted again and found tables are gone, so a
+ * second run changes nothing. Never commits.
  */
 
 export type MigrateAction = "converted" | "updated" | "deleted" | "generated" | "skipped";
@@ -233,6 +242,19 @@ export async function migrateProject(projectDir: string, repos: ProjectRepo[], o
       }
     }
   }
+  const note = (path: string, action: MigrateAction, detail: string) => {
+    const entry = entries.find((e) => e.path === path && e.action !== "skipped");
+    if (entry && action !== "skipped") entry.detail += `; ${detail}`;
+    else entries.push({ path, action, detail });
+  };
+  for (const repo of await subdirs(join(projectDir, "plans"))) {
+    for (const codename of await subdirs(join(projectDir, "plans", repo))) {
+      if (codename === "survey") continue;
+      const folder = `plans/${repo}/${codename}`;
+      const planNames = (await mdFiles(join(projectDir, folder, "plan"))).map((f) => f.slice(0, -3));
+      await migrateModuleTable(folder, planNames, { current, write: (path, content) => writes.set(path, content), note });
+    }
+  }
   for (const rel of ["plans/README.md", ...(await subdirs(join(projectDir, "plans"))).map((r) => `plans/${r}/README.md`)]) {
     const text = await disk(rel);
     if (text === undefined) continue;
@@ -265,6 +287,85 @@ export async function migrateProject(projectDir: string, repos: ProjectRepo[], o
     for (const path of deletes) await rm(join(projectDir, path), { force: true });
   }
   return { dir: projectDir, dryRun: opts.dryRun === true, entries };
+}
+
+interface TableIO {
+  current: (path: string) => Promise<string | undefined>;
+  write: (path: string, content: string) => void;
+  note: (path: string, action: MigrateAction, detail: string) => void;
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
+
+/** Step 6 for one design (see the top of this file). */
+async function migrateModuleTable(folder: string, planNames: string[], io: TableIO): Promise<void> {
+  const designPath = `${folder}/design.md`;
+  const text = await io.current(designPath);
+  if (text === undefined) return;
+  const fm = parseFrontMatter(text);
+  if (fm.raw === undefined || fm.error) return; // not converted: nothing is generated into it
+  const tables = moduleTables(fm.body, planNames);
+  if (tables.length === 0) return;
+  const rows = tables.flatMap((t) => t.entries);
+  const missing = [...new Set(rows.map((r) => r.module).filter((m) => !planNames.includes(m)))];
+  if (missing.length) {
+    io.note(designPath, "skipped", `module table kept: no plan file for ${missing.map((m) => `plan/${m}.md`).join(", ")}`);
+    return;
+  }
+
+  // The body: the chosen table becomes the block (its links keep the row order until rendering), the others go.
+  const lines = fm.body.split("\n");
+  const hasBlock = moduleBlockOrder(fm.body) !== undefined;
+  const target = hasBlock ? undefined : (tables.find((t) => t.inSection) ?? tables[0]!);
+  const order = [...new Set(rows.map((r) => r.module))];
+  for (const t of [...tables].sort((a, b) => b.start - a.start)) {
+    if (t === target) {
+      lines.splice(t.start, t.end - t.start, openMarker("modules"), ...order.map((m) => `- [${m}](plan/${m}.md)`), CLOSE_MARKER);
+      continue;
+    }
+    let { start, end } = t;
+    if ((lines[start - 1] ?? "").trim() === "" && ((lines[end] ?? "").trim() === "" || end === lines.length)) start = Math.max(0, start - 1);
+    lines.splice(start, end - start);
+  }
+  io.write(designPath, text.slice(0, text.length - fm.body.length) + lines.join("\n"));
+
+  // Summaries into the plans; status and role differences reported.
+  const byModule = new Map<string, ModuleRow[]>();
+  for (const r of rows) byModule.set(r.module, [...(byModule.get(r.module) ?? []), r]);
+  const mismatches: string[] = [];
+  let summaries = 0;
+  for (const [module, moduleRows] of byModule) {
+    const planPath = `${folder}/plan/${module}.md`;
+    const planText = await io.current(planPath);
+    const pfm = planText === undefined ? undefined : parseFrontMatter(planText);
+    const data = pfm && pfm.raw !== undefined && !pfm.error && isRecord(pfm.data) ? pfm.data : undefined;
+    for (const r of moduleRows) {
+      if (r.status !== undefined && data && r.status !== data.status) mismatches.push(`${module} status (table ${r.status}, front matter ${String(data.status ?? "none")})`);
+      if (r.role !== undefined && data && r.role !== data.role) mismatches.push(`${module} role (table ${r.role}, front matter ${String(data.role ?? "none")})`);
+    }
+    const parts = moduleRows.flatMap((r, i) => {
+      const text = r.summary.join(" — ");
+      if (!text) return [];
+      return [i > 0 && r.label ? `${r.label}: ${text}` : text];
+    });
+    const summary = parts.join(" — ").replace(/\s*\n\s*/g, " ");
+    if (!summary) continue;
+    if (!data) {
+      mismatches.push(`${module} summary not written (the plan has no valid front matter)`);
+      continue;
+    }
+    if (typeof data.summary === "string" && data.summary.trim() !== "") continue;
+    io.write(planPath, setFrontMatter(planText!, { ...data, summary }));
+    io.note(planPath, "updated", "summary from the design's module table");
+    summaries++;
+  }
+  const removed = tables.length - (target ? 1 : 0);
+  const what = target
+    ? `module table replaced by the generated modules block${removed ? ` (${removed} other module table${removed === 1 ? "" : "s"} removed)` : ""}`
+    : `${tables.length} hand-made module table${tables.length === 1 ? "" : "s"} removed (the modules block exists)`;
+  const details = [what, `${summaries} summar${summaries === 1 ? "y" : "ies"} written`];
+  if (mismatches.length) details.push(`differs from the plans (front matter kept): ${mismatches.join(", ")}`);
+  io.note(designPath, "updated", details.join("; "));
 }
 
 /** The per-file report of a migration. */

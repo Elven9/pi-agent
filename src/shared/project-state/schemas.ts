@@ -37,7 +37,13 @@ export type DesignData = Static<typeof DesignSchema>;
 
 /** plans/<repo>/<codename>/plan/<module>.md */
 export const ModuleSchema = Type.Object(
-  { role: Name, status: PlanStatusSchema, blocked_from: Type.Optional(PlanStatusSchema) },
+  {
+    role: Name,
+    status: PlanStatusSchema,
+    blocked_from: Type.Optional(PlanStatusSchema),
+    /** One line: what the module is or the question it answers (shown in the design's modules block). */
+    summary: Type.Optional(Name),
+  },
   { additionalProperties: false },
 );
 export type ModuleData = Static<typeof ModuleSchema>;

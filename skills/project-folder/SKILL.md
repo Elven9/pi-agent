@@ -45,7 +45,7 @@ State lives in YAML front matter, one home per fact; everything else is generate
 | `goals/<goal>/GOAL.md` | `status`, `milestones[]`, `repos[]` |
 | `goals/<goal>/design.md` | `status`, `based_on[]` (no codename: the goal names it) |
 | `plans/<repo>/<codename>/design.md` | `codename`, `status`, `repo`, `based_on[]`, `goal?`, `branch?` (`codename`/`repo` equal the folder names) |
-| `plans/<repo>/<codename>/plan/<module>.md` | `role`, `status` |
+| `plans/<repo>/<codename>/plan/<module>.md` | `role`, `status`, `summary?` (one line: what the module is or the question it answers) |
 
 - Plan status (design and module): `draft → ready → implementing → implemented`; `blocked` from
   any non-final status and back to the one it left; `dropped` from any non-final status.
@@ -56,8 +56,9 @@ State lives in YAML front matter, one home per fact; everything else is generate
 - `based_on` entries: `<repo>@<sha>`, `design <codename>@<sha>`, each with an optional note.
 - Generated blocks sit between `<!-- pi-agent:generated <name> -->` and
   `<!-- /pi-agent:generated -->`: the index tables of `goals/README.md`, `plans/README.md` and
-  `plans/<repo>/README.md`, and the Milestones and Repos sections of each `GOAL.md`. Text outside
-  the markers is hand-written and kept.
+  `plans/<repo>/README.md`, the Milestones and Repos sections of each `GOAL.md`, and the Module
+  plans table of each plan's `design.md` (`modules`: Module | Summary | Role | Status, from the
+  plans' front matter). Text outside the markers is hand-written and kept.
 - Never hand-edit a `status` (or `blocked_from`) or a generated block: change state through the
   tools below, which validate the change, regenerate the blocks and commit.
 
@@ -151,8 +152,8 @@ The project-wide design, when the goal needs one, is `design.md` next to `GOAL.m
   <repo>/                        a repos[].name of project.yaml; always required
     README.md                    index (generated): | Codename | Title | Status | Goal | Modules |
     <codename>/                  one change to that repo (<YYYY-MM>-<adjective>-<noun>)
-      design.md                  repo-level design: front matter, goal, scope, architecture, plan table
-      plan/<module>.md           the detailed plan one role executes (front matter: `role`, `status`)
+      design.md                  repo-level design: front matter, goal, scope, architecture, Module plans (generated)
+      plan/<module>.md           the detailed plan one role executes (front matter: `role`, `status`, `summary`)
     survey/                      optional: research notes for that repo (no front matter, not indexed)
 ```
 

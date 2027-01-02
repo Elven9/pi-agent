@@ -1,6 +1,7 @@
 ---
 role: code-writer
 status: implemented
+summary: What are `Scenario` and `Role`, and how are they registered?
 ---
 # Plan: registry
 

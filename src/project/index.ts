@@ -100,7 +100,7 @@ const PROJECT_USAGE = [
   "/project: show the project context and its size",
   "/project sync [name ...]: clone or update the project's repos",
   "/project add <remote> [--name <name>] [--branch <branch>] [--path <path>]: clone a repo and add it to project.yaml",
-  "/project migrate [--dry-run]: move plan and goal bullet headers into front matter and regenerate the indexes (not committed)",
+  "/project migrate [--dry-run]: move plan and goal bullet headers into front matter, turn hand-made module tables into generated blocks and regenerate the indexes (not committed)",
 ].join("\n");
 
 const ADD_OPTIONS = ["--name", "--branch", "--path"] as const;

@@ -20,3 +20,11 @@ sets the budget; an agent only follows it and can never raise it.
 - Child sessions live in `<leader session dir>/subagents` and record a `pi-agent.parent` link
   (`src/shared/parent-link.ts`); both already work one level further down unchanged.
 - `Scenario` has no depth field (`src/shared/scenarios/types.ts`).
+
+## Module plans
+
+<!-- pi-agent:generated modules -->
+| Module | Summary | Role | Status |
+|---|---|---|---|
+| [depth](plan/depth.md) | – | code-writer | implemented |
+<!-- /pi-agent:generated -->

@@ -12,13 +12,17 @@ based_on:
 # agent-core M1: job intake, worker slots and local runtime env
 
 ## Module plans
-| Module | Question it answers | Plan | Status |
-|--------|---------------------|------|--------|
-| config | What does one agent-core instance serve, with which limits and env? | [config](plan/config.md) | ready |
-| intake | How do jobs get from event-core into agent-core? | [intake](plan/intake.md) | ready |
-| dispatch | Who runs a job, in which slot, and how does it end? | [dispatch](plan/dispatch.md) | ready |
-| runtime | What is an execution env, independent of where it lives? | [runtime](plan/runtime.md) | ready |
-| runtime-local | How is an env made on this machine (folder, copy, env vars, child process)? | [runtime-local](plan/runtime-local.md) | ready |
-| piagent | How is pi started, and what do its JSON events say (log, activity, verdict)? | [piagent](plan/piagent.md) | ready |
-| viewer | Where can the operator watch an agent live? (a rex window per agent) | [viewer](plan/viewer.md) | ready |
-| status | What is running right now, and what just ended? | [status](plan/status.md) | ready |
+<!-- pi-agent:generated modules -->
+| Module | Summary | Role | Status |
+|---|---|---|---|
+| [config](plan/config.md) | What does one agent-core instance serve, with which limits and env? | code-writer | ready |
+| [intake](plan/intake.md) | How do jobs get from event-core into agent-core? | code-writer | ready |
+| [dispatch](plan/dispatch.md) | Who runs a job, in which slot, and how does it end? | code-writer | ready |
+| [runtime](plan/runtime.md) | What is an execution env, independent of where it lives? | code-writer | ready |
+| [runtime-local](plan/runtime-local.md) | How is an env made on this machine (folder, copy, env vars, child process)? | code-writer | ready |
+| [piagent](plan/piagent.md) | How is pi started, and what do its JSON events say (log, activity, verdict)? | code-writer | ready |
+| [viewer](plan/viewer.md) | Where can the operator watch an agent live? (a rex window per agent) | code-writer | ready |
+| [status](plan/status.md) | What is running right now, and what just ended? | code-writer | ready |
+| [app](plan/app.md) | – | code-writer | ready |
+| [tui](plan/tui.md) | – | code-writer | ready |
+<!-- /pi-agent:generated -->

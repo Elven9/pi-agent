@@ -10,13 +10,15 @@ based_on:
 # event-core: worker pools for job dispatch
 
 ## Module plans
-| Module | Plan | Status |
-|--------|------|--------|
-| schema: `pool` on `Job` and the lifecycle events; subject `job.run.{pool}.{kind}` | [schema](plan/schema.md) | implemented |
-| client: `WithPool` for `Push` and `Subscribe`; `Push` checks the target consumer exists | [client](plan/client.md) | implemented |
-| provision: pools from config; one consumer per pool and kind; compose env | [provision](plan/provision.md) | implemented |
-| testkit: `WithPools` | [testkit](plan/testkit.md) | implemented |
-| exporter: `pool` label on job metrics | [exporter](plan/exporter.md) | implemented |
+<!-- pi-agent:generated modules -->
+| Module | Summary | Role | Status |
+|---|---|---|---|
+| [schema](plan/schema.md) | `pool` on `Job` and the lifecycle events; subject `job.run.{pool}.{kind}` | code-writer | implemented |
+| [client](plan/client.md) | `WithPool` for `Push` and `Subscribe`; `Push` checks the target consumer exists | code-writer | implemented |
+| [provision](plan/provision.md) | pools from config; one consumer per pool and kind; compose env | code-writer | implemented |
+| [testkit](plan/testkit.md) | `WithPools` | code-writer | implemented |
+| [exporter](plan/exporter.md) | `pool` label on job metrics | code-writer | implemented |
+<!-- /pi-agent:generated -->
 
 ## Goal
 Let the caller of `Push` choose which group of workers runs a job, e.g. jobs that must run on the

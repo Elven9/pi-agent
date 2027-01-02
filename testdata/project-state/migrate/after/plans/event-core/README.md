@@ -8,5 +8,5 @@ provisioning, a metrics exporter, and the NATS deployment. Code: `github.com/Elv
 <!-- pi-agent:generated plans -->
 | Codename | Title | Status | Goal | Modules |
 |---|---|---|---|---|
-| [2026-12-quartz-lynx](2026-12-quartz-lynx/design.md) | event-core: worker pools for job dispatch | implemented | – | 1/1 |
+| [2026-12-quartz-lynx](2026-12-quartz-lynx/design.md) | event-core: worker pools for job dispatch | implemented | – | 5/5 |
 <!-- /pi-agent:generated -->

@@ -1,6 +1,7 @@
 ---
 role: code-writer
 status: implementing
+summary: The `sculptor-lead` and `code-lead` scenarios
 ---
 # Plan: leaders
 

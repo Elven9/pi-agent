@@ -86,8 +86,9 @@ Both hold the same content:
 
 - **Main design**: kept high level. Front matter (above), goal, division of responsibility, system
   boundary (in scope / out of scope), architecture (modules, how they connect, the one question
-  each answers), key behaviors, decisions and open questions. It has a table linking every module
-  plan (mark the ones not drafted yet).
+  each answers), key behaviors, decisions and open questions. It lists every module plan: in the
+  design repo layout a generated table (each module described by its plan's `summary`), in an
+  issue a table you keep by hand (mark the plans not drafted yet).
 - **Module plans**: one per module or task, the detailed plan its role executes. Sections: Responsibility (what it does and does not do),
   Interface (exact type and function definitions), Behavior, Errors (error, meaning, what the
   caller does), Decisions, Implementation plan (ordered steps, each ending in something that can

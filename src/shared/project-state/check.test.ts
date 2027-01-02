@@ -88,6 +88,18 @@ test("generated-stale: a hand-edited generated block is reported, fixable", asyn
   ]);
 });
 
+test("generated-stale: a design whose modules block differs from its module plans is reported; fixProject regenerates it", async () => {
+  const { dir, repos } = await cleanProject();
+  assert.match(await read(dir, DESIGN), /## Module plans\n\n<!-- pi-agent:generated modules -->\n\| Module \| Summary \| Role \| Status \|\n\|---\|---\|---\|---\|\n\| \[m\]\(plan\/m\.md\) \| – \| code-writer \| ready \|\n/);
+  await edit(dir, MODULE, "status: ready", "status: ready\nsummary: What m does");
+  const state = await loadProjectState(dir, repos);
+  const findings = checkProject(state, await gatherFacts(state));
+  assert.deepEqual(findings, [{ kind: "generated-stale", path: DESIGN, message: `${DESIGN} differs from the generated content`, fixable: true }]);
+  assert.deepEqual((await fixProject(dir, state, findings)).changed, [DESIGN]);
+  assert.match(await read(dir, DESIGN), /\| \[m\]\(plan\/m\.md\) \| What m does \| code-writer \| ready \|/);
+  assert.deepEqual(await check(dir, repos), []);
+});
+
 test("status-merged: a ready design whose feat/<codename> branch is merged into the default branch, fixable", async () => {
   const { dir, core, repos } = await cleanProject();
   git(core, "checkout", "-q", "-b", "feat/2027-01-a");
@@ -213,6 +225,8 @@ test("fixProject fixes only the fixable findings; non-fixable ones stay; files o
   assert.deepEqual(findings.map((f) => `${f.kind} ${f.path}`).sort(), [
     "generated-stale goals/README.md",
     "generated-stale plans/README.md",
+    "generated-stale plans/core/2026-12-b/design.md",
+    "generated-stale plans/core/2027-01-a/design.md",
     "generated-stale plans/core/README.md",
     "link plans/core/2026-12-b/design.md",
     "status-merged plans/core/2027-01-a/design.md",
@@ -223,6 +237,7 @@ test("fixProject fixes only the fixable findings; non-fixable ones stay; files o
     "goals/2027-01-g/GOAL.md",
     "goals/README.md",
     "plans/README.md",
+    "plans/core/2026-12-b/design.md",
     "plans/core/2027-01-a/design.md",
     "plans/core/2027-01-a/plan/m.md",
     "plans/core/2027-01-a/plan/n.md",
