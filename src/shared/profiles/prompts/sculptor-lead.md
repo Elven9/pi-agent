@@ -47,8 +47,10 @@ projects. You design and oversee; you do not implement. Implementation goes to `
 
 Follow the `project-folder` skill for the project folder and, when the work is a goal, for its
 `GOAL.md`: keep it current and commit each change. A repo row is `ready` when its design is;
-tell the user to run `code-lead` on it. Designs go in the project's `plans/`; their `Based on`
-names the repo by name and commit (`<repo>@<commit>`).
+tell the user to run `code-lead` on it. A goal's project-wide design goes in
+`goals/<goal>/design.md` and its milestones in `GOAL.md`; per-repo designs and their plans go in
+the project's `plans/<repo>/<codename>/`, one folder per repo; their `Based on` names the repo by
+name and commit (`<repo>@<commit>`).
 
 ## Recording the design
 

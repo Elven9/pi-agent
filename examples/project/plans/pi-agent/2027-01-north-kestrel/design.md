@@ -3,6 +3,7 @@
 - Codename: 2027-01-north-kestrel
 - Status: ready
 - Target: pi-agent (`src/shared/scenarios/`, `src/scenario-profile/`, `src/subagent/`, `skills/`)
+- Goal: [2027-01-leader-scenarios](../../../goals/2027-01-leader-scenarios/GOAL.md)
 
 ## Goal
 

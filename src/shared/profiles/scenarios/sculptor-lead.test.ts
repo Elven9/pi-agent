@@ -25,12 +25,17 @@ test("sculptor-lead's prompt has its seven sections in order", () => {
   assert.match(p, /Follow the `project-folder` skill/);
 });
 
-test("sculptor-lead keeps one resident per repo of the project and designs in its plans/", () => {
+test("sculptor-lead keeps one resident per repo of the project and designs in its plans/<repo>/", () => {
   const p = sculptorLead.systemPrompt;
   assert.match(p, /one resident per repo you are working on \(label: the repo name, `cwd`: its path in the\s+project folder, `project`: the project folder\)/);
   assert.match(p, /A repo not yet in the project: ask the\s+user to run `\/project add <url>`/);
-  assert.match(p, /Designs go in the project's `plans\/`/);
+  assert.match(p, /per-repo designs and their plans go in\s+the project's `plans\/<repo>\/<codename>\/`, one folder per repo/);
   assert.match(p, /`<repo>@<commit>`/);
+});
+
+test("sculptor-lead keeps a goal's project-wide design and milestones in the goal folder", () => {
+  const p = sculptorLead.systemPrompt;
+  assert.match(p, /A goal's project-wide design goes in\s+`goals\/<goal>\/design\.md` and its milestones in `GOAL\.md`/);
 });
 
 test("sculptor-lead's prompt has no subagent section", () => {
@@ -63,11 +68,39 @@ test("sculptor-lead's skills include design-docs and the shared project-folder",
   assert.ok(dirs.includes(join(SKILLS, "project-folder")));
 });
 
-test("design-docs' design-repo layout keeps designs only in plans/ of the project folder", async () => {
-  const ref = await readFile(join(SKILLS, "sculptor-lead/design-docs/references/design-repo.md"), "utf8");
-  assert.match(ref, /^plans\/\[<subfolder>\/\]<codename>\/$/m);
+const readDesignRepo = () => readFile(join(SKILLS, "sculptor-lead/design-docs/references/design-repo.md"), "utf8");
+
+test("design-docs' design-repo layout keeps designs only in plans/<repo>/ of the project folder", async () => {
+  const ref = await readDesignRepo();
+  assert.match(ref, /^plans\/<repo>\/<codename>\/$/m);
   assert.ok(ref.includes("`fd -g design.md plans`"));
-  assert.ok(ref.includes("`git add plans/[<subfolder>/]<codename>/`"));
-  assert.doesNotMatch(ref, /^\[<subfolder>\/\]<codename>\/$/m);
+  assert.ok(ref.includes("`git add plans/<repo>/<codename>/`"));
+  assert.doesNotMatch(ref, /<subfolder>/);
+  assert.doesNotMatch(ref, /^<codename>\/$/m);
   assert.doesNotMatch(ref, /repo root|`git add <codename>\/`/);
+});
+
+test("design-docs' design-repo layout always requires the <repo> folder, named after a repos[] entry", async () => {
+  const ref = await readDesignRepo();
+  assert.match(ref, /`<repo>` is a `repos\[\]\.name`\s+of `project\.yaml`\)\. The `<repo>` folder is always required: no designs directly in `plans\/`,\s+no other grouping\./);
+});
+
+test("design-docs puts a goal's project-wide design in goals/<goal>/design.md, not plans/", async () => {
+  const ref = await readDesignRepo();
+  assert.match(ref, /^## Project-wide design$/m);
+  assert.match(ref, /A goal that touches several repos gets its design in the goal folder, not in `plans\/`/);
+  assert.match(ref, /^\s+design\.md\s+fixed name: architecture across repos/m);
+  assert.ok(ref.includes("(Design column, `../../plans/<repo>/<codename>/`)"));
+  const skill = await readFile(join(SKILLS, "sculptor-lead/design-docs/SKILL.md"), "utf8");
+  assert.ok(skill.includes("project-wide design in `goals/<goal>/design.md`"));
+});
+
+test("design-docs plans name the role that executes them with a Role: header", async () => {
+  const skill = await readFile(join(SKILLS, "sculptor-lead/design-docs/SKILL.md"), "utf8");
+  assert.match(skill, /Every plan starts with the same codename, its own status, `Role: <role>` \(who executes it:\s+`code-writer` unless the plan names another role\)/);
+  assert.match(skill, /^- Goal: <link to the goal it belongs to; omit when none>$/m);
+  const ref = await readDesignRepo();
+  assert.match(ref, /Each plan names who executes it with `Role: <role>` in its header/);
+  const issue = await readFile(join(SKILLS, "sculptor-lead/design-docs/references/issue.md"), "utf8");
+  assert.match(issue, /its\s+`Role:`/);
 });
