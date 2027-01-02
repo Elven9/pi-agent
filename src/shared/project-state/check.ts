@@ -3,7 +3,7 @@ import { join, posix } from "node:path";
 import { execSyncCommand, type SyncRunner } from "../project-sync.ts";
 import { setFrontMatter } from "./front-matter.ts";
 import { staleIndexes, writeIndexes } from "./generated.ts";
-import { branchMerged, commitExists, repoFacts, type RepoFacts } from "./git.ts";
+import { branchMergeEvidence, commitExists, repoFacts, type RepoFacts } from "./git.ts";
 import { allProblems, loadProjectState, planBranch, readIfExists, type FileReader, type PlanItem, type ProjectState, type StateFile } from "./load.ts";
 import { formatProblem, parseBasedOn } from "./schemas.ts";
 import { isFinal } from "./transitions.ts";
@@ -40,8 +40,8 @@ export const FIXABLE: ReadonlySet<FindingKind> = new Set(["generated-stale", "st
 export interface CheckFacts {
   /** Per project repo name. */
   repos: Record<string, RepoFacts>;
-  /** Plan design path → the default branch its branch is merged into (only merged ones). */
-  merged: Record<string, string>;
+  /** Plan design path → the default branch its branch is merged into and how that was seen (only merged ones). */
+  merged: Record<string, { into: string; how: string }>;
   /** `<repo>@<sha>` → whether the commit exists in the clone (only cloned repos). */
   commits: Record<string, boolean>;
   /** Generated files whose content differs from renderIndexes. */
@@ -94,13 +94,14 @@ export async function gatherFacts(state: ProjectState, opts: { run?: SyncRunner;
   const run = opts.run ?? execSyncCommand;
   const repos: Record<string, RepoFacts> = {};
   for (const r of state.repos) repos[r.name] = await repoFacts(r.path, r.branch, run);
-  const merged: Record<string, string> = {};
+  const merged: CheckFacts["merged"] = {};
   for (const plan of state.plans) {
     const status = plan.data?.status;
     const facts = repos[plan.repo];
     const clone = state.repos.find((r) => r.name === plan.repo);
     if ((status !== "ready" && status !== "implementing") || !facts?.cloned || !facts.defaultBranch || !clone) continue;
-    if (await branchMerged(clone.path, planBranch(plan), facts.defaultBranch, run)) merged[plan.path] = facts.defaultBranch;
+    const how = await branchMergeEvidence(clone.path, planBranch(plan), facts.defaultBranch, run);
+    if (how) merged[plan.path] = { into: facts.defaultBranch, how };
   }
   const commits: Record<string, boolean> = {};
   for (const d of designs(state)) {
@@ -156,9 +157,9 @@ export function checkProject(state: ProjectState, facts: CheckFacts): Finding[] 
   for (const path of facts.stale) add("generated-stale", path, `${path} differs from the generated content`);
 
   for (const plan of state.plans) {
-    const into = facts.merged[plan.path];
-    if (into && plan.data) {
-      add("status-merged", plan.path, `the design is ${plan.data.status} but its branch ${planBranch(plan)} is merged into ${plan.repo}'s ${into}`);
+    const m = facts.merged[plan.path];
+    if (m && plan.data) {
+      add("status-merged", plan.path, `the design is ${plan.data.status} but its branch ${planBranch(plan)} is merged into ${plan.repo}'s ${m.into} (${m.how})`);
     }
     statusMismatch(plan, add);
   }

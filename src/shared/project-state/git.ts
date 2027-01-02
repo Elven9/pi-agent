@@ -40,6 +40,9 @@ const refExists = (run: SyncRunner, repoPath: string, ref: string) =>
   run("git", ["-C", repoPath, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`]).then(() => true, () => false);
 
 /**
+ * How `branch` was found merged into `into`: "branch merged" (the branch exists, see below) or
+ * "merge commit <sha>" (the branch is gone, see below); undefined when not merged.
+ *
  * Whether `branch` (the local branch or origin/<branch>) is merged into `into` (the local branch
  * or origin/<into>, so a merge not pulled yet counts). False when either doesn't exist.
  *
@@ -50,8 +53,12 @@ const refExists = (run: SyncRunner, repoPath: string, ref: string) =>
  * - the tip on `into`'s first-parent history (a fast-forward) and different from the commit the
  *   branch was created at: the oldest entry of the local branch's reflog. Without that reflog
  *   (e.g. only origin/<branch> exists) only the merge-commit form counts.
+ *
+ * When neither the local branch nor origin/<branch> exists (merged, then deleted), it counts as
+ * merged when `into`'s first-parent history has a merge commit whose subject names it (see
+ * mergesBranch).
  */
-export async function branchMerged(repoPath: string, branch: string, into: string, run: SyncRunner = execSyncCommand): Promise<boolean> {
+export async function branchMergeEvidence(repoPath: string, branch: string, into: string, run: SyncRunner = execSyncCommand): Promise<string | undefined> {
   const git = (...args: string[]) => run("git", ["-C", repoPath, ...args]);
   const existing = async (name: string) => {
     const refs: string[] = [];
@@ -59,8 +66,18 @@ export async function branchMerged(repoPath: string, branch: string, into: strin
     return refs;
   };
   const targets = await existing(into);
-  const refs = targets.length ? await existing(branch) : [];
-  if (refs.length === 0) return false;
+  if (targets.length === 0) return undefined;
+  const refs = await existing(branch);
+  if (refs.length === 0) {
+    for (const target of targets) {
+      const log = await git("log", "--first-parent", "--merges", "--format=%h %s", target).then((o) => o, () => "");
+      for (const line of log.split("\n")) {
+        const space = line.indexOf(" ");
+        if (space > 0 && mergesBranch(line.slice(space + 1).trim(), branch)) return `merge commit ${line.slice(0, space)}`;
+      }
+    }
+    return undefined;
+  }
   const createdAt = refs.includes(`refs/heads/${branch}`) ? await creationCommit(run, repoPath, `refs/heads/${branch}`) : undefined;
   for (const ref of refs) {
     const tip = (await git("rev-parse", `${ref}^{commit}`)).trim();
@@ -68,13 +85,31 @@ export async function branchMerged(repoPath: string, branch: string, into: strin
       if (!(await git("merge-base", "--is-ancestor", tip, target).then(() => true, () => false))) continue;
       // Merge commits that have the tip as a parent are descendants of the tip: only tip..target.
       const merges = await git("rev-list", "--first-parent", "--merges", "--parents", `${tip}..${target}`);
-      if (merges.split("\n").some((line) => line.trim().split(/\s+/).slice(2).includes(tip))) return true;
+      if (merges.split("\n").some((line) => line.trim().split(/\s+/).slice(2).includes(tip))) return "branch merged";
       if (createdAt === undefined || createdAt === tip) continue;
       const firstParents = await git("rev-list", "--first-parent", target);
-      if (firstParents.split("\n").some((sha) => sha.trim() === tip)) return true;
+      if (firstParents.split("\n").some((sha) => sha.trim() === tip)) return "branch merged";
     }
   }
-  return false;
+  return undefined;
+}
+
+/** Whether `branch` is merged into `into` (see branchMergeEvidence). */
+export const branchMerged = async (repoPath: string, branch: string, into: string, run: SyncRunner = execSyncCommand) =>
+  (await branchMergeEvidence(repoPath, branch, into, run)) !== undefined;
+
+const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * Whether a merge commit subject merges `branch`, by the subjects git and GitHub write:
+ * "Merge branch '<branch>'", "Merge branch '<branch>' into <x>",
+ * "Merge remote-tracking branch 'origin/<branch>'" (also "… into <x>") and
+ * "Merge pull request #<n> from <owner>/<branch>". The name must match whole: feat/x-2 is not feat/x.
+ */
+export function mergesBranch(subject: string, branch: string): boolean {
+  const b = escapeRegExp(branch);
+  return new RegExp(`^Merge (?:branch '${b}'|remote-tracking branch 'origin/${b}')(?: into \\S+)?$`).test(subject) ||
+    new RegExp(`^Merge pull request #\\d+ from [^/\\s]+/${b}$`).test(subject);
 }
 
 /** The commit a local branch was created at: the oldest entry of its reflog; undefined without one. */

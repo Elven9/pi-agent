@@ -96,7 +96,20 @@ test("status-merged: a ready design whose feat/<codename> branch is merged into 
   assert.deepEqual(await check(dir, repos), [], "not merged yet");
   git(core, "merge", "-q", "--no-ff", "-m", "merge", "feat/2027-01-a");
   assert.deepEqual(await check(dir, repos), [
-    { kind: "status-merged", path: DESIGN, message: "the design is ready but its branch feat/2027-01-a is merged into core's main", fixable: true },
+    { kind: "status-merged", path: DESIGN, message: "the design is ready but its branch feat/2027-01-a is merged into core's main (branch merged)", fixable: true },
+  ]);
+});
+
+test("status-merged: a plan branch merged and then deleted is found by its merge commit", async () => {
+  const { dir, core, repos } = await cleanProject();
+  git(core, "checkout", "-q", "-b", "feat/2027-01-a");
+  await commit(core, "impl.txt");
+  git(core, "checkout", "-q", "main");
+  git(core, "merge", "-q", "--no-ff", "feat/2027-01-a");
+  git(core, "branch", "-q", "-D", "feat/2027-01-a");
+  const sha = git(core, "rev-parse", "--short", "HEAD").trim();
+  assert.deepEqual((await check(dir, repos)).map((f) => f.message), [
+    `the design is ready but its branch feat/2027-01-a is merged into core's main (merge commit ${sha})`,
   ]);
 });
 
@@ -115,7 +128,7 @@ test("status-merged uses the design's branch when set", async () => {
   await commit(core, "impl.txt");
   git(core, "checkout", "-q", "main");
   git(core, "merge", "-q", "--no-ff", "-m", "merge", "work/a");
-  assert.deepEqual((await check(dir, repos)).map((f) => f.message), ["the design is ready but its branch work/a is merged into core's main"]);
+  assert.deepEqual((await check(dir, repos)).map((f) => f.message), ["the design is ready but its branch work/a is merged into core's main (branch merged)"]);
 });
 
 test("status-mismatch: an implemented design with an open module, and all modules implemented under an open design", async () => {
