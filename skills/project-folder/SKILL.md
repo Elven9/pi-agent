@@ -26,6 +26,8 @@ everything the team needs; create each folder on first use:
 ## Repos
 
 - A repo the work needs is a `repos[]` entry of `project.yaml`; refer to it by its `name`.
+- A repo not in `project.yaml`: the leader asks the user to run `/project add <url>` (it clones
+  the repo and adds the entry); don't edit `repos` by hand.
 - A missing clone: ask the user to run `/project sync` (you can't run slash commands). Without a
   user, clone it yourself (`git clone <url> <path>`) and say so in your report.
 - Never commit code in the project repo: code commits happen in `repos/<name>` or its worktrees.
@@ -100,6 +102,6 @@ everything the team needs; create each folder on first use:
 | No `--project`, or a remote (read-only) project | say goals need a local project folder; sculptor-lead asks the user for one, code-lead stops and reports |
 | Project folder is not a git repo | same as above: goals need git |
 | Named goal not found | list `goals/README.md` and ask (or report, without a user) |
-| Repo not in `project.yaml` | propose a `repos` entry (name, url); the leader asks the user to add it |
+| Repo not in `project.yaml` | the leader asks the user to run `/project add <url>` (you can't run slash commands) |
 | Repo clone missing | ask the user to run `/project sync` (without a user, clone it and report) |
 | Commit still blocked after 3 retries | report the blocked commit; the files stay written |

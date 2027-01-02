@@ -28,7 +28,7 @@ test("sculptor-lead's prompt has its seven sections in order", () => {
 test("sculptor-lead keeps one resident per repo of the project and designs in its plans/", () => {
   const p = sculptorLead.systemPrompt;
   assert.match(p, /one resident per repo you are working on \(label: the repo name, `cwd`: its path in the\s+project folder, `project`: the project folder\)/);
-  assert.match(p, /propose\s+its `repos` entry \(name, url\) and ask the user to add it and run `\/project sync`/);
+  assert.match(p, /A repo not yet in the project: ask the\s+user to run `\/project add <url>`/);
   assert.match(p, /Designs go in the project's `plans\/`/);
   assert.match(p, /`<repo>@<commit>`/);
 });

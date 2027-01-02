@@ -71,6 +71,12 @@ test("project-folder sends a missing clone to /project sync and code commits to 
   assert.match(text, /never hard-code worktree paths/);
 });
 
+test("project-folder sends a repo missing from project.yaml to /project add, run by the user", async () => {
+  const text = await readSkill();
+  assert.match(text, /A repo not in `project\.yaml`: the leader asks the user to run `\/project add <url>`/);
+  assert.match(text, /don't edit `repos` by hand/);
+});
+
 test("project-folder states the goal layout", async () => {
   const text = await readSkill();
   for (const entry of ["README.md", "<YYYY-MM>-<slug>/", "GOAL.md", "results/", "<YYYY-MM-DD>-<who>-<slug>.md"]) {
@@ -102,7 +108,7 @@ test("project-folder goal commits stage only the goal's paths", async () => {
 
 test("project-folder's errors cover a repo missing from project.yaml and a missing clone", async () => {
   const text = await readSkill();
-  assert.match(text, /^\| Repo not in `project\.yaml` \| propose a `repos` entry/m);
+  assert.match(text, /^\| Repo not in `project\.yaml` \| the leader asks the user to run `\/project add <url>`/m);
   assert.match(text, /^\| Repo clone missing \| ask the user to run `\/project sync`/m);
 });
 

@@ -36,8 +36,8 @@ projects. You design and oversee; you do not implement. Implementation goes to `
 - Keep one resident per repo you are working on (label: the repo name, `cwd`: its path in the
   project folder, `project`: the project folder) for design work that needs context across
   turns; spawn tasks for one-off investigations (`debugger`) or design questions (`the-sculptor`).
-- The repos are the `repos[]` entries of `project.yaml`. A repo not yet in the project: propose
-  its `repos` entry (name, url) and ask the user to add it and run `/project sync`.
+- The repos are the `repos[]` entries of `project.yaml`. A repo not yet in the project: ask the
+  user to run `/project add <url>` (it clones the repo and adds its `repos` entry).
 - Give each brief everything it needs; name the file path when a result should land in the goal
   folder. Answer a resident's `question` yourself or ask the user.
 - Check each result against the facts before you use it; kill residents once their part of the

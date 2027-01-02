@@ -39,6 +39,7 @@ import {
   type IgnoreOutcome,
   type SyncRunner,
 } from "../shared/project-sync.ts";
+import { addRepo, formatAddReport } from "../shared/project-add.ts";
 import { splitSystemPrompt } from "./cache-split.ts";
 import { abortSession } from "../shared/abort.ts";
 import {
@@ -86,14 +87,46 @@ export interface ProjectContextOptions {
   syncRun?: SyncRunner;
 }
 
-const PROJECT_USAGE = ["/project: show the project context and its size", "/project sync [name ...]: clone or update the project's repos"].join("\n");
+const PROJECT_USAGE = [
+  "/project: show the project context and its size",
+  "/project sync [name ...]: clone or update the project's repos",
+  "/project add <remote> [--name <name>] [--branch <branch>] [--path <path>]: clone a repo and add it to project.yaml",
+].join("\n");
 
-/** `/project` arguments: no subcommand (the context), or `sync` with repo names. Throws on anything else. */
-export function parseProjectCommand(args: string): { sub: "show" } | { sub: "sync"; names: string[] } {
+const ADD_OPTIONS = ["--name", "--branch", "--path"] as const;
+
+export type ProjectCommand =
+  | { sub: "show" }
+  | { sub: "sync"; names: string[] }
+  | { sub: "add"; remote: string; name?: string; branch?: string; path?: string };
+
+/** `/project` arguments: no subcommand (the context), `sync` with repo names or `add` with a remote. Throws on anything else. */
+export function parseProjectCommand(args: string): ProjectCommand {
   const words = args.trim().split(/\s+/).filter(Boolean);
   const sub = words.shift();
   if (sub === undefined) return { sub: "show" };
   if (sub === "sync") return { sub, names: [...new Set(words)] };
+  if (sub === "add") {
+    const options: { name?: string; branch?: string; path?: string } = {};
+    const remotes: string[] = [];
+    for (let i = 0; i < words.length; i++) {
+      const word = words[i]!;
+      if (!word.startsWith("--")) {
+        remotes.push(word);
+        continue;
+      }
+      const eq = word.indexOf("=");
+      const flag = eq === -1 ? word : word.slice(0, eq);
+      if (!(ADD_OPTIONS as readonly string[]).includes(flag)) throw new Error(`Unknown option ${flag} for /project add`);
+      const value = eq === -1 ? words[++i] : word.slice(eq + 1);
+      if (value === undefined || value === "") throw new Error(`${flag} needs a value`);
+      const key = flag.slice(2) as keyof typeof options;
+      if (options[key] !== undefined) throw new Error(`${flag} is given twice`);
+      options[key] = value;
+    }
+    if (remotes.length !== 1) throw new Error(remotes.length ? `/project add takes one remote, got ${remotes.join(" ")}` : "/project add needs a remote (a git URL or path)");
+    return { sub, remote: remotes[0]!, ...options };
+  }
   throw new Error(`Unknown subcommand "${sub}"`);
 }
 
@@ -117,6 +150,9 @@ export function parseProjectCommand(args: string): { sub: "show" } | { sub: "syn
  * updates them and appends missing entries to the project repo's `.gitignore` / `.ignore`
  * (shared/project-sync.ts). At session start, when a repo path or project.yaml's worktree folder
  * (inside the project folder) is not git-ignored, a warning points to `/project sync`.
+ * `/project add <remote> [--name] [--branch] [--path]` clones a repo, appends its entry to
+ * project.yaml (comments and formatting kept), adds its ignore entries and updates the session's
+ * repos (shared/project-add.ts).
  *
  * pi places extension sections after skills and `<cwd>`, which is where block B belongs.
  * Must load after the scenario-profile extension (its `<rules>` section belongs in block A);
@@ -353,6 +389,35 @@ export function createProjectContext(options: ProjectContextOptions = {}) {
       ctx.ui.notify(formatSyncReport(p.dir, results, ignore), failed ? "warning" : "info");
     };
 
+    /**
+     * `/project add`: clone (or adopt) the repo, append its project.yaml entry and ignore entries.
+     * The session takes the new repo list (announced to the worktree extension); block B is
+     * not rendered again, so the prompt stays the same.
+     */
+    const add = async (
+      command: Extract<ProjectCommand, { sub: "add" }>,
+      ctx: { cwd: string; ui: { notify(message: string, level?: "info" | "warning" | "error"): void } },
+    ) => {
+      if (!project) {
+        ctx.ui.notify("No project: /project add needs a local project folder (--project <dir>).", "error");
+        return;
+      }
+      const p = local();
+      if (!p) {
+        ctx.ui.notify(`${project.source.label} is a remote project: /project add works only with a local project folder.`, "warning");
+        return;
+      }
+      const { sub: _, ...request } = command;
+      try {
+        const result = await addRepo(p.dir, { ...request, cwd: ctx.cwd }, syncRun);
+        project = { ...project, manifest: { ...project.manifest, repos: result.project.manifest.repos } };
+        announce();
+        ctx.ui.notify(`${formatAddReport(p.dir, result)}\nThis session knows the new repo now.`, result.ignore.kind === "failed" ? "warning" : "info");
+      } catch (err) {
+        ctx.ui.notify(`/project add: ${(err as Error).message}`, "error");
+      }
+    };
+
     // Interactive quit stops the TUI before emitting session_shutdown.
     pi.on("session_shutdown", () => {
       if (startupError === undefined) return;
@@ -380,13 +445,24 @@ export function createProjectContext(options: ProjectContextOptions = {}) {
     );
 
     pi.registerCommand("project", {
-      description: "Show the project context in the system prompt (block B) and its size; /project sync [name ...] clones or updates the project's repos",
+      description:
+        "Show the project context in the system prompt (block B) and its size; /project sync [name ...] clones or updates the project's repos; " +
+        "/project add <remote> [--name <name>] [--branch <branch>] [--path <path>] clones a repo and adds it to project.yaml",
       getArgumentCompletions: (prefix) => {
-        if (!prefix.includes(" ")) return "sync".startsWith(prefix) ? [{ value: "sync ", label: "sync" }] : null;
-        if (!/^sync\s/.test(prefix)) return null;
+        if (!prefix.includes(" ")) {
+          const subs = ["sync", "add"].filter((s) => s.startsWith(prefix)).map((s) => ({ value: `${s} `, label: s }));
+          return subs.length ? subs : null;
+        }
         const cut = prefix.lastIndexOf(" ");
         const head = prefix.slice(0, cut + 1);
         const word = prefix.slice(cut + 1);
+        if (/^add\s/.test(prefix)) {
+          if (!word.startsWith("-")) return null;
+          const typed = head.trim().split(/\s+/);
+          const items = ADD_OPTIONS.filter((o) => o.startsWith(word) && !typed.includes(o)).map((o) => ({ value: `${head}${o} `, label: o }));
+          return items.length ? items : null;
+        }
+        if (!/^sync\s/.test(prefix)) return null;
         const typed = head.trim().split(/\s+/).slice(1);
         const p = local();
         const items = (p ? projectRepos(p) : [])
@@ -404,6 +480,10 @@ export function createProjectContext(options: ProjectContextOptions = {}) {
         }
         if (parsed.sub === "sync") {
           await sync(parsed.names, ctx);
+          return;
+        }
+        if (parsed.sub === "add") {
+          await add(parsed, ctx);
           return;
         }
         const piContextFiles = ctx.getSystemPromptOptions().contextFiles?.length ?? 0;

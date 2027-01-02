@@ -12,7 +12,7 @@ agents ship with it: `pi --pi-agent-docs [topic]` (`project`, `scenario`, `subag
 | `prompts/` | Prompt templates (`/name` commands); none ship now |
 | `src/shared/` | Code several extensions use: scenarios and roles (`src/shared/profiles/`), protocol, project context, worktrees |
 | `src/scenario-profile/` | `--scenario <name>`: the scenario's system prompt, tools, skills and MCP servers; global rules in every session |
-| `src/project/` | `--project`: `project.yaml`, `AGENTS.md` files and justfile commands in the system prompt; `/project` (their size), `/project sync [name ...]` (clone or update the project's repos, add their ignore entries) |
+| `src/project/` | `--project`: `project.yaml`, `AGENTS.md` files and justfile commands in the system prompt; `/project` (their size), `/project sync [name ...]` (clone or update the project's repos, add their ignore entries), `/project add <remote> [--name] [--branch] [--path]` (clone a repo and append it to `project.yaml`) |
 | `src/worktree/` | Git worktrees (`worktree_*` tools, `/worktree`) |
 | `src/subagent/` | Background pi agents (`subagent_*` tools, `/agent`) |
 | `src/tool-ref/` | `[tool-ref #N]` handles on tool results, `tool_ref_get` / `tool_ref_grep`, `/ref` |

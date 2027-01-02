@@ -209,6 +209,48 @@ test("/project sync clones the repos and appends the ignore entries; names selec
   assert.match(pi.notices[0], /^Unknown subcommand "bogus"\n\/project: show/);
 });
 
+test("/project add clones the repo, appends it to project.yaml and announces the new repos; bad arguments are errors", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const root = await tmp({});
+  const src = join(root, "src");
+  await mkdir(src);
+  const g = (dir: string, ...args: string[]) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { stdio: "ignore" });
+  g(src, "init", "-q", "-b", "main");
+  g(src, "commit", "-q", "--allow-empty", "-m", "one");
+  execFileSync("git", ["clone", "-q", "--bare", src, join(root, "core.git")]);
+  const project = await tmp({ "project.yaml": "version: 1\nname: demo\nrepos: []\n" });
+  execFileSync("git", ["-C", project, "init", "-q"]);
+  const pi = fakePi({ project }, root, [], { run: async () => "" });
+  await pi.emit("session_start");
+
+  assert.deepEqual(pi.completions("project", ""), [{ value: "sync ", label: "sync" }, { value: "add ", label: "add" }]);
+  assert.deepEqual(pi.completions("project", "add x --name n --"), [
+    { value: "add x --name n --branch ", label: "--branch" },
+    { value: "add x --name n --path ", label: "--path" },
+  ]);
+
+  await pi.command("project", "add");
+  assert.match(pi.notices[0], /^\/project add needs a remote/);
+  await pi.command("project", "add x --nmae y");
+  assert.match(pi.notices[1], /^Unknown option --nmae for \/project add/);
+
+  pi.notices.length = 0;
+  await pi.command("project", "add core.git --branch=main");
+  assert.match(pi.notices[0], /^Project add \(.*\):\n  core \(repos\/core\): cloned: cloned into repos\/core \(branch main\)\n/);
+  assert.match(pi.notices[0], /Commit project\.yaml, \.gitignore, \.ignore in the project repo \(not committed\)\.\nThis session knows the new repo now\.$/);
+  assert.deepEqual((pi.announced.at(-1) as { repos: unknown }).repos, [{ name: "core", path: join(project, "repos", "core") }]);
+
+  await pi.command("project", "add core.git");
+  assert.match(pi.notices[1], /^\/project add: A repo named core is already in project\.yaml/);
+});
+
+test("/project add needs a local project", async () => {
+  const remote = fakePi({}, await tmp({}), [], { settings: SETTINGS, run: fakeGh(REMOTE_FILES, []) });
+  await remote.emit("session_start");
+  await remote.command("project", "add git@h:o/x.git");
+  assert.deepEqual(remote.notices, ["https://github.com/acme/proj@v1.0.0 is a remote project: /project add works only with a local project folder."]);
+});
+
 test("/project sync needs a local project", async () => {
   const remote = fakePi({}, await tmp({}), [], { settings: SETTINGS, run: fakeGh(REMOTE_FILES, []) });
   await remote.emit("session_start");
