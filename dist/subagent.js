@@ -299,6 +299,8 @@ var debuggerRole = defineRole({
   tools: ["codemode", "read", "bash"],
   // It inspects worktrees (list, enter, exit) but never creates or removes them.
   disabledTools: ["worktree_add", "worktree_remove"],
+  // gopls to navigate Go code while gathering evidence.
+  mcpServers: ["gopls"],
   externalSkills: { include: ["agent-browser", "rex"] },
   // Long read-only scans run in background debugger tasks, when its depth allows spawning.
   roles: ["debugger"],
@@ -355,6 +357,8 @@ var theSculptor = defineRole({
   // write is for design records only; no edit, the role does not change code. No ask_user and
   // no suggestedSkills: a role has no user to answer dialogs or start skills.
   tools: ["codemode", "read", "bash", "write"],
+  // gopls to read Go code it designs against.
+  mcpServers: ["gopls"],
   rules: the_sculptor_default2,
   detailSchema: Type5.Object(
     {

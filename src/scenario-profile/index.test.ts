@@ -477,7 +477,8 @@ test("code-writer outside a Go module, or another profile: no MCP server", async
   const notGo = await mkdtemp(join(tmpdir(), "pi-agent-nogo-"));
   const a = fakePi({ role: "code-writer" }, [], "", SKILLS, { env: SUBAGENT, cwd: notGo, mcpEnv: env });
   a.emit("session_start");
-  const b = fakePi({ role: "debugger" }, [], "", SKILLS, { env: SUBAGENT, cwd: root, mcpEnv: env });
+  // A profile without mcpServers (the test scenario lead).
+  const b = fakePi({ scenario: LEAD.name }, [], "", SKILLS, { cwd: root, mcpEnv: env });
   b.emit("session_start");
   const c = fakePi({}, [], "", SKILLS, { cwd: root, mcpEnv: env });
   c.emit("session_start");
