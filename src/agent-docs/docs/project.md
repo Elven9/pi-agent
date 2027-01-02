@@ -172,8 +172,13 @@ with a local project folder in git and commit their own changes. See
 ## Skills
 
 - `skills.include` lists skills by name (frontmatter `name`, else the folder name).
-- Without `--scenario`, only the listed skills are active. With a scenario, they are added to
-  the scenario's skills.
+- Without `--scenario`, only the listed skills are active.
+- With a scenario (the lead), they are added to the scenario's shared and own skills; its
+  allowlist (`allowedSkills`) then does not apply.
+- A role (subagent) gets only the listed skills its allowlist names, on top of the shared
+  skills and its own; e.g. `include: [golang, agent-browser, rex]` gives code-writer golang and
+  agent-browser, the debugger all three, the-sculptor none.
+- Without `skills.include`, scenarios and roles get their whole allowlist.
 - Names are looked up in pi-agent's own skills (any of them), then `~/.pi/agent/skills` and
   `~/.agents/skills`. A name that is not installed is skipped with a warning.
 - Without the `skills` key the project does not change the skills; `include: []` means none.

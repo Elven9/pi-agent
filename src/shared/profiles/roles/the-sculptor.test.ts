@@ -34,7 +34,8 @@ test("the-sculptor is registered as a role without edit or ask_user", () => {
   assert.equal(getRole("the-sculptor"), theSculptor);
   assert.equal(theSculptor.detailKind, "the-sculptor/v3");
   assert.deepEqual(theSculptor.tools, ["codemode", "read", "bash", "write"]);
-  assert.equal(theSculptor.externalSkills, undefined);
+  assert.equal(theSculptor.allowedSkills, undefined);
+  assert.deepEqual(theSculptor.mcpServers, ["gopls"]);
   assert.equal(theSculptor.roles, undefined);
   assert.equal(theSculptor.maxDepth, undefined);
   assert.match(theSculptor.rules ?? "", /^- Never write, edit or generate source code/);

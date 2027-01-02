@@ -67,6 +67,16 @@ test("checkRegistry: roles must name registered roles, not scenarios or unknown 
   assert.throws(() => checkRegistry([], [role("x", { roles: ["nope"] })]), { message: 'Profile "x": roles lists unknown role "nope"' });
 });
 
+test("checkRegistry: a tool in both tools and disabledTools fails", () => {
+  checkRegistry([scenario("lead", { tools: ["read"], disabledTools: ["worktree_add"] })], []);
+  assert.throws(() => checkRegistry([scenario("lead", { tools: ["read", "worktree_add"], disabledTools: ["worktree_add"] })], []), {
+    message: 'Profile "lead": "worktree_add" is in both tools and disabledTools',
+  });
+  assert.throws(() => checkRegistry([], [role("x", { tools: ["ask_user"], disabledTools: ["ask_user"] })]), {
+    message: 'Profile "x": "ask_user" is in both tools and disabledTools',
+  });
+});
+
 test("checkRegistry: a role with maxDepth 0 and roles to spawn fails", () => {
   checkRegistry([], [role("debugger"), role("x", { maxDepth: 0 }), role("y", { maxDepth: 1, roles: ["debugger"] })]);
   assert.throws(() => checkRegistry([], [role("debugger"), role("x", { maxDepth: 0, roles: ["debugger"] })]), {

@@ -40,10 +40,17 @@ pi -p --scenario code-lead --project ./my-project "Implement the design in plans
 
 - An unknown name stops pi and lists the known names.
 - Built-in tools are exactly the scenario's (table below). Tools from other extensions (MCP,
-  personal) stay.
-- Only shared skills and the scenario's own skills are loaded. Skills installed outside this
-  package are left out unless the scenario includes them. A project's `skills.include` adds
-  its skills on top.
+  personal) stay, except the ones its `disabledTools` turns off (they stay off even when their
+  extension turns them on later).
+- Skills: shared skills and the scenario's (or role's) own skills are always loaded. Other
+  skills (installed outside pi-agent, or in another profile's folder) come from the profile's
+  allowlist (`allowedSkills`) and the project's `skills.include`:
+  - a scenario gets every skill the project includes; its allowlist only when the project sets
+    no `skills.include` (or there is no project),
+  - a role gets its allowlist, narrowed to the project's skills when the project sets them;
+    a skill it does not allow never reaches it,
+  - an allowlisted skill follows these rules even in the profile's own folder; names that are
+    not installed are ignored.
 - Combine it with `--project` to add project rules and commands on top.
 - `code-lead` in a Go module (`go.mod`/`go.work` in the cwd or a parent) registers the gopls
   MCP server for codemode scripts (`mcp__gopls__go_*`) when `gopls` is installed; without it you

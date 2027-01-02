@@ -8,7 +8,7 @@ import scenarioProfile from "./index.ts";
 import { keepSkill, scenarioActiveTools, scenarioRules, skillActive } from "./profile.ts";
 import { GLOBAL_RULES, GLOBAL_RULES_PRECEDENCE, globalRulesSection } from "./global-rules.ts";
 import { ENTRY, PROJECT_CHANNEL, ROLE_CHANNEL, SCENARIO_CHANNEL, SKILLS_CHANNEL } from "../shared/protocol.ts";
-import { defineScenario, getRole, getScenario, profileNames, roleNames, scenarioNames, type Registry } from "../shared/profiles/index.ts";
+import { createRegistry, defineScenario, getRole, getScenario, profileNames, roleNames, scenarioNames, type Registry } from "../shared/profiles/index.ts";
 import { LEAD, RULED_LEAD, SUBAGENT, TEST_REGISTRY } from "./test-profiles.ts";
 import { chmod } from "node:fs/promises";
 import type { McpEnv } from "../shared/mcp-servers.ts";
@@ -29,6 +29,8 @@ interface FakeOptions {
   registry?: Registry;
   /** Process environment; default {} (top level), SUBAGENT for a subagent. */
   env?: NodeJS.ProcessEnv;
+  /** Extension tools registered (and active) besides my_tool. */
+  extTools?: string[];
 }
 
 function fakePi(flags: Record<string, string | undefined>, externalRoots: string[] = [], globalRules = "", skillsDir = SKILLS, o: FakeOptions = {}) {
@@ -37,7 +39,7 @@ function fakePi(flags: Record<string, string | undefined>, externalRoots: string
   const handlers = new Map<string, (event: any, ctx: any) => any>();
   const listeners = new Map<string, Array<(data: unknown) => void>>();
   const entries: Array<{ customType: string; data: unknown }> = [];
-  let active = ["read", "bash", "edit", "write", "my_tool"];
+  let active = ["read", "bash", "edit", "write", "my_tool", ...(o.extTools ?? [])];
   let shutdown = false;
   const announced: unknown[] = [];
   /** Descriptions from the last SKILLS_CHANNEL announcement (kept out of `announced`). */
@@ -67,7 +69,7 @@ function fakePi(flags: Record<string, string | undefined>, externalRoots: string
     getFlag: (name: string) => flags[name],
     on: (event: string, handler: (event: any, ctx: any) => any) => void handlers.set(event, handler),
     getActiveTools: () => active,
-    getAllTools: () => [...["read", "bash", "edit", "write", "grep"].map(builtin), fromExt("my_tool")],
+    getAllTools: () => [...["read", "bash", "edit", "write", "grep"].map(builtin), ...["my_tool", ...(o.extTools ?? [])].map(fromExt)],
     setActiveTools: (names: string[]) => void (active = names),
     appendEntry: (customType: string, data: unknown) => void entries.push({ customType, data }),
     registerMcpServer: (name: string, config: unknown) => {
@@ -94,6 +96,8 @@ function fakePi(flags: Record<string, string | undefined>, externalRoots: string
     get active() {
       return active;
     },
+    /** Another extension turning tools on (e.g. in its own, later session_start). */
+    activate: (names: string[]) => void (active = [...active, ...names.filter((n) => !active.includes(n))]),
     get shutdown() {
       return shutdown;
     },
@@ -268,14 +272,14 @@ test("applies the scenario's prompt, tools and skills", () => {
   }
 });
 
-test("externalSkills: only included external skills stay; installed missing ones are added once", async () => {
+test("allowedSkills: only allowed external skills stay; installed missing ones are added once", async () => {
   const root = await mkdtemp(join(tmpdir(), "pi-agent-ext-"));
   for (const name of ["agent-browser", "extra"]) {
     await mkdir(join(root, name));
     await writeFile(join(root, name, "SKILL.md"), `---\nname: ${name}\ndescription: The ${name} skill\n---\n`);
   }
-  const saved = LEAD.externalSkills;
-  LEAD.externalSkills = { include: ["agent-browser", "not-installed", "extra", "shared"] };
+  const saved = LEAD.allowedSkills;
+  LEAD.allowedSkills = ["agent-browser", "not-installed", "extra", "shared"];
   try {
     const pi = fakePi({ scenario: "lead" }, [root]);
     pi.emit("session_start");
@@ -286,13 +290,13 @@ test("externalSkills: only included external skills stay; installed missing ones
       pi.emit("before_agent_start", { systemPromptOptions: options });
       assert.deepEqual(
         options.skills.map((s) => s.name),
-        // "shared" is this package's skill (kept as is); "personal" is not included; "extra" is added.
+        // "shared" is this package's skill (kept as is); "personal" is not allowed; "extra" is added.
         ["shared", "synology-nas", "agent-browser", "extra"],
       );
       assert.equal((options.skills.at(-1) as { baseDir: string }).baseDir, join(root, "extra"));
     }
   } finally {
-    LEAD.externalSkills = saved;
+    LEAD.allowedSkills = saved;
   }
 });
 
@@ -336,6 +340,61 @@ test("project skills with a scenario: added to the scenario's (also another scen
   assert.deepEqual(options.skills.map((s) => s.name), ["shared", "synology-nas", "debugger-only", "personal"]);
 });
 
+const REGISTERED = createRegistry(scenarioNames().map(getScenario), roleNames().map(getRole));
+const GO_SKILLS = ["golang", "agent-browser", "rex"];
+
+/**
+ * Which of golang (this package's code-writer folder, loaded by pi like every package skill),
+ * agent-browser and rex (installed externally) a registered profile gets, with the project's
+ * `skills.include` (none: no project).
+ */
+async function goSkills(profile: { scenario: string } | { role: string }, project?: string[]) {
+  const pkg = await mkdtemp(join(tmpdir(), "pi-agent-pkg-"));
+  const ext = await mkdtemp(join(tmpdir(), "pi-agent-ext-"));
+  const write = async (dir: string, name: string) => {
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, "SKILL.md"), `---\nname: ${name}\ndescription: The ${name} skill\n---\n`);
+  };
+  await write(join(pkg, "code-writer", "golang"), "golang");
+  await write(join(ext, "agent-browser"), "agent-browser");
+  await write(join(ext, "rex"), "rex");
+  const pi = fakePi(profile, [ext], "", pkg, { registry: REGISTERED, env: "role" in profile ? SUBAGENT : {}, hasUI: true });
+  pi.emit("session_start");
+  if (project) pi.hear(PROJECT_CHANNEL, { project: { name: "p", dir: "/p" }, block: "", skills: project });
+  const options = promptOptions();
+  options.skills.push(skill(join(pkg, "code-writer", "golang")));
+  pi.emit("before_agent_start", { systemPromptOptions: options });
+  const names = options.skills.map((s) => s.name as string);
+  assert.deepEqual(pi.skills.skills, names);
+  return { skills: names.filter((n) => GO_SKILLS.includes(n)), missing: pi.skills.missing };
+}
+
+test("a project with golang, agent-browser and rex: roles get their allowed ones, leads all three", async () => {
+  const project = GO_SKILLS;
+  assert.deepEqual((await goSkills({ role: "code-writer" }, project)).skills, ["golang", "agent-browser"]);
+  assert.deepEqual((await goSkills({ role: "debugger" }, project)).skills, GO_SKILLS);
+  // Left out by its allowlist, not missing.
+  assert.deepEqual(await goSkills({ role: "the-sculptor" }, project), { skills: [], missing: [] });
+  assert.deepEqual((await goSkills({ scenario: "sculptor-lead" }, project)).skills, GO_SKILLS);
+  assert.deepEqual((await goSkills({ scenario: "code-lead" }, project)).skills, GO_SKILLS);
+});
+
+test("a project with only agent-browser: code-writer gets agent-browser, not golang", async () => {
+  assert.deepEqual((await goSkills({ role: "code-writer" }, ["agent-browser"])).skills, ["agent-browser"]);
+});
+
+test("no project: roles get their whole allowlist", async () => {
+  assert.deepEqual((await goSkills({ role: "code-writer" })).skills, ["golang", "agent-browser"]);
+  assert.deepEqual((await goSkills({ role: "debugger" })).skills, GO_SKILLS);
+  // A project without skills.include counts as none.
+  assert.deepEqual((await goSkills({ role: "code-writer" }, undefined)).skills, ["golang", "agent-browser"]);
+});
+
+test("golang never reaches the-sculptor, which does not allow it", async () => {
+  assert.deepEqual((await goSkills({ role: "the-sculptor" })).skills, []);
+  assert.deepEqual((await goSkills({ role: "the-sculptor" }, ["golang"])).skills, []);
+});
+
 test("project skills: an empty include leaves no skills", () => {
   const pi = fakePi({});
   pi.emit("session_start");
@@ -344,7 +403,7 @@ test("project skills: an empty include leaves no skills", () => {
 });
 
 test("skillActive: scenario rules, project includes, union", () => {
-  const scenario = { name: "code-writer", known: ["code-writer", "debugger"], include: new Set(["ext-in"]) };
+  const scenario = { name: "code-writer", known: ["code-writer", "debugger"], allowed: new Set(["ext-in"]) };
   const on = (rules: object, name: string, dir: string) => skillActive({ skillsDir: SKILLS, ...rules }, name, dir);
   assert.equal(on({}, "x", "/anywhere/x"), true);
   assert.equal(on({ scenario }, "t", join(SKILLS, "debugger", "t")), false);
@@ -353,6 +412,31 @@ test("skillActive: scenario rules, project includes, union", () => {
   assert.equal(on({ scenario, project: new Set(["t"]) }, "t", join(SKILLS, "debugger", "t")), true);
   assert.equal(on({ project: new Set(["t"]) }, "shared", join(SKILLS, "shared")), false);
   assert.equal(on({ project: new Set(["t"]) }, "t", "/ext/t"), true);
+});
+
+test("skillActive: a role gets its allowlist, narrowed by the project's skills; a scenario's allowlist only without them", () => {
+  const known = ["code-writer", "debugger"];
+  const role = { name: "debugger", known, role: true, allowed: new Set(["golang", "ext-in"]) };
+  const lead = { name: "lead", known, allowed: new Set(["golang", "ext-in"]) };
+  const on = (rules: object, name: string, dir: string) => skillActive({ skillsDir: SKILLS, ...rules }, name, dir);
+  const golang = join(SKILLS, "code-writer", "golang");
+  // Another profile's package skill and an external one, by name.
+  assert.equal(on({ scenario: role }, "golang", golang), true);
+  assert.equal(on({ scenario: role }, "ext-in", "/ext/ext-in"), true);
+  assert.equal(on({ scenario: role }, "ext", "/ext/ext"), false);
+  // The project narrows a role's allowlist and adds nothing to it.
+  assert.equal(on({ scenario: role, project: new Set(["ext-in", "ext"]) }, "golang", golang), false);
+  assert.equal(on({ scenario: role, project: new Set(["ext-in", "ext"]) }, "ext-in", "/ext/ext-in"), true);
+  assert.equal(on({ scenario: role, project: new Set(["ext-in", "ext"]) }, "ext", "/ext/ext"), false);
+  // Shared and own skills stay either way, unless the allowlist names them: then the project decides.
+  assert.equal(on({ scenario: { ...role, name: "code-writer" }, project: new Set(["ext-in"]) }, "golang", golang), false);
+  assert.equal(on({ scenario: { ...role, name: "code-writer" } }, "golang", golang), true);
+  assert.equal(on({ scenario: role, project: new Set() }, "shared", join(SKILLS, "shared")), true);
+  assert.equal(on({ scenario: role, project: new Set() }, "own", join(SKILLS, "debugger", "own")), true);
+  // A scenario: the project's skills replace its allowlist.
+  assert.equal(on({ scenario: lead, project: new Set(["ext"]) }, "ext", "/ext/ext"), true);
+  assert.equal(on({ scenario: lead, project: new Set(["ext"]) }, "golang", golang), false);
+  assert.equal(on({ scenario: lead }, "golang", golang), true);
 });
 
 test("scenarioRules: extension tools' and global guidelines only, de-duplicated", () => {
@@ -401,6 +485,35 @@ test("scenarioActiveTools: built-ins are the scenario's, extension tools stay", 
   ]);
 });
 
+test("scenarioActiveTools: disabled extension tools are left out; unknown disabled names are ignored", () => {
+  const all = [builtin("read"), fromExt("worktree_add"), fromExt("worktree_list")];
+  assert.deepEqual(scenarioActiveTools(["read"], ["read", "worktree_add", "worktree_list"], all, ["worktree_add", "not_loaded"]), [
+    "read",
+    "worktree_list",
+  ]);
+});
+
+test("debugger: disabledTools are off at session start and stay off when an extension turns them on later", () => {
+  const WT = ["worktree_add", "worktree_enter", "worktree_remove", "worktree_list", "worktree_exit"];
+  const pi = fakePi({ role: "debugger" }, [], "", SKILLS, { env: SUBAGENT, extTools: WT });
+  pi.emit("session_start");
+  const kept = ["worktree_enter", "worktree_list", "worktree_exit"];
+  assert.deepEqual(pi.active, [...getRole("debugger").tools, "my_tool", ...kept]);
+  // A later extension's session_start (or a reload) activates them again.
+  pi.activate(["worktree_add", "worktree_remove"]);
+  const options = promptOptions();
+  pi.emit("before_agent_start", { systemPromptOptions: options });
+  assert.deepEqual(pi.active, [...getRole("debugger").tools, "my_tool", ...kept]);
+});
+
+test("a profile without disabledTools keeps every extension tool", () => {
+  const WT = ["worktree_add", "worktree_remove"];
+  const pi = fakePi({ role: "code-writer" }, [], "", SKILLS, { env: SUBAGENT, extTools: WT });
+  pi.emit("session_start");
+  pi.emit("before_agent_start", { systemPromptOptions: promptOptions() });
+  assert.deepEqual(pi.active, [...getRole("code-writer").tools, "my_tool", ...WT]);
+});
+
 test("keepSkill drops only other scenarios' folders under the skills dir", () => {
   const known = ["code-writer", "debugger"];
   const keep = (dir: string) => keepSkill(dir, SKILLS, "code-writer", known);
@@ -444,7 +557,8 @@ test("code-writer outside a Go module, or another profile: no MCP server", async
   const notGo = await mkdtemp(join(tmpdir(), "pi-agent-nogo-"));
   const a = fakePi({ role: "code-writer" }, [], "", SKILLS, { env: SUBAGENT, cwd: notGo, mcpEnv: env });
   a.emit("session_start");
-  const b = fakePi({ role: "debugger" }, [], "", SKILLS, { env: SUBAGENT, cwd: root, mcpEnv: env });
+  // A profile without mcpServers (the test scenario lead).
+  const b = fakePi({ scenario: LEAD.name }, [], "", SKILLS, { cwd: root, mcpEnv: env });
   b.emit("session_start");
   const c = fakePi({}, [], "", SKILLS, { cwd: root, mcpEnv: env });
   c.emit("session_start");

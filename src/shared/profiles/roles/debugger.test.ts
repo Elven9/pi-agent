@@ -26,6 +26,18 @@ test("debugger is registered", () => {
   assert.equal(debuggerRole.maxDepth, undefined);
 });
 
+test("debugger turns off worktree_add and worktree_remove; the other worktree tools stay", () => {
+  assert.deepEqual(debuggerRole.disabledTools, ["worktree_add", "worktree_remove"]);
+});
+
+test("debugger has the gopls MCP server", () => {
+  assert.deepEqual(debuggerRole.mcpServers, ["gopls"]);
+});
+
+test("debugger may use the golang, agent-browser and rex skills", () => {
+  assert.deepEqual(debuggerRole.allowedSkills, ["golang", "agent-browser", "rex"]);
+});
+
 test("debugger may spawn only debugger roles", () => {
   assert.deepEqual(debuggerRole.roles, ["debugger"]);
 });

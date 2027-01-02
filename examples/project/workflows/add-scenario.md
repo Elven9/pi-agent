@@ -7,7 +7,8 @@ spawned by a leader, and reports a checked `detail`.
    definition may import it.
 2. For a scenario, create `src/shared/profiles/scenarios/<name>.ts` with `defineScenario({ ... })`:
    `name`, `systemPrompt` (`import systemPrompt from "../prompts/<name>.md"`), `tools`, and
-   optional `roles` it may spawn and start `depth`. For a role, create
+   optional `roles` it may spawn, start `depth` and `disabledTools` (extension tools to turn off,
+   e.g. `worktree_add`). For a role, create
    `src/shared/profiles/roles/<name>.ts` with `defineRole({ ... })` instead, adding a one-line
    `description`, `detailKind` (`<name>/v1`) and a TypeBox object `detailSchema`.
    Register it in `src/shared/profiles/index.ts` (the `SCENARIOS` or `ROLES` list).
@@ -18,8 +19,9 @@ spawned by a leader, and reports a checked `detail`.
 4. If it needs its own skills, put them in `skills/<name>/<skill>/SKILL.md`; they are loaded
    automatically, together with the shared `skills/<skill>/`. Skill folder names must be unique,
    and a role's folder holds no manual-only skill (`disable-model-invocation: true`).
-   Skills installed outside this package (e.g. `~/.agents/skills/agent-browser`) are excluded
-   unless listed by name in `externalSkills.include` (see `skills/README.md`).
+   Skills installed outside this package (e.g. `~/.agents/skills/agent-browser`) and other
+   profiles' skills are excluded unless listed by name in `allowedSkills`; the project's
+   `skills.include` then narrows them (see `skills/README.md`).
 5. Describe a scenario in `src/agent-docs/docs/scenario.md`; a role is listed in the subagent
    docs from its `description`.
 6. When changing an existing role's `detailSchema`, bump the version in `detailKind`

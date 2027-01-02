@@ -20,12 +20,24 @@ export function isBuiltinTool(tool: ToolSource): boolean {
 
 /**
  * Active tools for a scenario: built-in tools are exactly the scenario's (in its order), tools
- * from extensions (e.g. subagent tools, MCP tools) stay as they are.
+ * from extensions (e.g. subagent tools, MCP tools) stay as they are, except the scenario's
+ * `disabled` ones.
  */
-export function scenarioActiveTools(scenarioTools: readonly string[], active: readonly string[], all: readonly ToolSource[]): string[] {
+export function scenarioActiveTools(
+  scenarioTools: readonly string[],
+  active: readonly string[],
+  all: readonly ToolSource[],
+  disabled: readonly string[] = [],
+): string[] {
   const builtin = new Set(all.filter(isBuiltinTool).map((t) => t.name));
-  const fromExtensions = active.filter((name) => !builtin.has(name) && !scenarioTools.includes(name));
+  const fromExtensions = active.filter((name) => !builtin.has(name) && !scenarioTools.includes(name) && !disabled.includes(name));
   return [...scenarioTools, ...fromExtensions];
+}
+
+/** `active` without the `disabled` tools, or undefined when none of them is active (nothing to change). */
+export function withoutDisabled(active: readonly string[], disabled: readonly string[] = []): string[] | undefined {
+  const next = active.filter((name) => !disabled.includes(name));
+  return next.length === active.length ? undefined : next;
 }
 
 /**
@@ -81,33 +93,41 @@ export function keepSkill(baseDir: string, skillsDir: string, profile: string, k
   return top === profile || !knownProfiles.includes(top);
 }
 
-/** What decides a session's skills: the scenario (if any) and the project's `skills.include` (if any). */
+/** What decides a session's skills: the profile (if any) and the project's `skills.include` (if any). */
 export interface SkillRules {
   /** This package's skills dir (real path). */
   skillsDir: string;
+  /** The session's profile: a scenario (top level) or, with `role`, a role (subagent). */
   scenario?: {
     name: string;
     /** Every registered profile name (the profile skill folders). */
     known: readonly string[];
-    /** The scenario's `externalSkills.include`. */
-    include: ReadonlySet<string>;
+    /** A role (subagent profile): the project narrows its allowlist instead of adding to it. */
+    role?: boolean;
+    /** The profile's `allowedSkills`. */
+    allowed: ReadonlySet<string>;
   };
   /** The project's `skills.include`; undefined when the project does not set it. */
   project?: ReadonlySet<string>;
 }
 
 /**
- * Whether a loaded skill (`baseDir`: its real folder) stays in the prompt:
- * - neither a scenario nor project skills: every skill pi loaded,
- * - a skill the project includes: always,
- * - with a scenario: this package's shared skills and the scenario's own (keepSkill), external
- *   skills only when the scenario includes them,
- * - project skills without a scenario: only the project's.
+ * Whether a skill (`baseDir`: its real folder) stays in the prompt:
+ * - no profile: every skill pi loaded, or only the project's when it sets `skills.include`,
+ * - with a profile: always this package's shared skills and the profile's own folder
+ *   (keepSkill), plus
+ *   - a role: its allowlist, narrowed to the project's skills when the project sets them,
+ *   - a scenario: every skill the project includes, or its allowlist when the project sets none.
+ * Allowlist and project names match any skill by name: an external one or this package's skill
+ * in another profile's folder. A skill in the allowlist follows these rules even when it is
+ * shared or in the profile's own folder (code-writer lists its own golang, so a project without
+ * golang leaves it out).
  */
 export function skillActive(rules: SkillRules, name: string, baseDir: string): boolean {
-  if (!rules.scenario && !rules.project) return true;
-  if (rules.project?.has(name)) return true;
-  const s = rules.scenario;
-  if (!s) return false;
-  return isPackageSkill(baseDir, rules.skillsDir) ? keepSkill(baseDir, rules.skillsDir, s.name, s.known) : s.include.has(name);
+  const { scenario: s, project: p } = rules;
+  if (!s) return p ? p.has(name) : true;
+  const listed = s.allowed.has(name);
+  if (!listed && isPackageSkill(baseDir, rules.skillsDir) && keepSkill(baseDir, rules.skillsDir, s.name, s.known)) return true;
+  if (s.role) return s.allowed.has(name) && (!p || p.has(name));
+  return p ? p.has(name) : s.allowed.has(name);
 }

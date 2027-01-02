@@ -43,7 +43,7 @@ import {
 } from "../shared/session-setup.ts";
 import { SUBAGENT_ENV } from "../subagent/protocol.ts";
 import { GLOBAL_RULES, GLOBAL_RULES_SECTION, globalRulesSection } from "./global-rules.ts";
-import { scenarioActiveTools, scenarioRules, skillActive, type SkillRules } from "./profile.ts";
+import { scenarioActiveTools, scenarioRules, skillActive, withoutDisabled, type SkillRules } from "./profile.ts";
 
 /** The registered profiles (src/shared/profiles). */
 const REGISTRY: Registry = { scenarioNames, roleNames, profileNames, getScenario, getRole };
@@ -88,18 +88,24 @@ function real(path: string): string {
  *   as tool-ref can give guidance in every scenario. Built-in tool rules stay out, except
  *   codemode's; hidden tools' rules too (with `codemode.mode: "only"` they are in codemode's
  *   description),
- * - tools: built-in tools are exactly the scenario's; tools from extensions stay,
- * - skills: other profiles' skills (`skills/<other profile>/`) are left out of the prompt.
- *   External skills (not from this package, e.g. ~/.agents/skills or other pi packages) are left
- *   out unless the scenario includes them (`externalSkills.include`); included ones are added
- *   (after pi's, in include order) when installed and not already there, e.g. turned off in
- *   pi's settings. Added ones are in the prompt only; pi
- *   has no `/skill:<name>` command for them.
+ * - tools: built-in tools are exactly the scenario's; tools from extensions stay, except the
+ *   scenario's `disabledTools`. Those are removed at session start and again in
+ *   before_agent_start (before every run): extensions that load after this one may activate or
+ *   register tools in their own session_start (e.g. project-state, a middle agent's subagent
+ *   tools), and before_agent_start is the last point before the model sees the tools,
+ * - skills: this package's shared skills and the profile's own folder stay; other profiles'
+ *   skills (`skills/<other profile>/`) and external skills (not from this package, e.g.
+ *   ~/.agents/skills or other pi packages) are left out unless selected by name: by the
+ *   profile's allowlist (`allowedSkills`) and the project's `skills.include` (profile.ts,
+ *   skillActive: a role gets its allowlist, narrowed to the project's skills when the project
+ *   sets them; a scenario gets the project's skills, or its allowlist when the project sets
+ *   none). Selected ones pi did not load (e.g. turned off in pi's settings) are added after
+ *   pi's, looked up in this package's skills first, then the external roots; not installed
+ *   ones are ignored. Added ones are in the prompt only; pi has no `/skill:<name>` command
+ *   for them.
  * - project skills: a project with `skills.include` in project.yaml (announced on
- *   PROJECT_CHANNEL) decides the skills too, also without `--scenario`: without a scenario only
- *   its skills stay, with one they are added to the scenario's (profile.ts, skillActive).
- *   Included ones pi did not load are added like the scenario's external ones, looked up in this
- *   package's skills first.
+ *   PROJECT_CHANNEL) decides the skills also without `--scenario`: then only its skills stay.
+ *   Its names that are not installed are reported (`missing`).
  * - MCP servers: the scenario's `mcpServers` presets that apply to the workdir are registered
  *   (`pi.registerMcpServer`, codemode exposure); one whose program is missing is a warning
  *   (a notification, or stderr without a UI) and the session continues without it.
@@ -119,7 +125,7 @@ function real(path: string): string {
  * session_start ran, it loaded first. That is an error (entry + shutdown), like an unknown
  * scenario.
  */
-/** Included external skills, found with pi's own loader; not installed ones are left out. */
+/** Skills with these names, found with pi's own loader under `roots`; not installed ones are left out. */
 function loadIncluded(names: readonly string[], roots: readonly string[]): Skill[] {
   return findExternalSkills(names, roots, (root) => {
     try {
@@ -211,9 +217,9 @@ export default function scenarioProfile(
   const root = real(skillsDir);
   /** Skill folder -> kept, for the current rules (cleared when they change). */
   const kept = new Map<string, boolean>();
-  /** The scenario's included external skills that are installed (found at session start). */
+  /** The profile's allowed skills that are installed (found at session start). */
   let included: Skill[] = [];
-  let includedNames = new Set<string>();
+  let allowedNames = new Set<string>();
   /** The project's `skills.include` (PROJECT_CHANNEL); undefined: the project does not set it. */
   let projectInclude: string[] | undefined;
   /** The project's skills that are installed: this package's skills first, then the external roots. */
@@ -234,24 +240,27 @@ export default function scenarioProfile(
 
   const rules = (): SkillRules => ({
     skillsDir: root,
-    ...(scenario && { scenario: { name: scenario.name, known: registry.profileNames(), include: includedNames } }),
+    ...(scenario && {
+      scenario: { name: scenario.name, known: registry.profileNames(), role: kind.what === "role", allowed: allowedNames },
+    }),
     ...(projectInclude && { project: new Set(projectInclude) }),
   });
 
-  /** `base` (pi's skills) filtered by the rules, then the installed included ones pi did not load. */
+  /** `base` (pi's skills) filtered by the rules, then the installed selected ones pi did not load. */
   const select = <S extends { name: string; baseDir: string }>(base: readonly S[], extra: readonly S[]): S[] => {
     const r = rules();
-    const out = base.filter((s) => {
+    const active = (s: S) => {
       let keep = kept.get(s.baseDir);
       if (keep === undefined) {
         keep = skillActive(r, s.name, real(s.baseDir));
         kept.set(s.baseDir, keep);
       }
       return keep;
-    });
+    };
+    const out = base.filter(active);
     const present = new Set(out.map((s) => s.name));
     for (const s of extra) {
-      if (present.has(s.name)) continue;
+      if (present.has(s.name) || !active(s)) continue;
       present.add(s.name);
       out.push(s);
     }
@@ -266,7 +275,9 @@ export default function scenarioProfile(
       .map((c) => ({ name: c.name.replace(/^skill:/, ""), baseDir: dirname(c.sourceInfo.path), description: c.description ?? "" }));
     const selected = select(base, [...included, ...projectSkills]);
     const skills = selected.map((s) => s.name);
-    const missing = (projectInclude ?? []).filter((n) => !skills.includes(n));
+    // Not installed, not merely left out by a role's allowlist.
+    const installed = new Set([...base, ...projectSkills].map((s) => s.name));
+    const missing = (projectInclude ?? []).filter((n) => !installed.has(n));
     const descriptions = Object.fromEntries(selected.map((s) => [s.name, s.description]));
     pi.events.emit(SKILLS_CHANNEL, { skills, missing, descriptions } satisfies SkillsAnnounced);
   };
@@ -381,13 +392,13 @@ export default function scenarioProfile(
     applyProfile(profile, ctx);
   });
 
-  /** Applies a scenario or a role the same way: tools, included external skills, MCP servers, skills. */
+  /** Applies a scenario or a role the same way: tools, allowed skills, MCP servers, skills. */
   const applyProfile = (profile: ProfileBase, ctx: ExtensionContext) => {
     scenario = profile;
-    included = loadIncluded(profile.externalSkills?.include ?? [], externalRoots);
-    includedNames = new Set(profile.externalSkills?.include ?? []);
+    included = loadIncluded(profile.allowedSkills ?? [], [skillsDir, ...externalRoots]);
+    allowedNames = new Set(profile.allowedSkills ?? []);
     kept.clear();
-    pi.setActiveTools(scenarioActiveTools(profile.tools, pi.getActiveTools(), pi.getAllTools()));
+    pi.setActiveTools(scenarioActiveTools(profile.tools, pi.getActiveTools(), pi.getAllTools(), profile.disabledTools));
     registerMcpServers(profile, ctx);
     announceSkills();
   };
@@ -407,6 +418,9 @@ export default function scenarioProfile(
       addGlobalRules();
       return;
     }
+    // Later extensions may have turned disabled tools on since session_start (see above).
+    const next = withoutDisabled(pi.getActiveTools(), scenario.disabledTools);
+    if (next) pi.setActiveTools(next);
     options.customPrompt = scenario.systemPrompt;
     // A custom section, so it follows <cwd>. Set before the project extension adds its
     // sections (it loads after this one), so it stays in cache block A.

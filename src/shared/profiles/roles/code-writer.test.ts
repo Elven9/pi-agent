@@ -28,6 +28,10 @@ test("code-writer is registered", () => {
   assert.equal(codeWriter.maxDepth, undefined);
 });
 
+test("code-writer may use the golang and agent-browser skills", () => {
+  assert.deepEqual(codeWriter.allowedSkills, ["golang", "agent-browser"]);
+});
+
 const valid = { filesChanged: ["src/a.ts"], commits: ["abc1234"], assumptions: ["kept the old flag name"] };
 
 test("code-writer detail with filesChanged, commits [\"abc1234\"] and assumptions passes", () => {

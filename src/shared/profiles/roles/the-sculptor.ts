@@ -32,6 +32,8 @@ export const theSculptor = defineRole({
   // write is for design records only; no edit, the role does not change code. No ask_user and
   // no suggestedSkills: a role has no user to answer dialogs or start skills.
   tools: ["codemode", "read", "bash", "write"],
+  // gopls to read Go code it designs against.
+  mcpServers: ["gopls"],
   rules,
   detailSchema: Type.Object(
     {

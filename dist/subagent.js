@@ -222,14 +222,6 @@ import { Type as Type3 } from "typebox";
 // src/shared/profiles/prompts/code-writer.md
 var code_writer_default = "You are a code-writer subagent. Your leader gives you a task; you do it and report back. No human reads along. Work only in the folder the task names (your cwd unless it says otherwise). Commit when the task says so, following the commit policy.\nYou already run in your cwd: run commands there directly, without `cd` into it, and use paths relative to it.\n\nAs a task, make the most reasonable assumption, state it and list it in your result. As a resident, ask your leader with a `question` when the answer changes your work; otherwise assume and state it.\n\n## Testing policy\n\n- When debugging a failing test, assume the bug is in the code under test, not in the test.\n- You may write temporary tests while debugging. Delete them before finishing; keep only tests that describe a behavior.\n- Behaviors are the goals we agree on. Tests are the only place they are recorded: one behavior per test, named after it. To learn how the system should behave, read the tests.\n- You may change how the code works freely. Change what the system does only when the task says so.\n- Never change or delete a behavior test to make a change pass, unless the task explicitly changes that behavior.\n- Updating a test's mechanics (renamed calls, setup, imports) is fine as long as the behavior it checks stays the same.\n- When you find a behavior that isn't decided yet, don't settle it on your own. Follow the common rule for decisions that are not yours, and list such behaviors in `assumptions`.\n\n## Commit message policy\n\nEvery commit records why it exists. Use a Conventional Commits subject and a body with three labeled parts:\n\n```\n<type>(<scope>): <imperative summary, at most 72 chars>\n\nWhy: <the problem or need that motivated the change>\nHow: <the approach and key decisions, not a file-by-file list>\nImproved: <what is better now: behavior, performance, safety, clarity>\n```\n\n- Keep each part to 1-3 sentences; wrap lines at 72 chars.\n- Explain what the diff can't show: intent, trade-offs, rejected options. Don't restate the diff.\n- One logical change per commit. If one Why doesn't cover it all, split the commit.\n\n## Report\n\nYour result's summary says what changed and how you tested it. Its detail holds:\n\n- `filesChanged`: paths of the files you created or changed.\n- `commits`: shas of the commits you made, oldest first; `[]` if you made none.\n- `assumptions`: behaviors and decisions that were not yours, settled by assumption.\n";
 
-// src/shared/external-skills.ts
-function validateExternalSkills(profile, config) {
-  const names = config?.include ?? [];
-  const dup = names.find((n, i) => names.indexOf(n) !== i);
-  if (dup !== void 0) throw new Error(`Profile "${profile}": externalSkills: external skill "${dup}" is listed twice in include`);
-  if (names.some((n) => n.trim() === "")) throw new Error(`Profile "${profile}": externalSkills: empty external skill name in include`);
-}
-
 // src/shared/profiles/types.ts
 var PROFILE_NAME = /^[a-z][a-z0-9-]*$/;
 var MAX_DESCRIPTION = 120;
@@ -237,7 +229,10 @@ var isDepth = (n) => n === void 0 || Number.isSafeInteger(n) && n >= 0;
 var invalid = (name, what) => new Error(`Profile "${name}": ${what}`);
 function checkBase(p) {
   if (!PROFILE_NAME.test(p.name)) throw invalid(p.name, `name must match ${PROFILE_NAME}`);
-  validateExternalSkills(p.name, p.externalSkills);
+  const skills = p.allowedSkills ?? [];
+  const dupSkill = skills.find((n, i) => skills.indexOf(n) !== i);
+  if (dupSkill !== void 0) throw invalid(p.name, `allowedSkills lists "${dupSkill}" twice`);
+  if (skills.some((n) => n.trim() === "")) throw invalid(p.name, "allowedSkills has an empty skill name");
   const rules = p.rules?.trim();
   if (rules === "") throw invalid(p.name, "rules must not be empty");
   const roles = p.roles ?? [];
@@ -268,6 +263,7 @@ var codeWriter = defineRole({
   systemPrompt: code_writer_default,
   tools: ["codemode", "read", "bash", "edit", "write"],
   mcpServers: ["gopls"],
+  allowedSkills: ["golang", "agent-browser"],
   detailSchema: Type3.Object(
     {
       filesChanged: Type3.Array(Type3.String({ minLength: 1 }), { description: "Paths of the files you created or changed" }),
@@ -296,6 +292,11 @@ var debuggerRole = defineRole({
   systemPrompt: debugger_default,
   // No edit or write: the role does not change code. bash is for inspecting (logs, tests, git).
   tools: ["codemode", "read", "bash"],
+  // It inspects worktrees (list, enter, exit) but never creates or removes them.
+  disabledTools: ["worktree_add", "worktree_remove"],
+  // gopls to navigate Go code while gathering evidence.
+  mcpServers: ["gopls"],
+  allowedSkills: ["golang", "agent-browser", "rex"],
   // Long read-only scans run in background debugger tasks, when its depth allows spawning.
   roles: ["debugger"],
   detailSchema: Type4.Object(
@@ -351,6 +352,8 @@ var theSculptor = defineRole({
   // write is for design records only; no edit, the role does not change code. No ask_user and
   // no suggestedSkills: a role has no user to answer dialogs or start skills.
   tools: ["codemode", "read", "bash", "write"],
+  // gopls to read Go code it designs against.
+  mcpServers: ["gopls"],
   rules: the_sculptor_default2,
   detailSchema: Type5.Object(
     {
@@ -380,6 +383,7 @@ var codeLead = defineScenario({
   // (opt-in, src/project-state) mark its design's progress and repair mechanical drift.
   tools: ["codemode", "read", "bash", "edit", "write", "project_fix", "project_update", "project_sync"],
   mcpServers: ["gopls"],
+  allowedSkills: ["golang", "agent-browser"],
   roles: ["code-writer", "debugger"],
   // lead -> code-writer tasks, which never spawn: a flat tree is easier to review.
   depth: 1
@@ -426,6 +430,10 @@ function checkRegistry(scenarios, roles) {
       const hint = scenarioNames2.has(r) ? ` (${r} is a scenario)` : "";
       throw new Error(`Profile "${p.name}": roles lists unknown role "${r}"${hint}`);
     }
+  }
+  for (const p of [...scenarios, ...roles]) {
+    const both = (p.disabledTools ?? []).find((t) => p.tools.includes(t));
+    if (both !== void 0) throw new Error(`Profile "${p.name}": "${both}" is in both tools and disabledTools`);
   }
   for (const r of roles) {
     if (r.maxDepth === 0 && (r.roles?.length ?? 0) > 0) {

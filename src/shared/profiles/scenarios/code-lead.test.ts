@@ -19,6 +19,10 @@ test("code-lead is registered without ask_user, with gopls, depth 1 and roles co
   assert.equal(codeLead.rules, undefined);
 });
 
+test("code-lead may use the golang and agent-browser skills", () => {
+  assert.deepEqual(codeLead.allowedSkills, ["golang", "agent-browser"]);
+});
+
 test("code-lead's prompt has no template placeholders or front matter", () => {
   const p = codeLead.systemPrompt;
   for (const placeholder of ["$1", "$2", "${@:3}", "$@", "$ARGUMENTS"]) assert.ok(!p.includes(placeholder), placeholder);
